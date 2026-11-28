@@ -141,6 +141,32 @@ if (!process.versions.electron) {
     await waitFor('completed task', () => evaluate(main, 'Object.values(__desk.getData().tasks).some(t => t.done)'))
     console.log('Locked task entry, item menu and compact scrolling passed.')
 
+    await evaluate(main, `(() => {
+      __desk.act(d => {
+        const id = 'native-linked-planner'
+        d.pages[id] = { id, type:'doc', title:'Native linked planner', icon:'', parentId:null, children:[], blocks:[], createdAt:Date.now(), updatedAt:Date.now() }
+        d.rootOrder.push(id)
+        const prior = Object.values(d.tasks).find(task => task.title === 'Water plants')
+        if (prior) d.tasks['native-linked-task'] = { ...prior, id:'native-linked-task', title:'Linked filter probe', due:null, done:false, doneAt:undefined }
+      })
+    })()`)
+    await rightClick(tasks.win, '.dw')
+    await choose(tasks.win, 'Embed widget in page')
+    await waitFor('linked planner in page picker', () => evaluate(tasks.win, `(() => {
+      const button = [...document.querySelectorAll('.widget-action-popover button')].find(el => el.innerText === 'Native linked planner')
+      if (!button) return false
+      button.click()
+      return true
+    })()`))
+    await evaluate(main, '__desk.openPage("native-linked-planner")')
+    await waitFor('desktop action embedded in page', () => evaluate(main, `!!document.querySelector('.embedded-widget .task-title')`))
+    await evaluate(main, '__desk.act(d => { d.desktop.widgets.find(w => w.id === ' + JSON.stringify(tasks.id) + ').config.filter = "overdue" })')
+    await waitFor('linked panel follows source filter', async () =>
+      await evaluate(main, '!!document.querySelector(".embedded-widget") && !document.querySelector(".embedded-widget .task-title")') &&
+      await evaluate(tasks.win, '!document.querySelector(".dw .task-title")'))
+    console.log('The desktop panel and linked inline block share their filter.')
+
+
     const timer = await createPanel(main, 'timer', { minutes: 5, endsAt: Date.now() + 60000 })
     await rightClick(timer.win, '.dw')
     await choose(timer.win, 'Lock panel')
