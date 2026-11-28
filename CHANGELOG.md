@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.30.0 - 2026-11-28
+
 - Added a local money ledger with statement reconciliation, shared expenses, subscriptions, bills, reserves and month-end summaries.
 - Added contacts, private gift details, separate birthday reminders, offline trip plans and event briefs.
 - Added appliance manuals and maintenance, parcels, grouped errands and inventory-based moving checklists.
