@@ -154,6 +154,27 @@ if (!process.versions.electron) {
       const b=await evaluate(main,'__desk.api.desk.bounds('+JSON.stringify(probe)+')')
       return b&&Object.keys(expected).every(k=>b[k]===expected[k])
     })
+    await evaluate(main, `(async () => {
+      __desk.act(d => { d.desktop.spaces.find(s => s.id === d.desktop.active).name = 'QA backup workspace' })
+      await __desk.api.save(__desk.getData())
+      return __desk.api.createBackup()
+    })()`)
+    await evaluate(main, '__desk.openView("@settings")')
+    await waitFor('manual backup listed', () => evaluate(main, `(() => {
+      const row = [...document.querySelectorAll('.backup-list .trash-row')].find(el => el.innerText.includes('manual'))
+      if (!row) return false
+      row.querySelector('button').click()
+      return true
+    })()`))
+    await waitFor('workspace and counts shown in backup preview', () => evaluate(main, `(() => {
+      const dialog = document.querySelector('[aria-label="Preview backup"]')
+      return dialog && dialog.innerText.includes('QA backup workspace') &&
+        dialog.innerText.includes('3 panels') && dialog.innerText.includes('Database rows')
+    })()`))
+    await evaluate(main, `[...document.querySelectorAll('[aria-label="Preview backup"] button')].find(b => b.innerText === 'Cancel').click()`)
+    assert.equal(await evaluate(main, '__desk.getData().desktop.widgets.length'), 3)
+    console.log('Backup preview displays workspace names and item counts and cancels safely.')
+
     await evaluate(main,'__desk.api.save(__desk.getData())')
   }
   test().then(() => app.exit(0)).catch(error => {
