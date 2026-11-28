@@ -1,3 +1,4 @@
+import { youtubeFeedSource } from '../shared/youtube-feed'
 import { parseFeed, type FeedItem, type FeedResult } from '../shared/feeds'
 import { serviceInfo, type ServiceId } from '../shared/services'
 import { boardKey } from '../shared/trello'
@@ -38,7 +39,11 @@ export async function serviceFeed(kind: ServiceId, value: string, token: string,
         if (!board) throw new Error('Enter a Trello board link.')
         const [key, accessToken] = token.split(':').map(x => x.trim())
         const data = await readTrelloBoard(board, { key, token: accessToken }, request)
-        return data.cards.map(c => item(c.id, c.name, 'https://trello.com/c/' + c.shortLink, data.lists.find(l => l.id === c.list)?.name))
+        return data.cards.map(c => ({
+          ...item(c.id,c.name,'https://trello.com/c/'+c.shortLink,data.lists.find(l=>l.id===c.list)?.name),
+          members:c.members, labels:c.labels?.map(name=>({name,color:''})), due:c.due?.slice(0,10),
+          state:c.done?'closed' as const:'open' as const
+        }))
       }
       case 'asana': {
         const data = await json('https://app.asana.com/api/1.0/projects/' + q + '/tasks?limit=60&opt_fields=name,permalink_url,completed', bearer)
@@ -152,7 +157,9 @@ export async function serviceFeed(kind: ServiceId, value: string, token: string,
         return data.map((r: Row) => item(r.id, r.title, r.url, r.description, r.published_at))
       }
       case 'youtube': case 'arxiv': {
-        const url = kind === 'youtube' ? 'https://www.youtube.com/feeds/videos.xml?channel_id=' + q : 'https://export.arxiv.org/api/query?sortBy=submittedDate&sortOrder=descending&max_results=40&search_query=' + enc('all:' + v)
+        const source = kind === 'youtube' ? youtubeFeedSource(v) : null
+        if (kind === 'youtube' && !source) throw new Error('Enter a YouTube channel ID or public playlist link.')
+        const url = kind === 'youtube' ? 'https://www.youtube.com/feeds/videos.xml?' + source : 'https://export.arxiv.org/api/query?sortBy=submittedDate&sortOrder=descending&max_results=40&search_query=' + enc('all:' + v)
         return parseFeed(await (await fetchData(url)).text()).items
       }
       case 'openlibrary': {

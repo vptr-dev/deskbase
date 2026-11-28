@@ -225,6 +225,8 @@ function ConnCard({ c, open, onToggle }: { c: Connection; open: boolean; onToggl
       </div>
       {open && (
         <div className="conn-body">
+          <Field label="Pause automatic refresh through"><input className="input input-sm" type="date" value={c.pauseUntil || ''} onChange={e=>patchConnection(c.id,x=>{x.pauseUntil=e.target.value||undefined})}/></Field>
+          {result && (result.ok || result.offlineAt) && <div className="field-note">Last successful refresh · {new Date(result.offlineAt || result.at).toLocaleString()}</div>}
           <Field label="Name"><input className="input input-sm w-220" value={c.name} placeholder={(c.kind !== 'notion' && result?.title) || info.name} onChange={(e) => patchConnection(c.id, (x) => { x.name = e.target.value }, 'conn-name-' + c.id)} /></Field>
           {(c.kind === 'calendar' || c.kind === 'rss') && (
             <Field label="Address" sub={ADDRESS_HINT[c.kind]}>

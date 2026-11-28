@@ -10,7 +10,7 @@ import type { ButtonAction } from '../types'
 
 export interface PanelButton { label?: string; action?: ButtonAction }
 export function CustomButton({ config }: { config: PanelButton }): JSX.Element {
-  return <button type="button" data-widget-action={config.label?.trim() || 'Run button'} className="btn btn-primary panel-button" onClick={e => runButtonAction(config.action ?? defaultAction, e)}>{config.label?.trim() || 'Button'}</button>
+  return <button type="button" data-widget-action={config.label?.trim() || 'Run button'} className="btn btn-primary panel-button" onClick={e => runButtonAction(config.action ?? defaultAction, e, undefined, config.label || 'Button')}>{config.label?.trim() || 'Button'}</button>
 }
 
 export function WishlistWidget({ pageId, setPage }: { pageId?: string; setPage: (id: string) => void }): JSX.Element {

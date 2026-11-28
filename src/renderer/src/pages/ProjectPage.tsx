@@ -1,7 +1,7 @@
 import { ProjectLabPage } from '../components/ProjectLab'
 import { useEffect, useRef, useState } from 'react'
 import type { Page } from '../types'
-import { toast, updatePage } from '../store'
+import { toast, updatePage, useData } from '../store'
 import { api, isDesktop } from '../lib/api'
 import { boardKey, type TrelloAccess, type TrelloBoard, type TrelloCard, type TrelloEdit } from '../../../shared/trello'
 import { Button, ConfirmButton, Modal, Segmented } from '../components/ui'
@@ -66,6 +66,11 @@ function ConnectBoard({ page, onClose, onConnected }: { page: Page; onClose: () 
 type CardEditor = { kind: 'create'; list: string } | { kind: 'move'; card: TrelloCard }
 
 function TrelloWorkspace({ page }: { page: Page }): JSX.Element {
+  const tasks=useData(d=>d.tasks)
+  const checklistSources=Object.values(tasks).filter(t=>t.pageId===page.id && t.subtasks.length)
+  const [checklist,setChecklist]=useState('')
+  const [preview,setPreview]=useState(false)
+  const description=checklist.trim().split('\n').map(line=>line.trim()).filter(Boolean).map(line=>'- [ ] '+line).join('\n')
   const key = page.trelloBoard
   const [data, setData] = useState<TrelloBoard | null>(null)
   const [busy, setBusy] = useState(false)
@@ -106,9 +111,9 @@ function TrelloWorkspace({ page }: { page: Page }): JSX.Element {
     } catch (e) { setError(errorText(e)) } finally { pending.current = false; setBusy(false) }
   }
   const saveCard = async (): Promise<void> => {
-    if (!key || !editor || !destination || pending.current || (editor.kind === 'create' && !title.trim())) return
+    if (!key || !editor || !destination || pending.current || (editor.kind === 'create' && (!title.trim() || (!!description && !preview)))) return
     pending.current = true; setBusy(true); setEditError('')
-    const change: TrelloEdit = editor.kind === 'create' ? { kind: 'create', list: destination, name: title.trim() } : { kind: 'move', list: destination, card: editor.card.id }
+    const change: TrelloEdit = editor.kind === 'create' ? { kind: 'create', list: destination, name: title.trim(), description } : { kind: 'move', list: destination, card: editor.card.id }
     try {
       await api.trello.edit(page.id, key, change)
       setEditor(null); toast(change.kind === 'create' ? 'Card created in Trello' : 'Card moved in Trello')
@@ -116,7 +121,7 @@ function TrelloWorkspace({ page }: { page: Page }): JSX.Element {
     } catch (e) { setEditError(errorText(e)) } finally { pending.current = false; setBusy(false) }
   }
   const openEditor = (value: CardEditor): void => {
-    setTitle(''); setEditError(''); setDestination(value.kind === 'create' ? value.list : value.card.list); setEditor(value)
+    setTitle(''); setChecklist(''); setPreview(false); setEditError(''); setDestination(value.kind === 'create' ? value.list : value.card.list); setEditor(value)
   }
   return <section className="project-trello">
     <div className="project-board-head">
@@ -156,12 +161,19 @@ function TrelloWorkspace({ page }: { page: Page }): JSX.Element {
       <form className="project-form" onSubmit={e => { e.preventDefault(); void saveCard() }}>
         <div className="modal-body form">
           {editor.kind === 'create' ? <><label htmlFor="project-card-name">Card title</label>
-            <input id="project-card-name" autoFocus className="input" maxLength={16384} value={title} onChange={e => setTitle(e.target.value)} /></> : <strong>{editor.card.name}</strong>}
-          <label htmlFor="project-list">List</label><select id="project-list" className="input" value={destination} onChange={e => setDestination(e.target.value)}>{data.lists.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}</select>
+            <input id="project-card-name" autoFocus className="input" maxLength={16384} value={title} onChange={e => {setTitle(e.target.value);setPreview(false)}} />
+            <label>Reuse a task checklist</label><select className="input" aria-label="Reuse task checklist" defaultValue="" onChange={e=>{
+              const task=tasks[e.target.value];setChecklist(task?.subtasks.map(step=>step.title).join('\n') || '');setPreview(false)
+            }}><option value="">None</option>{checklistSources.map(task=><option key={task.id} value={task.id}>{task.title}</option>)}</select>
+            <label>Checklist text</label><textarea className="input" aria-label="Checklist text" maxLength={6000} value={checklist} onChange={e=>{setChecklist(e.target.value);setPreview(false)}}/>
+            {description && <Button small onClick={()=>setPreview(true)}>Preview card</Button>}
+            {preview && <pre className="project-card-preview">{title.trim()+'\n\n'+description}</pre>}
+          </> : <strong>{editor.card.name}</strong>}
+          <label htmlFor="project-list">List</label><select id="project-list" className="input" value={destination} onChange={e => {setDestination(e.target.value);setPreview(false)}}>{data.lists.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}</select>
           {editError && <p role="alert" className="danger">{editError}</p>}
         </div>
         <div className="modal-foot"><div className="spacer" /><Button disabled={busy} onClick={() => setEditor(null)}>Cancel</Button>
-          <Button type="submit" kind="primary" disabled={busy || (editor.kind === 'create' ? !title.trim() : destination === editor.card.list)}>{busy ? 'Saving…' : editor.kind === 'create' ? 'Create card' : 'Move card'}</Button></div>
+          <Button type="submit" kind="primary" disabled={busy || (editor.kind === 'create' ? !title.trim() || (!!description&&!preview) : destination === editor.card.list)}>{busy ? 'Saving…' : editor.kind === 'create' ? 'Create card' : 'Move card'}</Button></div>
       </form>
     </Modal>}
   </section>

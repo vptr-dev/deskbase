@@ -8,7 +8,7 @@ import { normalizeRepeat, validDay } from './recurrence'
 import { uid } from './util'
 
 /** Matches CURRENT_SCHEMA in src/main/migrations.ts (saving stamps that value anyway). */
-export const SCHEMA = 29
+export const SCHEMA = 32
 
 export const PAGE_TYPES: { type: PageType; name: string; icon: string; desc: string }[] = [
   { type: 'doc', name: 'Page', icon: 'file-text', desc: 'Notes and documents' },
@@ -19,6 +19,10 @@ export const PAGE_TYPES: { type: PageType; name: string; icon: string; desc: str
   { type: 'board', name: 'Board', icon: 'square-kanban', desc: 'Kanban columns' },
   { type: 'calendar', name: 'Calendar', icon: 'calendar', desc: 'Month, week and agenda' },
   { type: 'habits', name: 'Habits', icon: 'repeat', desc: 'Daily habits and streaks' },
+  { type: 'homehub', name:'Home', icon:'home', desc:'Morning view, photos, routines and memories' },
+  { type: 'mediaqueue', name:'Media queue', icon:'play', desc:'Saved videos, articles and podcast episodes' },
+  { type: 'money', name:'Money', icon:'wallet', desc:'Expenses, subscriptions, bills and savings' },
+  { type: 'outings', name:'People & trips', icon:'map', desc:'Contacts, trips, errands and home inventory' },
   { type: 'household', name: 'Household', icon: 'home', desc: 'Recipes, weekly meals and household stock' },
   { type: 'journal', name: 'Journal', icon: 'notebook-pen', desc: 'Daily entries and mood' },
   { type: 'goals', name: 'Goals', icon: 'target', desc: 'Goals and milestones' },
@@ -286,7 +290,8 @@ function normalizeConnections(raw: any): Connection[] {
   return raw.filter((c) => c && typeof c === 'object' && typeof c.id === 'string' && CONN_KINDS.includes(c.kind)).map((c) => ({
     id: c.id, kind: c.kind, name: typeof c.name === 'string' ? c.name : '', url: typeof c.url === 'string' ? c.url : '',
     color: typeof c.color === 'string' ? c.color : '#0a84ff', repos: Array.isArray(c.repos) ? c.repos.filter((r: any) => typeof r === 'string') : [],
-    createdAt: Number(c.createdAt) || Date.now(), ...(c.off ? { off: true } : {}),
+    createdAt: Number(c.createdAt) || Date.now(), pauseUntil:validDay(c.pauseUntil)?c.pauseUntil:undefined,
+    offline:Object.fromEntries(Object.entries(obj(c.offline)).filter(([,v]:[string,any])=>typeof v?.signature==='string' && v.result?.ok===true && Number.isFinite(v.result.at)).slice(-6)), ...(c.off ? { off: true } : {}),
     ...(c.account && typeof c.account === 'object' ? { account: { preset: String(c.account.preset ?? 'other'), host: String(c.account.host ?? ''), port: Number(c.account.port) || 993, user: String(c.account.user ?? '') } } : {})
   }))
 }
@@ -335,7 +340,8 @@ export function normalize(raw: any): AppData {
     values: obj(raw.values),
     rules: Array.isArray(raw.rules) ? raw.rules.filter((r: any) => r && typeof r === 'object' && r.id && r.valueId) : [],
     desktop: normalizeDesktop(raw.desktop),
-    connections: normalizeConnections(raw.connections)
+    connections: normalizeConnections(raw.connections),
+    routineRuns:Array.isArray(raw.routineRuns)?raw.routineRuns.filter((r:any)=>r && typeof r.id==='string' && typeof r.name==='string' && Number.isFinite(r.at) && Array.isArray(r.steps)).map((r:any)=>({...r,steps:r.steps.filter((step:unknown)=>typeof step==='string')})).slice(-100):[]
   }
   for (const k of ['tasks', 'habits', 'journal', 'goals', 'metrics'] as const) {
     ;(d as any)[k] = obj(raw[k])
@@ -349,6 +355,58 @@ export function normalize(raw: any): AppData {
       return { ...e, id: e.id || uid(), name: e.name, category:typeof e.category==='string'?e.category:undefined, target, done: Number.isFinite(e.done) ? Math.max(0,Math.min(target,e.done)) : 0, unit: typeof e.unit === 'string' ? e.unit : '' }
     })
     if (p.type==='list') p.removedEntries=Array.isArray(p.removedEntries)?p.removedEntries.filter(r=>r && typeof r.id==='string' && typeof r.name==='string'):[]
+    if (p.type==='homehub') {
+      const home=p.home || {}
+      const photos=Array.isArray(home.photos)?home.photos.filter(p=>p && typeof p.name==='string' && typeof p.data==='string' && /^data:image\//.test(p.data)).slice(0,32):[]
+      p.home={...home,photos,
+        hobbyPages:Array.isArray(home.hobbyPages)?home.hobbyPages.filter(id=>typeof id==='string'):[],
+        workConnections:Array.isArray(home.workConnections)?home.workConnections.filter(id=>typeof id==='string'):[],
+        excludedPhotos:Array.isArray(home.excludedPhotos)?home.excludedPhotos.filter(n=>typeof n==='string'):[],
+        shutdown:Array.isArray(home.shutdown)?home.shutdown.filter(t=>t && typeof t.id==='string' && typeof t.text==='string'):[],
+        memory:Object.fromEntries(Object.entries(obj(home.memory)).filter(([date,text])=>validDay(date)&&typeof text==='string'))
+      }
+    }
+    if (p.type==='mediaqueue') {
+      const queue=p.mediaQueue
+      const time=(n?:number)=>typeof n==='number' && Number.isFinite(n) && n>=0 ? Math.min(n,604800):undefined
+      p.mediaQueue={
+        ...queue,
+        entries:(Array.isArray(queue?.entries)?queue.entries:[]).filter(e=>e&&typeof e.id==='string'&&typeof e.title==='string'&&typeof e.url==='string'&&/^https?:\/\//i.test(e.url)).map(e=>({
+          ...e,source:typeof e.source==='string'?e.source:'',topic:typeof e.topic==='string'?e.topic:'',
+          savedAt:typeof e.savedAt==='number' && Number.isFinite(e.savedAt)?e.savedAt:Date.now(),
+          duration:time(e.duration),resume:time(e.resume),transcript:typeof e.transcript==='string'?e.transcript.slice(0,200000):undefined,
+          notes:Array.isArray(e.notes)?e.notes.filter(n=>n&&typeof n.id==='string'&&typeof n.text==='string'&&time(n.at)!=null):[]
+        }))
+      }
+    }
+    if (p.type==='money') {
+      const money=p.money
+      const clean=<T extends {id:string;name:string}>(list:T[]|undefined):T[]=>Array.isArray(list)?list.filter(i=>i && typeof i.id==='string'&&typeof i.name==='string'):[]
+      const amount=(v:number)=>Number.isFinite(v)?Math.max(0,Math.min(1e9,v)):0
+      p.money={
+        currency:typeof money?.currency==='string' && /^[A-Z]{3}$/.test(money.currency)?money.currency:'GBP',
+        expenses:clean(money?.expenses).filter(e=>validDay(e.date)).map(e=>({
+          ...e,category:typeof e.category==='string'?e.category:'Other',amount:amount(e.amount),
+          currency:typeof e.currency==='string'?e.currency:'GBP',rate:Number.isFinite(e.rate)&&e.rate>0?Math.min(e.rate,1e9):1,
+          shares:clean(e.shares).map(s=>({...s,amount:amount(s.amount),repaid:Math.min(amount(s.amount),amount(s.repaid))}))
+        })),
+        subscriptions:clean(money?.subscriptions).map(s=>({...s,amount:amount(s.amount),months:Math.max(1,Math.min(24,Math.round(amount(s.months))))})),
+        funds:clean(money?.funds).map(f=>({...f,target:amount(f.target),saved:amount(f.saved)})),
+        bills:clean(money?.bills).map(b=>({...b,minimum:amount(b.minimum),maximum:Math.max(amount(b.minimum),amount(b.maximum)),actual:b.actual==null?undefined:amount(b.actual)})),
+        budgets:clean(money?.budgets).map(b=>({...b,amount:amount(b.amount)}))
+      }
+    }
+    if (p.type==='outings') {
+      const outings=p.outings
+      const list=<T extends {id:string}>(items:T[]|undefined)=>Array.isArray(items)?items.filter(i=>i&&typeof i.id==='string'):[]
+      p.outings={
+        contacts:list(outings?.contacts),occasions:list(outings?.occasions).map(o=>({...o,items:list(o.items)})),
+        trips:list(outings?.trips).map(t=>({...t,days:Math.max(1,Math.min(365,Number(t.days)||1)),weather:String(t.weather || ''),activities:String(t.activities || ''),
+          packing:list(t.packing),legs:list(t.legs),places:list(t.places),highlights:list(t.highlights)})),
+        appliances:list(outings?.appliances),errands:list(outings?.errands).map(e=>({...e,area:String(e.area || '')})),
+        parcels:list(outings?.parcels),rooms:list(outings?.rooms).map(r=>({...r,entries:list(r.entries)}))
+      }
+    }
     if (p.type==='household') p.household=normalizeHousehold(p.household)
     if (p.type==='project' && p.lab) {
       const number=(value:unknown)=>typeof value==='number' && Number.isSafeInteger(value) && value>=0?value:0
@@ -595,6 +653,13 @@ export function normalizeLook(raw: any): Look {
 function normalizeSettings(raw: any): Settings {
   const s = { ...DEFAULT_SETTINGS, ...obj(raw) } as Settings & { widget?: unknown }
   delete s.widget
+  s.submenuSide=s.submenuSide==='left'?'left':'right'
+  const menuLabels=(list:unknown):string[]=>Array.isArray(list)?[...new Set(list.filter((v):v is string=>typeof v==='string' && v.length>0 && v.length<=140))]:[]
+  s.panelMenus=Object.fromEntries(Object.entries(obj(raw?.panelMenus)).map(([type,value])=>{
+    const menu=obj(value)
+    const pinned=menuLabels(menu.pinned).slice(0,3)
+    return [type,{pinned,hidden:menuLabels(menu.hidden).filter(label=>!pinned.includes(label)).slice(0,30)}]
+  }))
   s.panelViews=Array.isArray(s.panelViews)?s.panelViews.filter(v=>v&&typeof v.name==='string'&&typeof v.type==='string'&&v.config&&typeof v.config==='object'):[]
   s.repeatPatterns=Array.isArray(s.repeatPatterns)?s.repeatPatterns.flatMap(v=>{const rule=normalizeRepeat(v?.rule);return v&&typeof v.name==='string'&&typeof rule==='object'?[{name:v.name,rule}]:[]}):[]
   s.blockSnippets = Array.isArray(s.blockSnippets) ? s.blockSnippets.filter(x => x && typeof x.id === 'string' && typeof x.name === 'string' && typeof x.pageId === 'string' && Array.isArray(x.blocks)).map(x => ({ ...x, blocks: normBlocks(x.blocks) })) : []

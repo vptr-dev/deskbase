@@ -78,6 +78,29 @@ function ScreenMap({ widgets, displays, selected, onSelect, readOnly }: { readOn
     el.addEventListener('pointerup', up)
   }
 
+  function keyPanel(e:React.KeyboardEvent,w:DeskWidget):void {
+    if(readOnly)return
+    if(e.key==='Enter' || e.key===' '){e.preventDefault();onSelect(w.id);return}
+    if(w.locked || !['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return
+    e.preventDefault()
+    onSelect(w.id)
+    const distance=e.altKey?1:8
+    const dx=e.key==='ArrowLeft'?-distance:e.key==='ArrowRight'?distance:0
+    const dy=e.key==='ArrowUp'?-distance:e.key==='ArrowDown'?distance:0
+    const fit=(n:number,min:number,max:number)=>Math.max(min,Math.min(max,n))
+    patchDesk(w.id,panel=>{
+      if(panel.locked)return
+      const r=rectOf(panel,displays)
+      if(e.shiftKey){
+        if(dx)panel.w=fit(r.width+dx,MIN_PANEL_WIDTH,box.x+box.width-r.x)
+        if(dy)panel.h=fit(r.height+dy,MIN_PANEL_HEIGHT,box.y+box.height-r.y)
+      }else{
+        if(dx)panel.x=fit(r.x+dx,box.x,box.x+box.width-r.width)
+        if(dy)panel.y=fit(r.y+dy,box.y,box.y+box.height-r.height)
+      }
+    },'deskmap:'+w.id)
+  }
+
   return (
     <div className="screen-map" ref={ref}>
       <div className="screen-map-inner" style={{ width: box.width * k, height: box.height * k }}>
@@ -90,7 +113,7 @@ function ScreenMap({ widgets, displays, selected, onSelect, readOnly }: { readOn
           const r = rectOf(w, displays)
           const monitor = displays.findIndex(d=>r.x+r.width/2>=d.bounds.x && r.x+r.width/2<d.bounds.x+d.bounds.width && r.y+r.height/2>=d.bounds.y && r.y+r.height/2<d.bounds.y+d.bounds.height)
           return (
-            <div key={w.id} className={`map-widget ${selected === w.id ? 'active' : ''} ${w.hidden ? 'hidden' : ''}`} style={px(r)} onPointerDown={(e) => drag(e, w, 'move')} title={widgetDef(w.type).name + (monitor<0 ? '' : ' · Monitor ' + (monitor+1))}>
+            <div key={w.id} className={`map-widget ${selected === w.id ? 'active' : ''} ${w.hidden ? 'hidden' : ''}`} style={px(r)} role={readOnly?undefined:'button'} tabIndex={readOnly?undefined:0} aria-label={w.title || widgetDef(w.type).name} onKeyDown={e=>keyPanel(e,w)} onPointerDown={(e) => drag(e, w, 'move')} title={widgetDef(w.type).name + (monitor<0 ? '' : ' · Monitor ' + (monitor+1))}>
               <Icon name={widgetDef(w.type).icon} size={Math.max(10, Math.min(18, r.height * k * 0.4))} />
               {monitor>=0 && r.width*k>34 && <small>{monitor+1}</small>}
               {selected === w.id && <span className="map-resize" onPointerDown={(e) => drag(e, w, 'resize')} />}
@@ -105,10 +128,10 @@ function ScreenMap({ widgets, displays, selected, onSelect, readOnly }: { readOn
 type Patch = (fn: (x: DeskWidget) => void, key?: string) => void
 
 /** The panel drawn inside the app, the same way it looks on the desktop. */
-function Preview({ w, st, patch, max = 300 }: { w: DeskWidget; st: WidgetStyle; patch: Patch; max?: number }): JSX.Element {
+function Preview({ w, st, patch, max = 300, dimensions }: { w: DeskWidget; st: WidgetStyle; patch: Patch; max?: number;dimensions?:{width:number;height:number} }): JSX.Element {
   const d = useData((x) => x)
   const displays = useDisplays()
-  const r = rectOf(w, displays)
+  const r = dimensions || rectOf(w, displays)
   const k = Math.min(1, max / r.width, 240 / r.height)
   const title = widgetTitle(w, d)
   return (
@@ -283,13 +306,17 @@ function PlaceFields({ w, displays }: { w: DeskWidget; displays: DisplayInfo[] }
 /** Settings of one panel, opened right under its row. */
 function Inspector({ w, displays }: { w: DeskWidget; displays: DisplayInfo[] }): JSX.Element {
   const [tab, setTab] = useState<'content' | 'style' | 'place'>('content')
+  const [size,setSize]=useState<'actual'|'compact'|'wide'>('actual')
   const base = useData((d) => d.desktop.style)
   const look = useData((d) => d.settings.look)
   const patch: Patch = (fn, key) => patchDesk(w.id, fn, key)
   return (
     <div className="desk-inspector">
       <div className="desk-inspector-preview">
-        <Preview w={w} st={fullStyle(base, w.style, surfaceMaterial(look, true))} patch={patch} />
+        <Preview w={w} st={fullStyle(base, w.style, surfaceMaterial(look, true))} patch={patch}
+          dimensions={size==='compact'?{width:176,height:128}:size==='wide'?{width:320,height:160}:undefined}/>
+        <div className="row gap-sm wrap pad"><span className="small muted">Preview size</span><Segmented small value={size} onChange={setSize}
+          options={[{value:'actual',label:'Current'},{value:'compact',label:'Compact'},{value:'wide',label:'Wide'}]}/></div>
       </div>
       <div className="desk-inspector-fields">
         <Segmented small value={tab} onChange={setTab} options={[{ value: 'content', label: 'Content' }, { value: 'style', label: 'Style' }, { value: 'place', label: 'Place' }]} />
@@ -481,6 +508,7 @@ export function DesktopPage(): JSX.Element {
       </div>
       {!isDesktop && <div className="field-note"><Icon name="info" size={13} /> Panels open on your Windows desktop in the installed app. Here you can set them up and preview them.</div>}
       <WorkspaceOptions key={desk.active} displays={displays}/>
+      <small className="muted">On the monitor map, use arrow keys to move a focused panel. Hold Shift to resize or Alt for smaller steps.</small>
       <ScreenMap widgets={panels} displays={displays} selected={selected} onSelect={(id) => useDesk.setState({ selected: id })} />
       <div className="desk-list">
         {panels.length === 0 && (

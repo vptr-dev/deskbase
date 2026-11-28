@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { openSettings, openView, redo, setOverlay, setSettings, undo, useApp, useData } from '../store'
+import { openSettings, openView, redo, reopenOverlay, setOverlay, setSettings, undo, useApp, useData } from '../store'
 import { closeTab, goBack, goForward, newTab, reopenTab, useTabs } from '../lib/tabs'
 import { exportPageMarkdown } from '../lib/exporters'
 import { api, isDesktop } from '../lib/api'
@@ -12,6 +12,8 @@ export function AppMenu(): JSX.Element {
   const [group, setGroup] = useState<string | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const menu = useRef<HTMLDivElement>(null)
+  const hover = useRef<number | undefined>()
+  const left=useData(d=>d.settings.submenuSide==='left')
   const current = useApp(s => s.current)
   const page = useData(d => current ? d.pages[current] : undefined)
   const canUndo = useApp(s => s.canUndo)
@@ -40,6 +42,7 @@ export function AppMenu(): JSX.Element {
       { label: 'Page history', disabled: !page, onClick: () => page && setOverlay('history', { pageId: page.id }) }
     ],
     Window: [
+      { label: 'Reopen last dialog', hint: 'Alt Shift R', onClick: reopenOverlay },
       { label: 'Close tab', hint: 'Ctrl W', onClick: () => closeTab() },
       { label: 'Reopen closed tab', hint: 'Ctrl Shift T', onClick: reopenTab },
       ...(isDesktop ? [
@@ -49,12 +52,20 @@ export function AppMenu(): JSX.Element {
     ],
     Help: [{ label: 'Keyboard shortcuts', onClick: () => setOverlay('shortcuts') }]
   }
-  const close = (): void => { setOpen(false); setGroup(null) }
+  const cancelHover=():void=>window.clearTimeout(hover.current)
+  const hoverGroup=(name:string):void=>{
+    cancelHover()
+    if(group && group!==name)hover.current=window.setTimeout(()=>setGroup(name),270)
+    else setGroup(name)
+  }
+  const close = (): void => { cancelHover(); setOpen(false); setGroup(null) }
+  useEffect(()=>()=>window.clearTimeout(hover.current),[])
   const toggle = (): void => { if (open) close(); else setOpen(true) }
   useEffect(() => {
     if (open) menu.current?.querySelector<HTMLButtonElement>('button')?.focus()
   }, [open])
   const enter = (name: string): void => {
+    cancelHover()
     setGroup(name)
     requestAnimationFrame(() => menu.current?.querySelector<HTMLButtonElement>('.app-submenu button:enabled')?.focus())
   }
@@ -62,12 +73,12 @@ export function AppMenu(): JSX.Element {
     <button className="app-menu-trigger no-drag" ref={trigger} title="Application menu" aria-label="Application menu"
       aria-haspopup="menu" aria-expanded={open} onMouseDown={e => e.stopPropagation()} onClick={toggle}><img src={logo} alt="" /></button>
     {open && <Popover anchor={trigger.current} onClose={() => { if (menu.current?.contains(document.activeElement)) trigger.current?.focus(); close() }}>
-      <div className="app-menu" ref={menu} onKeyDown={e => {
+      <div className={"app-menu"+(left?" app-menu-left":"")} ref={menu} onKeyDown={e => {
         const button = (e.target as HTMLElement).closest<HTMLButtonElement>('button')
         if (!button) return
         const name = button.dataset.group
-        if (e.key === 'ArrowRight' && name) { e.preventDefault(); enter(name) }
-        if (e.key === 'ArrowLeft' && group) {
+        if (e.key === (left?'ArrowLeft':'ArrowRight') && name) { e.preventDefault(); enter(name) }
+        if (e.key === (left?'ArrowRight':'ArrowLeft') && group) {
           e.preventDefault(); menu.current?.querySelector<HTMLButtonElement>('[data-group="' + group + '"]')?.focus(); setGroup(null)
         }
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -79,14 +90,14 @@ export function AppMenu(): JSX.Element {
       }}>
         <div className="app-menu-groups" role="menu" aria-label="Application menu">
           {Object.keys(groups).map(name => <button key={name} role="menuitem" data-group={name} aria-haspopup="menu" aria-expanded={name === group}
-            className={'menu-item' + (group === name ? ' chosen' : '')} onMouseEnter={() => setGroup(name)} onClick={() => enter(name)}>
-            <span className="menu-label">{name}</span><Icon name="right" size={12} />
+            className={'menu-item' + (group === name ? ' chosen' : '')} onMouseEnter={() => hoverGroup(name)} onClick={() => enter(name)}>
+            <span className="menu-label">{name}</span><Icon name={left?"left":"right"} size={12} />
           </button>)}
         </div>
-        {group && <div className="app-submenu" role="menu" aria-label={group}>
-          {groups[group].map(item => <button key={item.label} className="menu-item" role="menuitem" disabled={item.disabled}
-            onClick={() => { close(); trigger.current?.focus(); item.onClick?.() }}>
-            <span className="menu-label">{item.label}</span>{item.hint && <kbd>{item.hint}</kbd>}
+        {group && <div className="app-submenu" role="menu" aria-label={group} onMouseEnter={cancelHover}>
+          {groups[group].map(item => <button key={item.label} className="menu-item" role="menuitem" aria-disabled={item.disabled || undefined}
+            onClick={() => { if(item.disabled)return;close(); trigger.current?.focus(); item.onClick?.() }}>
+            <span className="menu-label">{item.label}</span>{item.disabled?<small className="menu-unavailable">{item.hint || 'Unavailable in this page'}</small>:item.hint && <kbd>{item.hint}</kbd>}
           </button>)}
         </div>}
       </div>

@@ -39,11 +39,11 @@ const fixture = {
   zenodo: ['weather', { hits: { hits: [{ id: 1, metadata: { title: 'Dataset' }, links: {} }] } }]
 }
 const atom = '<feed xmlns="http://www.w3.org/2005/Atom"><title>Updates</title><entry><id>id1</id><title>Update</title><link href="https://example.com/item" rel="alternate"/><published>2025-01-03T00:00:00Z</published></entry></feed>'
-fixture.youtube = ['UCchannel', atom]
+fixture.youtube = ['UC_x5XG1OV2P6uZZ5FSM9Ttw', atom]
 fixture.arxiv = ['robotics', atom]
 try {
   const out = path.join(scratch, 'modules')
-  await build({ entryPoints: ['src/main/service-feeds.ts', 'src/shared/services.ts'], outdir: out, bundle: true, platform: 'node', format: 'cjs' })
+  await build({ entryPoints: ['src/main/service-feeds.ts', 'src/main/trello.ts', 'src/shared/services.ts'], outdir: out, bundle: true, platform: 'node', format: 'cjs' })
   const require = createRequire(import.meta.url)
   const { serviceFeed } = require(path.join(out, 'main/service-feeds.js'))
   const { serviceIds, serviceInfo } = require(path.join(out, 'shared/services.js'))
@@ -62,6 +62,32 @@ try {
     assert.ok(result.items[0].id && result.items[0].title, id)
     assert.match(result.items[0].url, /^https?:/, id)
   }
+  await serviceFeed('youtube','https://www.youtube.com/playlist?list=PL123456789','',async address=>{
+    assert.equal(new URL(address).searchParams.get('playlist_id'),'PL123456789')
+    return new Response(atom)
+  })
+  const { editTrelloBoard } = require(path.join(out, 'main/trello.js'))
+  const writes = []
+  const mockBoard = {
+    name: 'Fixture',
+    lists: [{ id: 'todo', name: 'To do', pos: 1 }, { id: 'done', name: 'Done', pos: 2 }],
+    cards: [{ id: 'card', idList: 'todo', name: 'Review', shortLink: 'abcd1234', pos: 1 }]
+  }
+  const provider = async (address, init) => {
+    assert.equal(new URL(address).hostname,'api.trello.com')
+    if(!init.method)return new Response(JSON.stringify(mockBoard))
+    writes.push({method:init.method,path:new URL(address).pathname,body:JSON.parse(init.body)})
+    return new Response('{}')
+  }
+  const access = { key:'a'.repeat(32),token:'b'.repeat(44) }
+  await editTrelloBoard('abcd1234', access, {kind:'create',list:'todo',name:'A reviewed checklist',description:'- [ ] Outline'}, provider)
+  await editTrelloBoard('abcd1234', access, {kind:'move',list:'done',card:'card'}, provider)
+  await editTrelloBoard('abcd1234', access, {kind:'move',list:'todo',card:'card'}, provider)
+  await assert.rejects(editTrelloBoard('abcd1234',access,{kind:'move',list:'missing',card:'card'},provider), /no longer on this board/)
+  assert.deepEqual(writes, [
+    {method:'POST',path:'/1/cards',body:{idList:'todo',pos:'bottom',name:'A reviewed checklist',desc:'- [ ] Outline'}},
+    {method:'PUT',path:'/1/cards/card',body:{idList:'done',pos:'bottom'}}
+  ])
   await assert.rejects(serviceFeed('linear', '', '', () => { throw Error('unexpected request') }), /credential/)
   await assert.rejects(serviceFeed('figma', '123', 'token', async () => new Response('', { status: 403 })), /denied access/)
   for (const kind of ['codex', 'claude']) {

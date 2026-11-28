@@ -21,7 +21,7 @@ export function Button({ children, onClick, kind = 'default', icon, title, disab
 
 /** Floating popover anchored to an element or a point. Closes on outside click / Esc. */
 export function Popover({ anchor, onClose, children, align = 'start', width, className, style, theme }: {
-  anchor: Element | { x: number; y: number } | null; onClose: () => void; children: ReactNode; align?: 'start' | 'end'; width?: number; className?: string; style?: React.CSSProperties; theme?: string
+  anchor: Element | { x: number; y: number } | null; onClose: (reason:'outside'|'escape') => void; children: ReactNode; align?: 'start' | 'end'; width?: number; className?: string; style?: React.CSSProperties; theme?: string
 }): JSX.Element | null {
   const ref = useRef<HTMLDivElement>(null)
   const doc = useDoc()
@@ -48,8 +48,8 @@ export function Popover({ anchor, onClose, children, align = 'start', width, cla
     return () => { resize.disconnect(); view.removeEventListener('resize', place) }
   }, [anchor, align, view])
   useEffect(() => {
-    const down = (e: MouseEvent): void => { if (ref.current && !ref.current.contains(e.target as Node)) onClose() }
-    const key = (e: KeyboardEvent): void => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }
+    const down = (e: MouseEvent): void => { if (ref.current && !ref.current.contains(e.target as Node)) onClose('outside') }
+    const key = (e: KeyboardEvent): void => { if (e.key === 'Escape') { e.stopPropagation(); onClose('escape') } }
     const t = setTimeout(() => doc.addEventListener('mousedown', down), 0)
     doc.addEventListener('keydown', key, true)
     return () => { clearTimeout(t); doc.removeEventListener('mousedown', down); doc.removeEventListener('keydown', key, true) }
@@ -66,14 +66,32 @@ export function Popover({ anchor, onClose, children, align = 'start', width, cla
 export interface MenuItem { label: string; icon?: string; onClick?: () => void; danger?: boolean; hint?: string; divider?: boolean; checked?: boolean; disabled?: boolean }
 
 export function Menu({ items, onClose }: { items: MenuItem[]; onClose: () => void }): JSX.Element {
+  const search=useRef({prefix:'',at:0})
   return (
-    <div className="menu" role="menu">
+    <div className="menu" role="menu" onKeyDown={e=>{
+      if(e.ctrlKey || e.metaKey || e.altKey || e.nativeEvent.isComposing)return
+      const rows=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button'))
+      if(!rows.length)return
+      const selected=rows.indexOf(e.target as HTMLButtonElement)
+      const last=rows.length-1
+      if(e.key==='ArrowDown' || e.key==='ArrowUp' || e.key==='Home' || e.key==='End'){
+        e.preventDefault()
+        const index=e.key==='Home'?0:e.key==='End'?last:(selected+(e.key==='ArrowDown'?1:last)+rows.length)%rows.length
+        rows[index].focus()
+      }else if(e.key.length===1 && e.key.trim()){
+        const now=Date.now()
+        const prefix=(now-search.current.at<750?search.current.prefix:'')+e.key.toLowerCase()
+        search.current={prefix,at:now}
+        const match=rows.find(row=>row.querySelector('.menu-label')?.textContent?.trim().toLowerCase().startsWith(prefix))
+        if(match){e.preventDefault();match.focus()}
+      }
+    }}>
       {items.map((it, i) =>
         it.divider ? <div key={i} className="menu-divider" /> : (
-          <button key={i} role="menuitem" className={`menu-item ${it.danger ? 'danger' : ''}`} disabled={it.disabled} onClick={() => { onClose(); it.onClick?.() }}>
+          <button key={i} role={it.checked===undefined?"menuitem":"menuitemcheckbox"} aria-checked={it.checked} className={`menu-item ${it.danger ? 'danger' : ''}`} aria-disabled={it.disabled || undefined} title={it.disabled ? it.hint || "Unavailable here" : undefined} onClick={() => { if(it.disabled)return; onClose(); it.onClick?.() }}>
             <span className="menu-icon">{it.checked !== undefined ? (it.checked ? <Icon name="check" size={14} /> : null) : it.icon ? <Icon name={it.icon} size={15} /> : null}</span>
             <span className="menu-label">{it.label}</span>
-            {it.hint && <span className="menu-hint">{it.hint}</span>}
+            {it.disabled ? <small className="menu-unavailable">{it.hint || "Unavailable here"}</small> : it.hint && <span className="menu-hint">{it.hint}</span>}
           </button>
         )
       )}
@@ -87,7 +105,7 @@ export function MenuButton({ items, icon = 'more', title = 'More', label, small 
   return (
     <>
       <Button kind="ghost" small={small} icon={icon} title={title} onClick={(e) => setEl(e.currentTarget as HTMLElement)}>{label}</Button>
-      {el && <Popover anchor={el} align={align} onClose={() => setEl(null)}><Menu items={items} onClose={() => setEl(null)} /></Popover>}
+      {el && <Popover anchor={el} align={align} onClose={reason => {setEl(null);if(reason==="escape")el.focus({preventScroll:true})}}><Menu items={items} onClose={() => {setEl(null);el.focus({preventScroll:true})}} /></Popover>}
     </>
   )
 }

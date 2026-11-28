@@ -159,6 +159,7 @@ export function listBackups(): { name: string; date: string; size: number; mtime
 export function readBackup(name: string): Record<string, any> {
   const safe = path.basename(name)
   const raw = loadFile(path.join(backupDir(),safe))
+  if(!raw.pages || typeof raw.pages!=='object' || Array.isArray(raw.pages))throw new Error('This backup could not be read.')
   if(Number(raw.schema)>CURRENT_SCHEMA)throw Error('Update Deskbase before importing this workspace')
   return migrate(raw).data
 }

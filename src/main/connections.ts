@@ -110,13 +110,19 @@ async function connectMailbox(spec:ConnSpec){
   }
   return client
 }
+function mailboxPath(spec:ConnSpec): string {
+  const name=typeof spec.folder==='string'?spec.folder.trim():''
+  if (name.length>260 || /[\x00-\x1f\x7f]/.test(name)) throw Error('Invalid mailbox folder.')
+  return name || 'INBOX'
+}
 async function mail(spec:ConnSpec):Promise<FeedResult>{
+  const folder=mailboxPath(spec)
   const a=spec.account!,client=await connectMailbox(spec)
   try {
-    const status = await client.status('INBOX', { unseen: true, messages: true })
+    const status = await client.status(folder, { unseen: true, messages: true })
     const gmail = /gmail|googlemail/i.test(a.host)
     const web = mailPreset(a.preset).web
-    const lock = await client.getMailboxLock('INBOX')
+    const lock = await client.getMailboxLock(folder)
     let items: FeedItem[] = []
     try {
       const mailboxRevision=client.mailbox?String(client.mailbox.uidValidity):undefined
@@ -205,7 +211,7 @@ async function fetchSpec(spec: ConnSpec): Promise<FeedResult> {
 }
 
 async function fetchConn(spec: ConnSpec, force: boolean): Promise<FeedResult> {
-  const key = JSON.stringify([spec.id, spec.kind, spec.url, spec.repos, spec.account ?? null])
+  const key = JSON.stringify([spec.id, spec.kind, spec.url, spec.repos, spec.account ?? null, spec.kind==='mail'?mailboxPath(spec):null])
   const hit = cache.get(key)
   if (!force && hit && Date.now() - hit.at < FRESH) return hit
   const running = inflight.get(key)
@@ -259,12 +265,12 @@ export function registerConnections(): void {
   ipcMain.handle('conn:secrets', savedConnectionIds)
   ipcMain.handle('conn:mailSeen',async (_e,spec:ConnSpec,uid:string,revision:string,seen:boolean)=>{
     if(spec.kind!=='mail'||!/^[1-9]\d*$/.test(uid)||!revision||typeof seen!=='boolean')throw Error('Invalid mail item')
-    const key=JSON.stringify([spec.id,spec.kind,spec.url,spec.repos,spec.account??null])
+    const key=JSON.stringify([spec.id,spec.kind,spec.url,spec.repos,spec.account??null,mailboxPath(spec)])
     const previous=cache.get(key)
     if(!previous?.items?.some(item=>item.id===uid&&item.mailboxRevision===revision))throw Error('Refresh this inbox before changing the message')
     const client=await connectMailbox(spec)
     try{
-      const lock=await client.getMailboxLock('INBOX')
+      const lock=await client.getMailboxLock(mailboxPath(spec))
       try{
         if(!client.mailbox||String(client.mailbox.uidValidity)!==revision)throw Error('Inbox changed. Refresh and try again.')
         const flags=['\\Seen']

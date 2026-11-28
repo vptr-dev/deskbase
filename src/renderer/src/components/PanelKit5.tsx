@@ -1,10 +1,12 @@
+import { MediaQueuePage } from '../pages/MediaQueuePage'
+import { canonicalMedia, saveMedia } from '../lib/mediaQueue'
 import { isService, type ServiceId } from '../../../shared/services'
 // Panels from connections: calendar events, a news feed and GitHub issues and pull requests.
-import { getData, openView, toast, useData } from '../store'
+import { getData, openView, toast, updatePage, useData } from '../store'
 import type { ConnectionKind } from '../types'
 import type { FeedItem } from '../../../shared/feeds'
 import { api } from '../lib/api'
-import { type CalEvent, CONN_INFO, specOf, loadFeed, closeTodoist, useCalendarEvents, useFeed, useNowPlaying } from '../lib/connections'
+import { type CalEvent, CONN_INFO, specOf, loadFeed, closeTodoist, useCalendarEvents, useFeed, useFeeds, useNowPlaying } from '../lib/connections'
 import { mailPreset } from '../../../shared/feeds'
 import { useEffect, useState } from 'react'
 import { MONTHS_LONG, addDays, friendlyDay, parseDay, timeAgo, today } from '../lib/util'
@@ -67,7 +69,7 @@ export function EventsWidget({ cfg }: { cfg: Cfg }): JSX.Element {
 }
 
 // ---------- news feed ----------
-export function FeedRow({ item, summary, kind, connId }: { item: FeedItem; summary?: boolean; kind: ConnectionKind; connId?: string }): JSX.Element {
+export function FeedRow({ item, summary, kind, connId, folder }: { item: FeedItem; summary?: boolean; kind: ConnectionKind; connId?: string; folder?:string }): JSX.Element {
   const meta = { 'data-widget-item': item.title, 'data-item-url': item.url, 'data-item-summary': item.summary }
   if (isService(kind) && item.resumeCommand) return <button {...meta} data-item-action="Copy resume command" className="feed-row" title={'Copy ' + item.resumeCommand} onClick={() => {
     void navigator.clipboard.writeText(item.resumeCommand!).then(() => toast('Resume command copied')).catch(() => toast('Clipboard unavailable', { kind: 'error' }))
@@ -85,7 +87,7 @@ export function FeedRow({ item, summary, kind, connId }: { item: FeedItem; summa
       {item.mailboxRevision&&connId&&<button className="icon-btn" title={label} aria-label={label} data-item-action={label} onClick={async()=>{
         const c=getData().connections.find(c=>c.id===connId)
         if(!c)return
-        try{await api.conn.mailSeen(specOf(c),item.id,item.mailboxRevision!,!!item.unread);await loadFeed(c,true)}
+        try{await api.conn.mailSeen(specOf(c,folder),item.id,item.mailboxRevision!,!!item.unread);await loadFeed(c,true,folder)}
         catch(e){toast(e instanceof Error?e.message:'Could not update message',{kind:'error'})}
       }}><Icon name={item.unread?'check':'mail'} size={14}/></button>}</div>
     )
@@ -126,15 +128,79 @@ export function FeedRow({ item, summary, kind, connId }: { item: FeedItem; summa
   )
 }
 
-export function ListPanel({ cfg, kind }: { cfg: Cfg; kind: ServiceId | 'rss' | 'github' | 'mail' | 'todoist' }): JSX.Element {
+function MatchedFeedList({cfg,kind}: {cfg:Cfg;kind:'youtube'|'rss'}) {
+  const connections=useData(d=>d.connections)
+  const pages=useData(d=>d.pages)
+  const results=useFeeds(s=>s.results)
+  const queue=(cfg.queuePage && pages[cfg.queuePage]?.type==='mediaqueue' && !pages[cfg.queuePage].deletedAt ? pages[cfg.queuePage] : undefined)
+    || Object.values(pages).find(p=>p.type==='mediaqueue' && !p.deletedAt)
+  const sources=connections.filter(c=>{
+    if(c.kind!==kind || c.off)return false
+    if(kind==='rss')return cfg.conns?.includes(c.id)
+    if(cfg.mediaMode!=='channels')return c.id===(cfg.conn && cfg.conn!=='first'?cfg.conn:connections.find(x=>x.kind==='youtube'&&!x.off)?.id)
+    return !cfg.conns || cfg.conns.includes(c.id)
+  })
+  const key=sources.map(s=>s.id+':'+s.url).join('|')
+  useEffect(()=>{
+    if(cfg.mediaMode==='queue')return
+    for(const source of sources){
+      const entry=useFeeds.getState().results[source.id]
+      if(!entry || Date.now()-entry.at>300000)void loadFeed(source)
+    }
+  },[key,cfg.mediaMode])
+  if(kind==='youtube' && cfg.mediaMode==='queue')return queue?<MediaQueuePage page={queue} compact/>:<div className="small muted pad">Choose a media queue in panel settings.</div>
+  const bySource=sources.map(c=>({source:c,items:(results[c.id] || Object.values(c.offline || {}).find(x=>x.signature===JSON.stringify(specOf(c)))?.result)?.items || []}))
+  const rows=cfg.mediaSort==='rotation' ? Array.from({length:Math.max(0,...bySource.map(s=>s.items.length))},(_,i)=>bySource.flatMap(s=>s.items[i]?[{source:s.source,item:s.items[i]}]:[])).flat()
+    : bySource.flatMap(s=>s.items.map(item=>({source:s.source,item})))
+  if(cfg.mediaSort!=='rotation')rows.sort((a,b)=>cfg.mediaSort==='title'?a.item.title.localeCompare(b.item.title):((a.item.date || 0)-(b.item.date || 0))*(cfg.mediaSort==='oldest'?1:-1))
+  const matches=new Set<string>()
+  const watched=new Set((queue?.mediaQueue?.entries || []).filter(e=>e.watched).map(e=>canonicalMedia(e.url)))
+  const hide=typeof queue?.mediaQueue?.spoilerUntil==='string' && queue.mediaQueue.spoilerUntil>=today()
+  const spoilers=hide?(queue!.mediaQueue!.spoilerWords || '').toLowerCase().split(/[,\n]/).map(w=>w.trim()).filter(Boolean):[]
+  const list=rows.filter(({item})=>{
+    const id=item.url?canonicalMedia(item.url):item.id
+    if(matches.has(id) || (cfg.unwatched&&watched.has(id)))return false
+    if(spoilers.some(word=>item.title.toLowerCase().includes(word)))return false
+    if(cfg.textFilter && ![item.title,item.author,item.summary].some(s=>s?.toLowerCase().includes(String(cfg.textFilter).toLowerCase())))return false
+    matches.add(id);return true
+  }).slice(0,Number(cfg.count)||8)
+  return <div className="feed-panel">
+    {cfg.topic && <strong className="small">{cfg.topic}</strong>}
+    {sources.filter(c=>results[c.id] && !results[c.id].ok).map(c=><div key={c.id} className="row wrap gap-xs small muted">
+      {c.name || 'Feed'} · {results[c.id].error || 'Refresh failed'}<button className="link" onClick={()=>void loadFeed(c,true)}>Retry</button>
+    </div>)}
+    {list.map(({source,item})=><div key={item.url?canonicalMedia(item.url):source.id+':'+item.id} className="row gap-xs media-feed-row">
+      <FeedRow item={item} summary={cfg.summary!==false} kind={kind} connId={source.id}/>
+      <button className="icon-btn" aria-label={'Save '+item.title} onClick={()=>{
+        if(saveMedia({url:item.url,title:item.title,source:source.name||item.author||'',topic:cfg.topic||''},queue?.id))toast('Saved to media queue',{undo:true})
+      }}><Icon name="bookmark" size={14}/></button>
+      {kind==='youtube' && <button className="icon-btn" aria-label={'Mark '+item.title+(watched.has(canonicalMedia(item.url))?' unwatched':' watched')} onClick={()=>{
+        const target=saveMedia({url:item.url,title:item.title,source:source.name||item.author||'',topic:cfg.topic||''},queue?.id)
+        if(target)updatePage(target,p=>{const saved=p.mediaQueue?.entries.find(e=>canonicalMedia(e.url)===canonicalMedia(item.url));if(saved)saved.watched=!saved.watched})
+      }}><Icon name={watched.has(canonicalMedia(item.url))?'check':'eye'} size={14}/></button>}
+    </div>)}
+  </div>
+}
+
+function SingleFeedList({ cfg, kind }: { cfg: Cfg; kind: ServiceId | 'rss' | 'github' | 'mail' | 'todoist' }): JSX.Element {
   const first = useData((d) => d.connections.find((c) => c.kind === kind && !c.off)?.id)
   const id = cfg.conn && cfg.conn !== 'first' ? cfg.conn : first
-  const { conn, result, busy } = useFeed(id)
+  const folder=kind==='mail' && typeof cfg.folder==='string'?cfg.folder.trim() || undefined:undefined
+  const { conn, result, busy } = useFeed(id,folder)
   if (!conn || conn.kind !== kind) return <NoConnection kind={kind} />
   if (conn.off) return <div className="muted small pad">Paused</div>
   if (!result) return <div className="muted small pad">{busy ? 'Loading…' : ''}</div>
-  if (!result.ok && !result.items?.length) return <div className="danger small pad">{result.error}</div>
+  if (!result.ok && !result.items?.length) return <div className="danger small pad">{result.error} <button className="link" onClick={()=>void loadFeed(conn,true,folder)}>Retry</button></div>
   let items = result.items ?? []
+  if (kind==='trello') {
+    const member=String(cfg.memberFilter || '').trim().toLowerCase()
+    const label=String(cfg.labelFilter || '').trim().toLowerCase()
+    items=items.filter(i=>(!member || i.members?.some(m=>m.toLowerCase().includes(member))) &&
+      (!label || i.labels?.some(l=>l.name.toLowerCase().includes(label))) &&
+      (!cfg.dueBy || (i.due && i.due<=cfg.dueBy && i.state!=='closed')))
+  }
+  if (kind==='github' && cfg.repoFilter) items=items.filter(i=>i.repo?.toLowerCase()===String(cfg.repoFilter).trim().toLowerCase())
+  if (kind==='github' && cfg.reviewState) items=items.filter(i=>i.state===cfg.reviewState)
   if (kind === 'github' && cfg.show === 'issues') items = items.filter((i) => i.kind === 'issue')
   if (kind === 'github' && cfg.show === 'prs') items = items.filter((i) => i.kind === 'pr')
   if (kind === 'mail' && cfg.unreadOnly) items = items.filter((i) => i.unread)
@@ -148,10 +214,17 @@ export function ListPanel({ cfg, kind }: { cfg: Cfg; kind: ServiceId | 'rss' | '
       {!result.ok && <Icon name="alert" size={13} className="danger" />}
     </button>
   ) : null
-  if (!items.length) return <div className="feed-panel">{head}</div>
-  return <div className={`feed-panel ${kind}`}>{head}{items.map((i) => <FeedRow key={i.id} item={i} kind={kind} connId={conn.id} summary={(kind === 'rss' || isService(kind)) && cfg.summary !== false} />)}</div>
+  return <div className={`feed-panel ${kind}`}>{head}{!result.ok && <div className="row gap-xs wrap small muted">
+    {result.error}{result.offlineAt ? ' · Last successful refresh '+timeAgo(result.offlineAt) : ''}
+    <button className="link" onClick={()=>void loadFeed(conn,true,folder)}>Retry</button>
+  </div>}{items.map((i) => <FeedRow key={i.id} item={i} kind={kind} connId={conn.id} folder={folder} summary={(kind === 'rss' || isService(kind)) && cfg.summary !== false} />)}</div>
 }
 
+export function ListPanel({cfg,kind}:{cfg:Cfg;kind:ServiceId|'rss'|'github'|'mail'|'todoist'}):JSX.Element {
+  if(kind==='youtube')return <MatchedFeedList cfg={cfg} kind={kind}/>
+  if(kind==='rss' && cfg.conns?.length)return <MatchedFeedList cfg={cfg} kind={kind}/>
+  return <SingleFeedList cfg={cfg} kind={kind}/>
+}
 export const FeedWidget = ({ cfg }: { cfg: Cfg }): JSX.Element => <ListPanel cfg={cfg} kind="rss" />
 export const GitHubWidget = ({ cfg }: { cfg: Cfg }): JSX.Element => <ListPanel cfg={cfg} kind="github" />
 export const MailWidget = ({ cfg }: { cfg: Cfg }): JSX.Element => <ListPanel cfg={cfg} kind="mail" />

@@ -1,3 +1,4 @@
+import { assistantPageDetails, editAssistantBlock, editAssistantLayout, editAssistantRoutine, editAssistantView, insertAssistantTool } from './assistantLayout'
 // The assistant: chats, what the model is told, the lookups it can ask for, and the changes it can make.
 // Lookups use a provider-neutral text protocol (```tool blocks) so local models work too; changes are
 // ```actions blocks that the user approves, or that are applied straight away when access is "auto".
@@ -5,11 +6,11 @@ import { create } from 'zustand'
 import { emojiToIcon } from '../../../shared/emoji-icons'
 import { type AiAction, type AiToolCall, type ChatMessage, extractActions, extractToolCalls } from '../../../shared/ai-core'
 import { markdownToBlocks } from '../../../shared/markdown'
-import { act, addTask, getData, openPage, setTaskDone, toast, upsert, useApp } from '../store'
+import { act, addTask, batchButtonEdits, getData, openPage, setTaskDone, toast, upsert, useApp } from '../store'
 import type { AppData, AssistantChat, AssistantMessage, AssistantSettings, Page, PageType } from '../types'
 import { api } from './api'
 import { useFeeds, useMedia } from './connections'
-import { COLORS, newPage, typeInfo } from './defaults'
+import { COLORS, newPage, PAGE_TYPES, typeInfo } from './defaults'
 import { addOption, addRow, cellValue, datedRows, propText, rowsOf, setRowProp } from './db'
 import { pageToMarkdown } from './exporters'
 import { habitDoneOn, habitScheduled } from './habits'
@@ -100,7 +101,7 @@ function workspaceState(d: AppData): string {
 const TOOL_TEXT = `## Looking things up
 To read something that is not shown here, reply with only a fenced code block whose language is \`tool\` and stop; the app answers with the results and you continue. You may ask for several at once as a JSON array.
 {"name":"search","args":{"query":"…"}}  pages, tasks and database rows that mention it
-{"name":"read_page","args":{"page":"page title"}}  a page's content (a database lists its rows)
+{"name":"read_page","args":{"page":"page title"}}  a page's content, including panel, view and editable block ids
 {"name":"list_tasks","args":{"filter":"today|overdue|week|undated|done|all","page":"optional page title"}}
 {"name":"calendar","args":{"from":"YYYY-MM-DD","to":"YYYY-MM-DD"}}  tasks, dated rows, deadlines and calendar events between two days
 {"name":"connections","args":{"kind":"mail|github|rss|todoist|all"}}  the latest from connected services: unread mail, GitHub issues and pull requests, news feeds, Todoist tasks, and what is playing
@@ -114,6 +115,12 @@ When the user asks you to add, create, plan or change something, also include ON
 {"type":"create_page","title":"…","pageType":"doc|tasks|habits|journal|goals|tracker","icon":"emoji","markdown":"page content in Markdown"}
 {"type":"append_to_page","markdown":"…","page":"page title (leave out for the open page)"}
 {"type":"rename_page","page":"current title","title":"new title"}
+{"type":"edit_layout","page":"home, dashboard or document title","create":true,"panels":[{"action":"add","kind":"calendar","title":"Exam calendar","source":"calendar page title","width":7,"height":4},{"action":"add","kind":"study","source":"Study deck title","width":5,"height":4},{"action":"add","kind":"timer","config":{"minutes":25}}]}
+Use edit_layout for one atomic set of dashboard changes. Existing panels can be configured, moved or removed by exact id with "action":"configure|move|remove". Use the exact named source. Available panel kinds include calendar, tasks, study, timer, note, wishlist, tracker, habits, feed, reading, workout, value and database.
+{"type":"add_tool","page":"document title","kind":"calendar|study|tasks|wishlist|project","source":"optional existing named tool","title":"new source title if needed"}
+{"type":"edit_view","page":"database title","view":"optional existing view name or id","kind":"table|board|calendar|gallery|list","name":"View name","groupBy":"optional status property","date":"optional date property"}
+{"type":"edit_block","page":"document title","id":"exact editable block id","text":"new block text"}
+{"type":"set_routine","page":"home or dashboard title","panel":"optional existing timer or button id","title":"Start study","steps":[{"kind":"task","page":"Planner title","title":"Review notes"},{"kind":"addValue","target":"Value name","amount":1}]}
 {"type":"add_row","database":"database title","title":"…","props":{"Property name":"value"}}
 {"type":"add_habit","name":"…","icon":"emoji","kind":"good|bad"}
 {"type":"add_goal","title":"…","milestones":["…"],"deadline":"YYYY-MM-DD"}
@@ -179,10 +186,10 @@ function runTool(d: AppData, c: AiToolCall): string {
     case 'read_page': {
       const p = findPage(d, a.page)
       if (!p) return `There is no page called "${a.page}".`
-      if (p.type === 'database') return rowsText(d, p)
+      if (p.type === 'database') return rowsText(d,p)+assistantPageDetails(p,d)
       const body = pageToMarkdown(p.id)
       const tasks = Object.values(d.tasks).filter((x) => x.pageId === p.id)
-      return `Page "${p.title || 'Untitled'}" (${typeInfo(p.type).name}):\n${body.slice(0, 16000)}${tasks.length ? `\nTasks on this page:\n${tasks.slice(0, 60).map(taskLine).join('\n')}` : ''}`
+      return `Page "${p.title || 'Untitled'}" (${typeInfo(p.type).name}):\n${body.slice(0, 16000)}${tasks.length ? `\nTasks on this page:\n${tasks.slice(0, 60).map(taskLine).join('\n')}` : ''}` + assistantPageDetails(p,d)
     }
     case 'list_tasks': {
       const f = String(a.filter ?? 'all')
@@ -260,6 +267,11 @@ export function describeAction(a: AiAction): { icon: string; text: string } {
     case 'add_task': return { icon: 'square-check-big', text: `Task: ${a.title}${a.due ? ` · ${a.due}${a.time ? ' ' + a.time : ''}` : ''}${a.subtasks?.length ? ` · ${a.subtasks.length} subtasks` : ''}` }
     case 'complete_task': return { icon: 'check', text: `Done: ${d.tasks[a.id]?.title ?? 'a task'}` }
     case 'update_task': return { icon: 'edit', text: `Change: ${d.tasks[a.id]?.title ?? 'a task'}${a.due ? ` → ${a.due}` : ''}${a.title ? ` → “${a.title}”` : ''}` }
+    case 'edit_layout': return {icon:'layout',text:`Layout on "${a.page}" · ${Array.isArray(a.panels)?a.panels.length:0} panel changes`}
+    case 'edit_view': return {icon:'database',text:'Edit view on '+a.page}
+    case 'edit_block': return {icon:'edit',text:'Edit block on '+a.page+' · '+String(a.text || '').slice(0,80)}
+    case 'set_routine': return {icon:'play',text:'Routine '+(a.title || '')+' on '+a.page}
+    case 'add_tool': return {icon:'plus',text:`Add ${a.title || a.kind} to "${a.page}"`}
     case 'create_page': return { icon: a.icon || 'file-text', text: `New page: ${a.title}` }
     case 'append_to_page': return { icon: 'plus', text: `Add to ${a.page ? `“${a.page}”` : 'this page'}: ${a.markdown.split('\n')[0].slice(0, 60)}` }
     case 'rename_page': return { icon: 'edit', text: `Rename “${a.page}” to “${a.title}”` }
@@ -276,8 +288,13 @@ const isDay = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-\d{2
 export function applyAction(a: AiAction): boolean {
   const cur = useApp.getState().current
   const d = getData()
-  const PAGE_TYPES: PageType[] = ['doc', 'tasks', 'board', 'habits', 'journal', 'goals', 'tracker', 'calendar', 'focus', 'today', 'database', 'dashboard']
+  const types = PAGE_TYPES.map(p=>p.type)
   switch (a.type) {
+    case 'edit_layout': return editAssistantLayout(a)
+    case 'add_tool': return insertAssistantTool(a)
+    case 'edit_view': return editAssistantView(a)
+    case 'edit_block': return editAssistantBlock(a)
+    case 'set_routine': return editAssistantRoutine(a)
     case 'add_task': {
       if (!a.title) return false
       const here = cur && ['tasks', 'board'].includes(d.pages[cur]?.type) ? cur : findOrCreatePage('tasks', 'To-do')
@@ -304,7 +321,7 @@ export function applyAction(a: AiAction): boolean {
       return true
     }
     case 'create_page': {
-      const type = PAGE_TYPES.includes(a.pageType as PageType) ? (a.pageType as PageType) : 'doc'
+      const type = types.includes(a.pageType as PageType) ? (a.pageType as PageType) : 'doc'
       const p = newPage(type, a.title || 'Untitled')
       if (a.icon) p.icon = emojiToIcon(a.icon, 'file-text')
       if (a.markdown) p.blocks = markdownToBlocks(a.markdown)
@@ -314,7 +331,7 @@ export function applyAction(a: AiAction): boolean {
     }
     case 'append_to_page': {
       const target = a.page ? findPage(d, a.page)?.id : cur && !cur.startsWith('@') ? cur : null
-      if (!target || !a.markdown) return false
+      if (!target || !a.markdown || d.pages[target]?.locked || d.pages[target]?.deletedAt) return false
       const blocks = markdownToBlocks(a.markdown)
       act((dr) => {
         const p = dr.pages[target]
@@ -328,7 +345,7 @@ export function applyAction(a: AiAction): boolean {
     }
     case 'rename_page': {
       const p = findPage(d, a.page)
-      if (!p || !a.title) return false
+      if (!p || p.locked || !a.title) return false
       act((dr) => { dr.pages[p.id].title = a.title; dr.pages[p.id].updatedAt = Date.now() })
       return true
     }
@@ -385,13 +402,22 @@ export function applyAction(a: AiAction): boolean {
 
 /** Applies some of a reply's actions and marks them done on the message. */
 export function applyActions(chatId: string, msgId: string, actions: AiAction[], which?: number[]): number {
-  const list = which ?? actions.map((_, i) => i)
+  const access=getData().assistant.settings.access
+  if(access!=='ask' && access!=='auto')return 0
+  const list = which ?? actions.map((_,i)=>i)
   let ok = 0
-  for (const i of list) if (actions[i] && applyAction(actions[i])) ok++
-  act((d) => {
-    const m = chatOf(d, chatId)?.messages.find((x) => x.id === msgId)
-    if (m) m.applied = [...new Set([...(m.applied ?? []), ...list])]
-  }, { history: false })
+  batchButtonEdits(()=>{
+    const m=chatOf(getData(),chatId)?.messages.find(x=>x.id===msgId)
+    const applied=new Set(m?.applied || [])
+    const successful:number[]=[]
+    for(const i of list) if(!applied.has(i) && actions[i] && applyAction(actions[i])){
+      ok++;applied.add(i);successful.push(i)
+    }
+    if(m && successful.length)act(d=>{
+      const message=chatOf(d,chatId)?.messages.find(x=>x.id===msgId)
+      if(message)message.applied=[...applied]
+    })
+  })
   return ok
 }
 

@@ -87,7 +87,8 @@ export function replaceData(raw: any, message: string): void {
   const data = normalize(raw)
   undoStack.length = 0
   redoStack.length = 0
-  useApp.setState({ data, current: data.rootOrder[0] ?? null, canUndo: false, canRedo: false })
+  dismissedOverlay=null
+  useApp.setState({ data, overlay:null, overlayArg:null, current: data.rootOrder[0] ?? null, canUndo: false, canRedo: false })
   scheduleSave()
   toast(message)
 }
@@ -203,7 +204,20 @@ export function openPage(id: string): void {
   }, { history: false })
 }
 
-export const setOverlay = (overlay: Overlay, arg: any = null): void => useApp.setState({ overlay, overlayArg: arg })
+let dismissedOverlay: { overlay: NonNullable<Overlay>; arg: unknown } | null = null
+export function setOverlay(overlay: Overlay, arg: any = null): void {
+  const current=useApp.getState()
+  if(!overlay && current.overlay)dismissedOverlay={overlay:current.overlay,arg:current.overlayArg}
+  useApp.setState({overlay,overlayArg:arg})
+}
+
+export function reopenOverlay(): boolean {
+  if(!dismissedOverlay || useApp.getState().overlay)return false
+  const {overlay,arg}=dismissedOverlay
+  dismissedOverlay=null
+  setOverlay(overlay,arg)
+  return true
+}
 
 // ---------- pages ----------
 export function createPage(type: PageType, parentId: string | null = null, title?: string, index?: number): string {

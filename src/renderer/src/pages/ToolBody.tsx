@@ -1,3 +1,7 @@
+import { HomePage } from './HomePage'
+import { MediaQueuePage } from './MediaQueuePage'
+import { OutingsPage } from './OutingsPage'
+import { MoneyPage } from './MoneyPage'
 import { HouseholdPage } from './HouseholdPage'
 import type { Page } from '../types'
 import { BoardPage, TasksPage } from './TasksPage'
@@ -28,6 +32,10 @@ export function ToolBody({ page, embedded = false }: { page: Page; embedded?: bo
     case 'focus': return <FocusPage />
     case 'workout': return <WorkoutLog key={page.id} page={page}/>
     case 'reading': case 'list': return <ListTracker key={page.id} page={page} />
+    case 'homehub': return <HomePage key={page.id} page={page}/>
+    case 'mediaqueue': return <MediaQueuePage key={page.id} page={page}/>
+    case 'outings': return <OutingsPage key={page.id} page={page}/>
+    case 'money': return <MoneyPage key={page.id} page={page}/>
     case 'household': return <HouseholdPage key={page.id} page={page} />
     case 'study': return <StudyDeck key={page.id} page={page} />
     case 'wishlist': return <WishlistPage key={page.id} page={page} />

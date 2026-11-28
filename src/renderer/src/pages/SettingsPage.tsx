@@ -1,14 +1,15 @@
+import { RoutineHistory } from '../components/ButtonActions'
 import { useFeeds } from '../lib/connections'
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { openView, flushSave, replaceData, setOverlay, setSettings, toast, useApp, useData, act } from '../store'
 import { WorkspacePassword } from '../components/WorkspacePassword'
 import { markdownToBlocks } from '../../../shared/markdown'
-import { newPage, DEFAULT_PRESETS } from '../lib/defaults'
-import type { AssistantPreset, AssistantSettings as AssistantSettingsT } from '../types'
+import { newPage, normalize, DEFAULT_PRESETS } from '../lib/defaults'
+import type { AppData, AssistantPreset, AssistantSettings as AssistantSettingsT } from '../types'
 import { api, isDesktop, type AppInfo, type UpdateStatus } from '../lib/api'
 import { exportAll, tasksToCsv } from '../lib/exporters'
 import { today } from '../lib/util'
-import { Button, Modal, ConfirmButton, IconPickerButton, Segmented, SideIndex, Toggle, useSectionIndex } from '../components/ui'
+import { Button, Modal, IconPickerButton, Segmented, SideIndex, Toggle, useSectionIndex } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { PROVIDERS, type AiConfig } from '../../../shared/ai-core'
 import { PlaceSearch } from '../components/PanelKit'
@@ -82,6 +83,30 @@ export function SettingsPage(): JSX.Element {
   const [info, setInfo] = useState<AppInfo | null>(null)
   const [backups, setBackups] = useState<{ name: string; date: string; size: number }[]>([])
   const [upd, setUpd] = useState<UpdateStatus>({ state: 'idle' })
+  const [preview,setPreview]=useState<{name:string;data:AppData}|null>(null)
+  const [readingBackup,setReadingBackup]=useState(false)
+  const [restoring,setRestoring]=useState(false)
+  async function previewBackup(name:string):Promise<void> {
+    if(readingBackup)return
+    setReadingBackup(true)
+    try{
+      const raw=await api.readBackup(name)
+      if(!raw)throw new Error('This backup could not be read.')
+      setPreview({name,data:normalize(raw)})
+    }catch(e){toast(e instanceof Error?e.message:'Could not read backup.',{kind:'error'})}
+    finally{setReadingBackup(false)}
+  }
+  async function restoreBackup():Promise<void> {
+    if(!preview || restoring)return
+    setRestoring(true)
+    try{
+      await flushSave()
+      if(useApp.getState().saving==='error' || !await api.createBackup())throw new Error('Could not back up current data.')
+      replaceData(preview.data,'Backup restored')
+      setPreview(null)
+    }catch(e){toast(e instanceof Error?e.message:'Restore failed.',{kind:'error'})}
+    finally{setRestoring(false)}
+  }
   const [confirmErase, setConfirmErase] = useState(false)
   const [erasing, setErasing] = useState(false)
   const erase = async (): Promise<void> => {
@@ -120,8 +145,8 @@ export function SettingsPage(): JSX.Element {
             <Row label="Sounds"><Toggle checked={s.sounds} onChange={(v) => set((x) => { x.sounds = v })} /></Row>
             {isDesktop && <StartWithWindows />}
             {isDesktop && <Row label="Close to tray" sub="Closing the window keeps it running in the tray"><Toggle checked={s.closeToTray} onChange={(v) => set((x) => { x.closeToTray = v })} /></Row>}
-            <Row label="Search shortcut"><select className="input" value={s.searchKey||'k'} onChange={e=>set(x=>{x.searchKey=e.target.value})}>{['k','p','f'].map(k=><option key={k} value={k}>Ctrl + {k.toUpperCase()}</option>)}</select></Row>
-            {isDesktop&&s.quickAddHotkey&&<Row label="Quick add shortcut"><select className="input" value={s.quickAddKey||'CommandOrControl+Shift+Space'} onChange={e=>set(x=>{x.quickAddKey=e.target.value})}>{['CommandOrControl+Shift+Space','CommandOrControl+Alt+Q','Alt+Shift+Q'].map(k=><option key={k} value={k}>{k.replace('CommandOrControl','Ctrl')}</option>)}</select></Row>}
+            <Row label="Submenus open"><Segmented small value={s.submenuSide || 'right'} options={[{value:'left',label:'Left'},{value:'right',label:'Right'}]} onChange={value=>set(x=>{x.submenuSide=value})}/></Row>
+            <Row label="Keyboard shortcuts"><Button small icon="keyboard" onClick={()=>setOverlay("shortcuts")}>Edit</Button></Row>
             {isDesktop && <Row label="Quick add hotkey" sub="Add a task from anywhere"><Toggle checked={s.quickAddHotkey} onChange={(v) => set((x) => { x.quickAddHotkey = v })} /></Row>}
           </section>
           {isDesktop && <section className="set-section glass" data-section="widget"><DesktopSettings /></section>}
@@ -130,6 +155,7 @@ export function SettingsPage(): JSX.Element {
             <TagManager/>
             {isDesktop&&<details><summary>Workspace password</summary><p className="small muted">Protects local pages, images, history and backups. Keep your password safe. Exported files are readable without it.</p><WorkspacePassword mode={protectedFiles?'disable':'enable'} onDone={()=>setProtectedFiles(!protectedFiles)}/></details>}
             <h3>Data & backups</h3>
+            <RoutineHistory/>
             {isDesktop && <StorageBreakdown/>}
             <p className="muted small">Everything is stored on this computer{info?.dataPath ? <> in <code>{info.dataPath}</code></> : null}. Updates never touch your data, and a backup is made every day.</p>
             <Row label="Import Markdown pages"><label className="btn btn-sm">Choose files<input type="file" accept=".md,.markdown" multiple hidden onChange={async e=>{
@@ -142,7 +168,12 @@ export function SettingsPage(): JSX.Element {
             <Row label="Export everything" sub="A single JSON file you can import later"><Button small icon="download" onClick={() => exportAll()}>Export</Button></Row>
             <Row label="Export tasks as CSV"><Button small icon="download" onClick={() => api.exportFile(tasksToCsv(), `tasks-${today()}.csv`)}>CSV</Button></Row>
             <Row label="Import" sub="Replaces current data. A backup is made first."><Button small icon="upload" onClick={async () => {
-              try { const d = await api.importFile(); if (d) { replaceData(d, 'Import complete') } } catch (e: any) { toast(e?.message ?? 'Import failed', { kind: 'error' }) }
+              try {
+                await flushSave()
+                if(useApp.getState().saving==='error')throw new Error('Could not save current data. Import was cancelled.')
+                const d = await api.importFile()
+                if(d)replaceData(d,'Import complete')
+              } catch (e) { toast(e instanceof Error?e.message:'Import failed', {kind:'error'}) }
             }}>Import</Button></Row>
             {isDesktop && <Row label="Data folder"><Button small icon="folder" onClick={() => api.openDataFolder()}>Open</Button></Row>}
             {isDesktop && <>
@@ -152,11 +183,25 @@ export function SettingsPage(): JSX.Element {
                 {backups.map((b) => (
                   <div key={b.name} className="trash-row">
                     <span className="grow ellipsis small">{b.date}<span className="muted"> · {b.name.replace(/^(?:planner|deskbase)-[\dT-]+-?/, '').replace('.json', '')} · {(b.size / 1024).toFixed(0)} KB</span></span>
-                    <ConfirmButton label="Restore" confirmLabel="Restore this" icon="restore" onConfirm={async () => { const d = await api.readBackup(b.name); if (d) replaceData(d, 'Backup restored') }} />
+                    <Button small icon="eye" disabled={readingBackup} onClick={()=>void previewBackup(b.name)}>Preview</Button>
                   </div>
                 ))}
               </div>
             </>}
+            {preview && <Modal title="Preview backup" onClose={()=>{if(!restoring)setPreview(null)}}>
+              <div className="modal-body doc-tool-dialog">
+                <strong>{preview.name}</strong>
+                <dl className="storage-breakdown">
+                  <div><dt>Pages</dt><dd>{Object.values(preview.data.pages).filter(p=>!p.deletedAt && !p.rowOf).length}</dd></div>
+                  <div><dt>Tasks</dt><dd>{Object.keys(preview.data.tasks).length}</dd></div>
+                  <div><dt>Database rows</dt><dd>{Object.values(preview.data.pages).filter(p=>!p.deletedAt && p.rowOf).length}</dd></div>
+                </dl>
+                <ul>{preview.data.desktop.spaces.map(space=><li key={space.id}>{space.name} · {preview.data.desktop.widgets.filter(w=>w.space===space.id).length} panels</li>)}</ul>
+                <p>Restoring replaces your current data. A backup of your current data is saved first.</p>
+                <div className="row end gap-sm"><Button disabled={restoring} onClick={()=>setPreview(null)}>Cancel</Button>
+                  <Button disabled={restoring} kind="primary" onClick={()=>void restoreBackup()}>{restoring?'Restoring…':'Restore backup'}</Button></div>
+              </div>
+            </Modal>}
             <Row label="Erase all data" sub="Starts fresh. A backup is made first.">
               <Button small kind="ghost" icon="trash" onClick={() => setConfirmErase(true)}>Erase</Button>
                 {confirmErase && <Modal title="Erase all data?" width={410} onClose={() => { if (!erasing) setConfirmErase(false) }}>
@@ -175,7 +220,6 @@ export function SettingsPage(): JSX.Element {
                 : <Button small icon="restore" disabled={upd.state === 'checking' || upd.state === 'downloading' || upd.state === 'dev'} onClick={() => api.updater.check()}>Check now</Button>}
             </Row>
             <Row label="Source code"><Button small kind="ghost" icon="external" onClick={() => api.openExternal('https://github.com/vptr-dev/deskbase')}>GitHub</Button></Row>
-            <Row label="Keyboard shortcuts"><Button small kind="ghost" icon="keyboard" onClick={() => setOverlay('shortcuts')}>View</Button></Row>
           </section>
         </div>
       </div>

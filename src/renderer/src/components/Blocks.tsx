@@ -303,7 +303,7 @@ export function EquationBlock({ block, locked, set }: { block: Block; locked?: b
 export function ButtonBlock({ block, locked, set, addTodos }: { block: Block; locked?: boolean; set: SetBlock; addTodos: (lines: string[]) => void }): JSX.Element {
   const [cfg, setCfg] = useState<HTMLElement | null>(null)
   const a = block.action ?? defaultAction
-  const run = (e: React.MouseEvent): void => runButtonAction(a, e, addTodos)
+  const run = (e: React.MouseEvent): void => runButtonAction(a, e, addTodos, block.text || 'Button')
   return (
     <div className="button-block">
       <button className={`btn ${block.style === 'plain' ? '' : 'btn-primary'}`} onClick={run} onAuxClick={(e) => { if (e.button === 1) run(e) }}>

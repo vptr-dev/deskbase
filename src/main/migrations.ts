@@ -9,7 +9,7 @@
 
 import { emojiToIcon, isEmoji } from '../shared/emoji-icons'
 
-export const CURRENT_SCHEMA = 29
+export const CURRENT_SCHEMA = 32
 
 type Raw = Record<string, any>
 
@@ -261,6 +261,12 @@ migrations[26] = d => d
 migrations[27] = d => d
 // Household pages keep recipes, meals, pantry and grocery receipts together.
 migrations[28] = d => d
+// Money and outings tools use optional local page records.
+migrations[29] = d => d
+// Named offline media queues retain locally saved watch progress.
+migrations[30] = d => d
+// Home profiles and routine action metadata extend existing pages and buttons.
+migrations[31] = d => d
 
 export function migrate(input: Raw): { data: Raw; from: number; changed: boolean } {
   let data: Raw = input && typeof input === 'object' ? input : {}

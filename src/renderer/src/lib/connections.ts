@@ -8,7 +8,7 @@ import type { AppData, Block, Connection, ConnectionKind, Page } from '../types'
 import { act, getData, toast, useApp, useData } from '../store'
 import { type MediaState, api, isDesktop } from './api'
 import { refreshFromNotion } from './importer'
-import { uid } from './util'
+import { today, uid } from './util'
 
 import { SERVICES } from '../../../shared/services'
 
@@ -31,20 +31,45 @@ const MAX_AGE: Partial<Record<ConnectionKind, number>> = { mail: 4 * 60 * 1000, 
 
 export const useFeeds = create<{ results: Record<string, FeedResult>; busy: Record<string, boolean>; secrets: string[] }>(() => ({ results: {}, busy: {}, secrets: [] }))
 
-export const specOf = (c: Connection): ConnSpec => ({ id: c.id, kind: c.kind, url: c.url, repos: c.repos, ...(c.account ? { account: { ...c.account } } : {}) })
-
+const feedKey=(id:string,folder?:string):string=>folder && folder.toUpperCase()!=='INBOX'?JSON.stringify([id,folder]):id
+export const specOf = (c: Connection,folder?:string): ConnSpec => ({
+  id:c.id,kind:c.kind,url:c.url,repos:c.repos,...(c.account?{account:{...c.account}}:{}),...(folder?{folder}:{})
+})
+const signature=(conn:Connection,folder?:string)=>JSON.stringify(specOf(conn,folder))
+export const pausedFeed=(c:Connection):boolean=>!!c.pauseUntil && c.pauseUntil>=today()
+function offlineResult(c:Connection,folder?:string):FeedResult|undefined {
+  const entry=c.offline?.[feedKey(c.id,folder)]
+  return entry?.signature===signature(c,folder)?entry.result:undefined
+}
 const latestRequest = new Map<string, symbol>()
-export async function loadFeed(c: Connection, force = false): Promise<FeedResult> {
-  const request = Symbol()
-  latestRequest.set(c.id, request)
-  useFeeds.setState(s => ({ busy: { ...s.busy, [c.id]: true } }))
-  let result: FeedResult
-  try { result = await api.conn.fetch(specOf(c), force) }
-  catch { result = { ok: false, at: Date.now(), error: 'Could not reach this connection.' } }
-  if (latestRequest.get(c.id) === request) {
-    latestRequest.delete(c.id)
-    useFeeds.setState(s => ({ results: { ...s.results, [c.id]: result }, busy: { ...s.busy, [c.id]: false } }))
+export async function loadFeed(c: Connection, force = false, folder?:string): Promise<FeedResult> {
+  const id=feedKey(c.id,folder)
+  if(!force && pausedFeed(c))return useFeeds.getState().results[id] || offlineResult(c,folder) || {ok:false,at:Date.now(),error:'Refresh paused'}
+  const request=Symbol()
+  latestRequest.set(id,request)
+  useFeeds.setState(s=>({busy:{...s.busy,[id]:true}}))
+  let result:FeedResult
+  try {result=await api.conn.fetch(specOf(c,folder),force)}
+  catch {result={ok:false,at:Date.now(),error:'Could not reach this connection.'}}
+  if(latestRequest.get(id)!==request)return result
+  latestRequest.delete(id)
+  const current=getData().connections.find(x=>x.id===c.id)
+  if(!current || signature(current,folder)!==signature(c,folder)){
+    useFeeds.setState(s=>({busy:{...s.busy,[id]:false}}))
+    return result
   }
+  const prior=offlineResult(current,folder)
+  if(result.ok && !['codex','claude','notion'].includes(c.kind)){
+    const cached={...result,items:result.items?.slice(0,60),events:result.events?.slice(0,350),cancelledEvents:result.cancelledEvents?.slice(0,100)}
+    if(JSON.stringify(cached).length<260000 && prior?.at!==cached.at)act(d=>{
+      const conn=d.connections.find(x=>x.id===c.id)
+      if(!conn)return
+      conn.offline={...Object.fromEntries(Object.entries(conn.offline || {}).filter(([key])=>key!==id).slice(-5)),
+        [id]:{signature:signature(c,folder),result:cached}}
+    },{history:false})
+  }
+  if(!result.ok && prior)result={...prior,ok:false,error:result.error,at:result.at,offlineAt:prior.at}
+  useFeeds.setState(s=>({results:{...s.results,[id]:result},busy:{...s.busy,[id]:false}}))
   return result
 }
 
@@ -56,18 +81,32 @@ export async function loadSecrets(): Promise<string[]> {
 
 export async function setSecret(id: string, value: string | null): Promise<void> {
   useFeeds.setState({ secrets: await api.conn.setSecret(id, value, getData().connections.find(c => c.id === id)?.kind) })
+  clearFeedCache(id)
+}
+
+function clearFeedCache(id:string):void {
+  const belongs=(key:string)=>key===id || key.startsWith(JSON.stringify([id]).slice(0,-1)+',')
+  for(const key of latestRequest.keys())if(belongs(key))latestRequest.delete(key)
+  useFeeds.setState(s=>({
+    results:Object.fromEntries(Object.entries(s.results).filter(([key])=>!belongs(key))),
+    busy:Object.fromEntries(Object.entries(s.busy).filter(([key])=>!belongs(key)))
+  }))
+  const conn=getData().connections.find(c=>c.id===id)
+  if(conn?.offline)act(d=>{const c=d.connections.find(c=>c.id===id);if(c)delete c.offline},{history:false})
 }
 
 /** One connection and what it fetched; fetches when nothing recent is there. */
-export function useFeed(id: string | undefined): { conn?: Connection; result?: FeedResult; busy: boolean } {
+export function useFeed(id: string | undefined, folder?:string): { conn?: Connection; result?: FeedResult; busy: boolean } {
   const conn = useData((d) => d.connections.find((c) => c.id === id))
-  const result = useFeeds((s) => (id ? s.results[id] : undefined))
-  const busy = useFeeds((s) => (id ? !!s.busy[id] : false))
+  const key = id ? feedKey(id,folder) : ''
+  const fetched=useFeeds(s=>s.results[key])
+  const result=fetched || (conn?offlineResult(conn,folder):undefined)
+  const busy=useFeeds(s=>!!s.busy[key])
   useEffect(() => {
-    if (!conn || conn.off || conn.kind === 'notion') return
-    const r = useFeeds.getState().results[conn.id]
-    if (!r || Date.now() - r.at > FRESH) void loadFeed(conn)
-  }, [conn?.id, conn?.url, conn?.repos.join(','), conn?.off, JSON.stringify(conn?.account ?? null)])
+    if (!conn || conn.off || pausedFeed(conn) || conn.kind === 'notion') return
+    const r = useFeeds.getState().results[key]
+    if (!r || Date.now() - r.at > FRESH) void loadFeed(conn,false,folder)
+  }, [conn?.id, conn?.url, conn?.repos.join(','), conn?.off,conn?.pauseUntil,folder, JSON.stringify(conn?.account ?? null)])
   return { conn, result, busy }
 }
 
@@ -84,7 +123,7 @@ export function useCalendarEvents(only?: string[], cancelled=false): CalEvent[] 
   }, [key])
   return useMemo(() => {
     const out: CalEvent[] = []
-    for (const c of cals) for (const e of (cancelled ? results[c.id]?.cancelledEvents : results[c.id]?.events) ?? []) out.push({ ...e, color: c.color, conn: c.id, connName: c.name || results[c.id]?.title || 'Calendar' })
+    for (const c of cals) for (const e of (cancelled ? (results[c.id] || offlineResult(c))?.cancelledEvents : (results[c.id] || offlineResult(c))?.events) ?? []) out.push({ ...e, color: c.color, conn: c.id, connName: c.name || results[c.id]?.title || 'Calendar' })
     return out.sort((a, b) => a.at - b.at || Number(b.allDay) - Number(a.allDay))
   }, [key, results, conns, cancelled])
 }
@@ -115,11 +154,14 @@ export function addConnection(kind: ConnectionKind, init: Partial<Connection> = 
 }
 
 export function patchConnection(id: string, fn: (c: Connection) => void, key?: string): void {
+  const before=getData().connections.find(c=>c.id===id)
   act((d) => { const c = d.connections.find((x) => x.id === id); if (c) fn(c) }, key ? { key } : {})
+  const after=getData().connections.find(c=>c.id===id)
+  if(before && after && signature(before)!==signature(after))clearFeedCache(id)
 }
 
 export function removeConnection(id: string): void {
-  latestRequest.delete(id)
+  clearFeedCache(id)
   const kind = getData().connections.find(c => c.id === id)?.kind
   act((d) => {
     d.connections = d.connections.filter((c) => c.id !== id)
@@ -192,7 +234,7 @@ export function startConnections(): () => void {
     if (workspaceQuiet(d)) return
     for (const c of d.connections) {
       const r = useFeeds.getState().results[c.id]
-      if (!c.off && c.kind !== 'notion' && r && Date.now() - r.at >= (MAX_AGE[c.kind] ?? 14 * 60 * 1000)) void loadFeed(c, true)
+      if (!c.off && !pausedFeed(c) && c.kind !== 'notion' && r && Date.now() - r.at >= (MAX_AGE[c.kind] ?? 14 * 60 * 1000)) void loadFeed(c, true)
     }
     notionTicks++
     if (notionTicks % 3) return

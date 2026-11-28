@@ -1,3 +1,4 @@
+import { selectRoutineItem } from '../lib/routines'
 import { useState } from 'react'
 import { parseCsv } from '../../../shared/markdown'
 import type { ListEntry, Page } from '../types'
@@ -117,6 +118,10 @@ export function Collection({page}:{page:Page}):JSX.Element{
   const [title,setTitle]=useState(''),[category,setCategory]=useState(''),[filter,setFilter]=useState(''),[edit,setEdit]=useState('')
   const [status,setStatus]=useState(''),[mood,setMood]=useState(''),[time,setTime]=useState('')
   const [selection,select]=useState<string[]>([]),[moveTo,setMoveTo]=useState('')
+  function changeSelection(next:string[]):void {
+    select(next)
+    selectRoutineItem(next.length===1?{pageId:page.id,kind:'list',id:next[0]}:null)
+  }
   const [duplicate,confirm]=useState(false),[picked,pick]=useState('')
   const [modal,setModal]=useState<'fields'|'csv'|'export'|null>(null)
   const [group,groupBySeries]=useState(false)
@@ -155,7 +160,7 @@ export function Collection({page}:{page:Page}):JSX.Element{
       {duplicate && <span className="danger small" role="alert">An entry already has that title.</span>}
     </form>
     {!!selection.length && <div className="row gap-sm wrap"><span>{selection.length} selected</span><input className="input" aria-label="Move selection to category" value={moveTo} onChange={e=>setMoveTo(e.target.value)}/>
-      <Button small disabled={!moveTo.trim()} onClick={()=>{updatePage(page.id,p=>{for(const r of p.entries || [])if(selection.includes(r.id))r.category=moveTo.trim()});select([]);setMoveTo('');toast('Entries moved',{undo:true})}}>Move selected</Button>
+      <Button small disabled={!moveTo.trim()} onClick={()=>{updatePage(page.id,p=>{for(const r of p.entries || [])if(selection.includes(r.id))r.category=moveTo.trim()});changeSelection([]);setMoveTo('');toast('Entries moved',{undo:true})}}>Move selected</Button>
     </div>}
     {groups.map(name=>{
       const entries=visible.filter(r=>key(r)===name)
@@ -163,12 +168,12 @@ export function Collection({page}:{page:Page}):JSX.Element{
       const next=group && name!=='Standalone' ? entries.find(r=>r.status!==options.statuses.at(-1) || !r.status) : undefined
       return <section key={name}><h3>{name}</h3>{entries.map(row=><div key={row.id} data-widget-item={row.name}>
         <div className="list-entry">
-          <input type="checkbox" aria-label={'Select '+row.name} checked={selection.includes(row.id)} onChange={e=>select(old=>e.target.checked?[...old,row.id]:old.filter(id=>id!==row.id))}/>
+          <input type="checkbox" aria-label={'Select '+row.name} checked={selection.includes(row.id)} onChange={e=>changeSelection(e.target.checked?[...selection,row.id]:selection.filter(id=>id!==row.id))}/>
           <span className="grow">{row.installment && group ? '#'+row.installment+' · ' : ''}{row.name}{next?.id===row.id && <small> · Up next</small>}{row.status && <small> · {row.status}</small>}{row.lender && <small> · From {row.lender}{row.returnBy?' · due '+row.returnBy:''}</small>}</span>
           <Button small icon="edit" title={'Edit '+row.name} onClick={()=>{setEdit(row.id);setTitle(row.name);setCategory(row.category || '')}}/>
           <Button small icon="trash" title={'Remove '+row.name} onClick={()=>{updatePage(page.id,p=>{
             ;(p.removedEntries ??=[]).push(row);p.entries=p.entries?.filter(r=>r.id!==row.id)
-          });if(edit===row.id)clear();select(old=>old.filter(id=>id!==row.id));toast('Entry moved to Recently removed',{undo:true})}}/>
+          });if(edit===row.id)clear();changeSelection(selection.filter(id=>id!==row.id));toast('Entry moved to Recently removed',{undo:true})}}/>
         </div>
         {row.spoiler && <details><summary>Reveal spoiler</summary>{row.spoiler}</details>}
         {edit===row.id && <EntryDetails key={row.id} row={row} options={options} patch={fields=>editRow(row.id,fields)}/>}

@@ -9,7 +9,7 @@ export type ConnKind = ServiceId | 'notion' | 'calendar' | 'rss' | 'github' | 'm
 export interface MailAccount { preset: string; host: string; port: number; user: string }
 
 /** What the main process needs to fetch a connection. Secrets stay in the main process. */
-export interface ConnSpec { id: string; kind: ConnKind; url: string; repos: string[]; account?: MailAccount }
+export interface ConnSpec { id: string; kind: ConnKind; url: string; repos: string[]; account?: MailAccount; folder?: string }
 
 export interface FeedEvent {
   zone?: string
@@ -49,6 +49,7 @@ export interface FeedItem {
   priority?: number
   project?: string
   repo?: string
+  members?:string[]
   number?: number
   author?: string
   state?: 'open' | 'draft' | 'merged' | 'closed'
@@ -57,6 +58,7 @@ export interface FeedItem {
 }
 
 export interface FeedResult {
+  offlineAt?:number
   ok: boolean
   error?: string
   /** when it was fetched */

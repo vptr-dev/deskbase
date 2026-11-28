@@ -5,7 +5,6 @@ import type { Block, Place } from '../types'
 import { api, type SysStats } from '../lib/api'
 import { DAYS_LONG, DAYS_SHORT, MONTHS_LONG, addDays, parseDay, today, weekStartOf } from '../lib/util'
 import { eventsByDay, useCalendarEvents } from '../lib/connections'
-import { playChime } from '../lib/sound'
 import { Checkbox } from './ui'
 import { Icon } from './Icon'
 import { Marks, findBlock } from './Blocks'
@@ -355,15 +354,6 @@ export function TimerWidget({ cfg, setConfig }: { cfg: Cfg; setConfig: SetConfig
   const finished = typeof cfg.endsAt === 'number' && cfg.endsAt <= now
   const paused = !running && !finished && typeof cfg.left === 'number'
   const left = running ? cfg.endsAt - now : paused ? cfg.left : finished ? 0 : total
-  useEffect(() => {
-    if (!running) return
-    const ms = cfg.endsAt - Date.now()
-    const id = setTimeout(() => {
-      playChime()
-      api.notify(cfg.label || `${minutes} min timer`, 'Time is up.')
-    }, Math.max(0, ms))
-    return () => clearTimeout(id)
-  }, [cfg.endsAt, running])
   const click = (): void => {
     if (running) { setConfig('left', cfg.endsAt - Date.now()); setConfig('endsAt', null) }
     else if (paused) { setConfig('endsAt', Date.now() + cfg.left); setConfig('left', null) }

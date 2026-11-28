@@ -2767,3 +2767,44 @@ select option, select optgroup { color: CanvasText; background-color: Canvas; }
 
 .household-page details form,.household-page details ul { margin-block:8px; }
 .household-page .purchase-budget label { display:grid; gap:4px; }
+
+.money-page .purchase-budget label,.money-candidates { display:grid; gap:5px; }
+.money-candidates { max-height:230px; overflow:auto; }
+.money-table { width:100%; text-align:left; border-collapse:collapse; }
+.money-table th,.money-table td { border-bottom:1px solid var(--line); padding:6px 8px; }
+
+.outings-page .purchase-budget label,.outings-page .doc-tool-dialog > label:has(textarea) { display:grid; gap:5px; }
+
+.media-queue .purchase-budget label { display:grid; gap:4px; }
+.media-transcript-results { max-height:140px; overflow:auto; }
+.media-transcript-results .menu-item { white-space:normal; height:auto; min-height:28px; }
+
+.media-feed-row > .feed-row { flex:1; min-width:0; }
+
+.project-card-preview { white-space:pre-wrap; max-height:160px; overflow:auto; }
+
+.home-hub .purchase-budget label { display:grid; gap:4px; }
+.home-rotation { width:100%; height:auto; max-height:290px; object-fit:cover; border-radius:var(--radius-sm); }
+.home-hub .reading-body { padding:clamp(14px,4vw,36px); border-radius:var(--radius); white-space:pre-wrap; }
+.home-hub.reading-paper .reading-body { background:#f4efdf; color:#2d281b; }
+.home-hub.reading-dark .reading-body { background:#20222c; color:#eeeef5; }
+.home-hub.reading-soft .reading-body { background:#e0edf9; color:#253449; }
+.home-hub.font-serif .reading-body { font-family:Georgia,serif; }
+.home-hub .reading-body p { line-height:1.65; }
+
+.menu-item[aria-disabled="true"] { opacity: .7; cursor: default; }
+.menu-unavailable { display: none; font-size: .78em; white-space: normal; }
+.menu-item[aria-disabled="true"]:is(:focus,:hover) .menu-unavailable { display: block; }
+
+.app-menu-left { flex-direction: row-reverse; }
+.app-menu-left .app-submenu { border-left: 0; margin-left: 0; padding-left: 0; border-right: 1px solid var(--line); margin-right: 4px; padding-right: 4px; }
+.map-widget:focus-visible, [data-widget-host]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+[data-panel-quiet="true"], [data-panel-quiet="true"] * {
+  animation-duration: 0.01ms !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+.menu-contrast { max-width: 280px; padding: 5px; border-radius: var(--radius-sm); }
+.menu-item[aria-checked="true"] { background: var(--active); }

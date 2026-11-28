@@ -4,7 +4,7 @@ import { newTab, reopenTab } from '../lib/tabs'
 import { updatePage, createCreativePage, createToolDocument, createPage, getData, openPage, openSettings, openView, purgePage, restorePage, setOverlay, setSettings, toast, useApp, useData, undo, redo } from '../store'
 import { PAGE_TYPES, typeInfo } from '../lib/defaults'
 import { useFeeds } from '../lib/connections'
-import { api } from '../lib/api'
+import { api, isDesktop } from '../lib/api'
 import { exportAll } from '../lib/exporters'
 import { createFromPageLayout, type TemplateMode } from '../lib/layoutTemplates'
 import { uid,timeAgo } from '../lib/util'
@@ -221,18 +221,60 @@ export function TrashDialog(): JSX.Element {
 
 // ---------- Shortcuts ----------
 export const SHORTCUTS: [string, string][] = [
-  ['Ctrl K', 'Search and commands'], ['Ctrl N', 'New page'], ['Ctrl \\', 'Toggle sidebar'], ['Ctrl ,', 'Settings'],
+  ['Ctrl K', 'Search and commands'], ['Ctrl N', 'New page'], ['Ctrl S','Save workspace'], ['Ctrl Y','Redo change'], ['Ctrl \\', 'Toggle sidebar'], ['Ctrl ,', 'Settings'],
   ['Ctrl J', 'Assistant'], ['Ctrl Z / Ctrl Shift Z', 'Undo / redo'], ['Ctrl [ / Ctrl ]', 'Back / forward'], ['Ctrl T / Ctrl W', 'New tab / close tab'], ['Ctrl Tab', 'Next tab'], ['Ctrl Shift T', 'Reopen closed tab'], ['Ctrl or middle click', 'Open a page in a new tab'], ['Ctrl /', 'Shortcuts'], ['Ctrl Shift L', 'Toggle dark mode'], ['Ctrl Shift Space', 'Quick add task (anywhere)'], ['Ctrl / Shift click', 'Select several tasks'],
   ['Ctrl + / Ctrl -', 'Zoom text'], ['Ctrl 1…9', 'Open sidebar page 1…9'], ['/', 'Block menu (in a page)'], ['# , ## , ###', 'Headings'], ['- or *', 'Bulleted list'],
   ['[]', 'To-do block'], ['1.', 'Numbered list'], ['>>', 'Toggle block'], ['"', 'Quote'], ['---', 'Divider'], ['Tab / Shift Tab', 'Indent block'],
-  ['Alt ↑ / Alt ↓', 'Move block'], ['Ctrl D', 'Duplicate block'], ['Ctrl Enter', 'Check a to-do block'], ['F2', 'Rename page in sidebar']
+  ['Alt ↑ / Alt ↓', 'Move block'], ['Ctrl D', 'Duplicate block'], ['Ctrl Enter', 'Check a to-do block'], ['F2', 'Rename page in sidebar'], ['F6 / Shift F6','Move focus between sidebar, page and panel'],
+  ['Alt Shift R','Reopen last dialog'], ['Shift F10','Open panel actions']
 ]
 export function ShortcutsDialog(): JSX.Element {
+  const [query,setQuery]=useState('')
+  const [proposed,setProposed]=useState('')
+  const [status,setStatus]=useState('')
+  const settings=useData(d=>d.settings)
+  const search=settings.searchKey || 'k'
+  const quick=settings.quickAddKey || 'CommandOrControl+Shift+Space'
+  const keys=SHORTCUTS.map(([k,v])=>[v==='Search and commands'?'Ctrl '+search.toUpperCase():v.startsWith('Quick add task')?quick.replace('CommandOrControl','Ctrl').split('+').join(' '):k,v])
+  const occupied=new Map<string,string>()
+  for(const [combo,label] of keys){
+    for(const item of combo.split(' / ').filter(x=>/^Ctrl [A-Z1-9]$/i.test(x)))occupied.set(item.slice(-1).toLowerCase(),label)
+  }
+  for (const key of '123456789')occupied.set(key,'Open sidebar page')
+  const reserved:Record<string,string>={a:'Select all',c:'Copy',d:'Duplicate block',v:'Paste',x:'Cut',r:'Reload window'}
+  const conflict=occupied.get(proposed) || reserved[proposed]
+  function changeSearch():void{
+    if(!/^[a-z]$/.test(proposed) || (conflict && conflict!=='Search and commands'))return
+    setSettings(s=>{s.searchKey=proposed})
+    setProposed('')
+  }
   return (
-    <Modal onClose={() => setOverlay(null)} width={520}>
-      <div className="modal-head"><h3>Keyboard shortcuts</h3></div>
-      <div className="modal-body shortcuts">
-        {SHORTCUTS.map(([k, v]) => <div key={k} className="shortcut"><span>{v}</span><kbd>{k}</kbd></div>)}
+    <Modal onClose={() => setOverlay(null)} width={540} title="Keyboard shortcuts">
+      <div className="modal-body shortcuts doc-tool-dialog">
+        <input className="input" type="search" value={query} onChange={e=>setQuery(e.target.value)} aria-label="Find shortcut" placeholder="Find shortcut"/>
+        {keys.filter(([k,v])=>(k+' '+v).toLowerCase().includes(query.trim().toLowerCase())).map(([k,v])=>
+          <div key={v} className="shortcut"><span>{v}</span><kbd>{k}</kbd></div>)}
+        <form className="row gap-sm wrap" onSubmit={e=>{e.preventDefault();changeSearch()}}>
+          <label>Search key · Ctrl + <input className="input input-sm w-80" aria-label="New search key" maxLength={1} value={proposed} onChange={e=>setProposed(e.target.value.toLowerCase())}/></label>
+          <Button small type="submit" disabled={!/^[a-z]$/.test(proposed) || !!conflict && conflict!=='Search and commands'}>Set search key</Button>
+          {conflict && conflict!=='Search and commands' && <span role="status">Already used by {conflict}</span>}
+        </form>
+        {isDesktop && settings.quickAddHotkey && <label>Quick add key<select className="input input-sm" value={quick} onChange={async e=>{
+          const value=e.target.value
+          try{
+            const result=await api.setShell({quickAddHotkey:true,quickAddKey:value})
+            if(result.hotkey){
+              setSettings(s=>{s.quickAddKey=value})
+              setStatus('')
+            }else{
+              await api.setShell({quickAddHotkey:true,quickAddKey:quick})
+              setStatus('That key is already in use. Your previous shortcut was kept.')
+            }
+          }catch{setStatus('Could not change the shortcut.')}
+        }}>
+          {['CommandOrControl+Shift+Space','CommandOrControl+Alt+Q','Alt+Shift+Q'].map(k=><option key={k} value={k}>{k.replace('CommandOrControl','Ctrl')}</option>)}
+        </select></label>}
+        {status && <span role="status">{status}</span>}
       </div>
     </Modal>
   )

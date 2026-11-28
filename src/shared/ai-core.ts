@@ -181,7 +181,19 @@ export function extractActions(text: string): { clean: string; actions: AiAction
   return { clean: clean.trim(), actions }
 }
 
+export interface AssistantPanelEdit {
+  action?:'add'|'configure'|'move'|'remove'
+  id?:string; kind?:string; title?:string; source?:string
+  x?:number; y?:number; width?:number; height?:number
+  appearance?:'compact'|'comfortable'
+  config?:{ count?:number; minutes?:number; filter?:string; mode?:string; text?:string }
+}
 export type AiAction =
+  | {type:'edit_layout';page:string;create?:boolean;panels:AssistantPanelEdit[]}
+  | {type:'add_tool';page:string;kind:string;source?:string;title?:string}
+  | {type:'edit_view';page:string;view?:string;kind?:string;name?:string;groupBy?:string;date?:string}
+  | {type:'edit_block';page:string;id:string;text:string}
+  | {type:'set_routine';page:string;panel?:string;title?:string;steps:{kind:'task'|'addValue'|'setValue'|'toggle'|'page';target?:string;page?:string;title?:string;amount?:number;when?:'weekday'|'weekend'|'travel'}[]}
   | { type: 'add_task'; title: string; due?: string; time?: string; priority?: number; tags?: string[]; difficulty?: string; notes?: string; subtasks?: string[] }
   | { type: 'create_page'; title: string; pageType?: string; icon?: string; markdown?: string }
   | { type: 'append_to_page'; markdown: string; page?: string }

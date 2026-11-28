@@ -6,7 +6,7 @@ import { ACCENTS, BACKDROPS, DEFAULT_LOOK, DEFAULT_WIDGET_STYLE, normalizeStyle,
 import { FONT_CHOICES, PRESETS, TEXT_TONES, exportTheme, parseTheme, type ThemePreset } from '../lib/look'
 import { api, isDesktop } from '../lib/api'
 import { pickImageData } from '../lib/image'
-import { Button, Checkbox, OptionalColor, Segmented, SideIndex, Toggle, useSectionIndex } from '../components/ui'
+import { Button, Checkbox, Menu, OptionalColor, Segmented, SideIndex, Toggle, useSectionIndex } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { DeskLookPicker, Field, StyleFields } from '../components/WidgetConfig'
 import { fullStyle, widgetClass, widgetVars } from '../lib/widgetStyle'
@@ -132,6 +132,15 @@ const DESK_INDEX = [
 ]
 
 /** A sample panel in the shared panel style. */
+function MenuContrastPreview() {
+  const [selected,setSelected]=useState(false)
+  return <details className="lab-section"><summary>Menu contrast</summary><div className="menu-contrast glass"><Menu onClose={()=>{}} items={[
+    {label:'Open page',icon:'external',onClick:()=>setSelected(false)},
+    {label:'Pin to sidebar',checked:selected,onClick:()=>setSelected(!selected)},
+    {label:'Move panel',icon:'move',disabled:true,hint:'Panel is locked'}
+  ]}/></div></details>
+}
+
 function PanelSample({ st }: { st: WidgetStyle }): JSX.Element {
   return (
     <div className="look-panel-sample">
@@ -158,6 +167,7 @@ function DesktopPlace(): JSX.Element {
     <Section id="d-looks" title="Looks" icon="wand-sparkles">
       <p className="muted small">Every panel on the desktop uses this style unless it has its own. Pick a look, then fine-tune it below.</p>
       <PanelSample st={shown} />
+      <MenuContrastPreview/>
       <DeskLookPicker style={st} onPick={(p) => act((d) => { d.desktop.style = { ...d.desktop.style, ...p } })} />
     </Section>
     <Section id="d-background" title="Background" icon="layers"><StyleFields desktop part="background" style={st} set={set} /></Section>
@@ -368,6 +378,7 @@ export function AppearancePage(): JSX.Element {
           </Section>
 
           <Section id="preview" title="Preview" icon="eye">
+            <MenuContrastPreview/>
             <div className="look-specimen">
               <div className="specimen-card glass">
                 <div className="specimen-title">Weekly planning</div>

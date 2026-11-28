@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Added a local money ledger with statement reconciliation, shared expenses, subscriptions, bills, reserves and month-end summaries.
+- Added contacts, private gift details, separate birthday reminders, offline trip plans and event briefs.
+- Added appliance manuals and maintenance, parcels, grouped errands and inventory-based moving checklists.
+
+- Added YouTube playlists and channel rotation, a saved media queue with timestamps and transcripts, and offline feed snapshots.
+- Added mailbox folders, reusable Trello card checklists, GitHub review filters and individual connection refreshes.
+- Added personal home layouts, local routines with previews and history, assistant layout editing, and timed actions.
+- Added keyboard navigation for panel menus and the monitor map, configurable action placement, shortcut search, and backup previews.
+
 ## 0.28.0 - 2026-11-28
 
 - Added household recipes, meal plans, stock, weekly groceries, freezer portions and receipt review.

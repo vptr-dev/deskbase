@@ -11,6 +11,7 @@ import { COLORS, coverStyle } from '../lib/defaults'
 import { DAYS_SHORT, MONTHS_LONG, addDays, friendlyDay, parseDay, today, uid, weekStartOf } from '../lib/util'
 import { Button, ColorDots, Empty, Menu, type MenuItem, Popover, Progress, Segmented } from '../components/ui'
 import { Glyph, Icon } from '../components/Icon'
+import { selectRoutineItem, useRoutineSelection } from '../lib/routines'
 import { api } from '../lib/api'
 
 // ---------- option chips & picker ----------
@@ -324,7 +325,11 @@ function TableView({ dbId, db, view, rows }: { dbId: string; db: DbSchema; view:
         {rows.map((r) => (
           <div key={r.id} className={`db-tr ${live.includes(r.id) ? 'selected' : ''}`}>
             <div className="db-td db-title-col" style={{ width: view.widths?.[TITLE] ?? 260 }}>
-              <input type="checkbox" className="db-row-check" checked={live.includes(r.id)} onChange={(e) => setSel(e.target.checked ? [...live, r.id] : live.filter((x) => x !== r.id))} />
+              <input type="checkbox" className="db-row-check" aria-label={'Select '+(r.title || 'row')} checked={live.includes(r.id)} onChange={(e) => {
+                const next=e.target.checked ? [...live,r.id] : live.filter(x=>x!==r.id)
+                setSel(next)
+                selectRoutineItem(next.length===1?{pageId:dbId,kind:'row',id:next[0]}:null)
+              }} />
               {r.icon && <Glyph value={r.icon} size={14} />}
               <input className="db-input strong" value={r.title} placeholder="Untitled" onChange={(e) => setRowProp(r.id, TITLE, e.target.value, 'title:' + r.id)} />
               <button className="db-open" onClick={() => openPage(r.id)} title="Open as page"><Icon name="expand" size={12} /> Open</button>
@@ -338,8 +343,8 @@ function TableView({ dbId, db, view, rows }: { dbId: string; db: DbSchema; view:
       {live.length > 0 && (
         <div className="bulk-bar glass-strong">
           <span className="bulk-count">{live.length} selected</span>
-          <Button small icon="trash" onClick={() => { deleteRows(live); setSel([]) }}>Delete</Button>
-          <button className="icon-btn" title="Clear selection" onClick={() => setSel([])}><Icon name="x" size={14} /></button>
+          <Button small icon="trash" onClick={() => { deleteRows(live); setSel([]); if(useRoutineSelection.getState().item?.pageId===dbId)selectRoutineItem(null) }}>Delete</Button>
+          <button className="icon-btn" title="Clear selection" onClick={() => {setSel([]); if(useRoutineSelection.getState().item?.pageId===dbId)selectRoutineItem(null)}}><Icon name="x" size={14} /></button>
         </div>
       )}
     </div>

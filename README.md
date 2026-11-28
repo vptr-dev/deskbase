@@ -8,6 +8,18 @@
 
 Download `Deskbase-Setup-0.28.0.exe` from the [latest release](https://github.com/vptr-dev/deskbase/releases/latest), run it and follow the steps. If SmartScreen appears, choose **More info → Run anyway**. Deskbase updates itself.
 
+## Money, people and trips
+
+Choose **Money** to record expenses in their original currency, reconcile a statement CSV, track repayments and plan bills, subscriptions and savings. **Month end** compares spending against budgets by category.
+
+Choose **People & trips** for private contact and gift details, birthday preparation, offline bookings and local-time itineraries. Build packing lists, export an event brief or moving checklist, and track appliances, errands and parcels.
+
+## Home, media and routines
+
+Use **Home** for school, work and days off. Set up a private scratchpad, photo rotation, evening checklist and a quiet reading scene. The assistant can add panels from named sources, edit views, or prepare routines you can review and undo.
+
+Save videos and articles to a **Media queue** for timestamps, notes and watch status. Panels can show public playlists, selected channels, or individual mailbox folders. Open **Settings → Keyboard shortcuts** to change the search key and check for conflicts.
+
 ## Household planning and routines
 
 Choose **Household** in New page to plan meals, scale recipes and combine a week of groceries using pantry stock. Link leftovers to their original meal, plan freezer portions and review a typed or photographed receipt.

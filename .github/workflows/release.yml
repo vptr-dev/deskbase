@@ -71,3 +71,12 @@ jobs:
           done < release-tags.txt
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name' > remaining.txt
           [[ "$(cat remaining.txt)" == "$tag" ]]
+          if [[ "$tag" == "v0.30.0" ]]; then
+            git ls-remote --refs --tags origin 'refs/tags/v*' > version-refs.txt
+            while IFS= read -r ref; do
+              old="${ref#refs/tags/}"
+              [[ "$old" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$old" != "$tag" ]] || continue
+              [[ "$(printf '%s\n' "$old" "$tag" | sort -V | tail -1)" == "$tag" ]] || continue
+              gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$old"
+            done < <(cut -f2 version-refs.txt)
+          fi

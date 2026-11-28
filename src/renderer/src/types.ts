@@ -1,5 +1,9 @@
 export type PageType =
   | 'household'
+  | 'money'
+  | 'outings'
+  | 'mediaqueue'
+  | 'homehub'
   | 'doc'
   | 'today'
   | 'tasks'
@@ -93,11 +97,15 @@ export interface Block {
 }
 
 export interface ButtonAction {
-  kind: 'link' | 'page' | 'todos' | 'toggle' | 'addValue' | 'setValue' | 'task' | 'purchase' | 'expense'
+  kind: 'link' | 'page' | 'todos' | 'toggle' | 'addValue' | 'setValue' | 'task' | 'purchase' | 'expense' | 'selectedItem'
   target: string
   pageId?: string
   amount?: number
   usePurchasePrice?: boolean
+  prompt?: 'number' | 'choice'
+  choices?: string
+  when?: 'weekday' | 'weekend' | 'travel'
+
   then?: ButtonAction[]
   title?: string
 }
@@ -182,7 +190,59 @@ export interface HouseholdData {
     binExceptions:{from:string;to:string}[]
   }
 }
+export interface MoneyExpense {
+  id:string; name:string; date:string; category:string; amount:number; currency:string; rate:number
+  shares?:{id:string;name:string;amount:number;repaid:number}[]
+}
+export interface MoneyData {
+  currency:string
+  expenses:MoneyExpense[]
+  subscriptions:{id:string;name:string;amount:number;previous?:number;renewal:string;cancelBy:string;months:number;pausedUntil?:string}[]
+  funds:{id:string;name:string;target:number;saved:number;due:string}[]
+  bills:{id:string;name:string;date:string;minimum:number;maximum:number;actual?:number;paid?:boolean}[]
+  budgets:{id:string;name:string;month:string;amount:number}[]
+}
+export interface OutingData {
+  contacts:{id:string;name:string;preferred:string;zone:string;last:string;birthday:string;prepare:string;sizes:string;gifts:string}[]
+  trips:{id:string;name:string;days:number;weather:string;activities:string;reference:string;packing:{id:string;name:string;packed:boolean}[];
+    legs:{id:string;origin:string;destination:string;depart:string;arrive:string;originZone:string;arrivalZone:string}[];
+    places:{id:string;name:string;area:string;hours:string;notes:string}[];
+    highlights:{id:string;date:string;text:string}[]}[]
+  occasions:{id:string;name:string;date:string;directions:string;access:string;contact:string;items:{id:string;name:string;person:string}[]}[]
+  appliances:{id:string;name:string;interval:number;last:string;manual?:{name:string;data:string}}[]
+  errands:{id:string;name:string;area:string;done:boolean}[]
+  parcels:{id:string;name:string;status:string;deadline:string}[]
+  rooms:{id:string;name:string;entries:{id:string;name:string;count:number;photo?:string;packed?:boolean}[]}[]
+}
+export interface MediaQueueItem {
+  id:string; url:string; title:string; source:string; topic:string; savedAt:number; watched?:boolean
+  duration?:number; resume?:number; transcript?:string; notes?:{id:string;at:number;text:string}[]
+}
+export interface MediaQueueData {
+  entries:MediaQueueItem[]
+  spoilerWords?:string
+  spoilerUntil?:string
+  podcastLimit?:number
+}
+export interface HomeProfile {
+  mode?:'school'|'work'|'off'|'automatic'
+  layouts?:Partial<Record<'school'|'work'|'off',string[]>>
+  weekdayMode?:'school'|'work'
+  hobbyPages?:string[]
+  workConnections?:string[]
+  photos?:{name:string;data:string}[]
+  excludedPhotos?:string[]
+  shutdown?:{id:string;text:string;day?:string}[]
+  scratch?:string
+  notice?:{text:string;until:string}
+  memory?:Record<string,string>
+  reading?:{active:boolean;page?:string;style:'paper'|'dark'|'soft';font:'serif'|'system';hidden?:string[]}
+}
 export interface Page {
+  home?:HomeProfile
+  mediaQueue?:MediaQueueData
+  money?:MoneyData
+  outings?:OutingData
   household?:HouseholdData
   lab?:ProjectLab
   accent?: string
@@ -616,6 +676,8 @@ export interface FocusSession {
 /** A place for weather and daylight. */
 export interface Place { name: string; lat: number; lon: number }
 export interface Settings {
+  submenuSide?:'left'|'right'
+  panelMenus?:Partial<Record<WidgetType,{pinned:string[];hidden:string[]}>>
   blockSnippets?: { id:string; name:string; pageId:string; blocks:Block[] }[]
   repeatPatterns?: {name:string;rule:CustomRepeat}[]
   panelViews?: {name:string;type:WidgetType;config:Record<string,any>}[]
@@ -697,7 +759,9 @@ export interface AssistantSettings {
   presets: AssistantPreset[]
 }
 
+export interface RoutineRun { id:string; at:number; name:string; ok:boolean; steps:string[] }
 export interface AppData {
+  routineRuns?:RoutineRun[]
   schema: number
   pages: Record<string, Page>
   rootOrder: string[]
@@ -723,6 +787,9 @@ export interface AppData {
 // ---------- connections ----------
 export type ConnectionKind = import('../../shared/feeds').ConnKind
 export interface Connection {
+  pauseUntil?: string
+  offline?: Record<string,{ signature:string; result:import('../../shared/feeds').FeedResult }>
+
   id: string
   kind: ConnectionKind
   name: string

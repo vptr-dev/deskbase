@@ -1,5 +1,7 @@
+import { applyActions } from './lib/assistant'
+import { RoutinePromptDialog, useTimerRoutines } from './components/ButtonActions'
 import { useEffect, useRef, useState } from 'react'
-import { act, boot, createPage, duplicatePage, flushSave, toast, getData, isView, onConfetti, openPage, openView, openSettings, redo, setOverlay, setSettings, trashPage, undo, updatePage, useApp, useData } from './store'
+import { act, boot, createPage, duplicatePage, flushSave, toast, getData, isView, onConfetti, openPage, openView, openSettings, redo, reopenOverlay, setOverlay, setSettings, trashPage, undo, updatePage, useApp, useData } from './store'
 import { api } from './lib/api'
 import { COVERS, coverStyle, typeInfo } from './lib/defaults'
 import { pickImageData } from './lib/image'
@@ -293,7 +295,7 @@ function useDesktopWidgets(): void {
   useEffect(() => (ready ? watchHistory() : undefined), [ready])
   // Unpackaged runs and the browser preview only: lets automated checks drive the app.
   useEffect(() => {
-    api.info().then((i) => { if (!i.packaged) (window as any).__desk = { act, getData, addDesktopWidget, addDeskSet, runCommand, addSpace, switchSpace, applyImport, api, openView, setOverlay, openPage, useFeeds, useMedia, loadFeed } }).catch(() => {})
+    api.info().then((i) => { if (!i.packaged) (window as any).__desk = { act, getData, addDesktopWidget, addDeskSet, runCommand, addSpace, switchSpace, applyImport, api, openView, setOverlay, openPage, useFeeds, useMedia, loadFeed, applyActions, undo, redo } }).catch(() => {})
   }, [])
 }
 
@@ -303,7 +305,23 @@ function useShortcuts(): void {
       const mod = e.ctrlKey || e.metaKey
       const typing = (e.target as HTMLElement)?.closest?.('input, textarea, [contenteditable]')
       const k = e.key.toLowerCase()
-      if (mod && k === (getData().settings.searchKey||'k')) { e.preventDefault(); setOverlay(useApp.getState().overlay === 'search' ? null : 'search') }
+      if(e.defaultPrevented)return
+      if(e.key==='F6' && !useApp.getState().overlay && !document.querySelector('[role=dialog]')){
+        const focused=document.activeElement
+        const sidebar=document.querySelector<HTMLElement>('.sidebar:not([aria-hidden=true])')
+        const doc=document.querySelector<HTMLElement>('.main > .scroll')
+        const hosts=Array.from(document.querySelectorAll<HTMLElement>('.main [data-widget-host]')).filter(el=>el.getClientRects().length)
+        const panel=hosts.find(el=>el.contains(focused)) || hosts[0]
+        const regions=[sidebar,doc,panel].filter((el):el is HTMLElement=>!!el)
+        if(!regions.length)return
+        const index=panel?.contains(focused)?regions.indexOf(panel):regions.findIndex(el=>el.contains(focused))
+        const next=regions[index<0?(e.shiftKey?regions.length-1:0):(index+(e.shiftKey?regions.length-1:1))%regions.length]
+        next.tabIndex=-1
+        next.focus()
+        e.preventDefault()
+      }
+      else if(e.altKey && e.shiftKey && !mod && k==='r' && reopenOverlay())e.preventDefault()
+      else if (mod && !e.altKey && !e.shiftKey && k === (getData().settings.searchKey||'k')) { e.preventDefault(); setOverlay(useApp.getState().overlay === 'search' ? null : 'search') }
       else if (mod && k === 'n') { e.preventDefault(); setOverlay('newPage', { parentId: null }) }
       else if (mod && k === ',') { e.preventDefault(); openSettings() }
       else if (mod && k === '/') { e.preventDefault(); setOverlay('shortcuts') }
@@ -400,6 +418,7 @@ function MainApp(): JSX.Element {
   const tabCount = useTabs((s) => s.tabs.length)
   useAppearance()
   useShortcuts()
+  useTimerRoutines(ready)
   useTicker()
   useNotionSync()
   useConnections()
@@ -409,6 +428,7 @@ function MainApp(): JSX.Element {
 
   return (
     <div className={`app ${collapsed ? 'sidebar-collapsed' : ''} ${assistantVisible ? 'assistant-open' : ''}`}>
+      <RoutinePromptDialog/>
       <Sidebar />
       <main className="main">
         {tabCount > 1 && <TabStrip captionSpace={!assistantVisible} />}

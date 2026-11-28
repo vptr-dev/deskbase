@@ -9,7 +9,7 @@ export async function readTrelloBoard(board: string, access: TrelloAccess, reque
   if (boardKey(board) !== board || !board) throw new Error('Enter a Trello board link.')
   validateAccess(access)
   const url = new URL('https://api.trello.com/1/boards/' + board)
-  url.search = new URLSearchParams({ fields: 'name', lists: 'open', list_fields: 'name,pos', cards: 'open', card_fields: 'name,idList,shortLink,due,dueComplete,pos' }).toString()
+  url.search = new URLSearchParams({ fields: 'name', lists: 'open', list_fields: 'name,pos', cards: 'open', card_fields: 'name,idList,shortLink,due,dueComplete,pos,idMembers,labels', members:'normal', member_fields:'username,fullName' }).toString()
   const response = await request(url.href, {
     headers: { Authorization: authorization(access) },
     redirect: 'error', signal: AbortSignal.timeout(15000)
@@ -22,11 +22,14 @@ export async function readTrelloBoard(board: string, access: TrelloAccess, reque
   const data = await response.json()
   if (typeof data?.name !== 'string' || !Array.isArray(data.lists) || !Array.isArray(data.cards)) throw new Error('Trello returned an incomplete board.')
   interface List { id: string; name: string; pos: number }
-  interface Card extends List { idList: string; shortLink: string; due: string | null; dueComplete: boolean }
+  interface Card extends List { idList: string; shortLink: string; due: string | null; dueComplete: boolean; idMembers?:string[]; labels?:{name?:string;color?:string}[] }
   const lists = (data.lists as List[]).sort((a, b) => a.pos - b.pos).map(({ id, name }) => ({ id, name }))
   const open = new Set(lists.map(l => l.id))
+  const members = new Map<string,string>((Array.isArray(data.members)?data.members:[]).flatMap((m:any)=>
+    m&&typeof m.id==='string' ? [[m.id,String(m.fullName || m.username || m.id)]] : []))
   const cards = (data.cards as Card[]).filter(c => open.has(c.idList)).sort((a, b) => a.pos - b.pos)
-    .map(c => ({ id: c.id, list: c.idList, name: c.name, shortLink: /^[a-z\d]{8}$/i.test(c.shortLink) ? c.shortLink : '', due: c.due, done: !!c.dueComplete }))
+    .map(c => ({ id: c.id, list: c.idList, name: c.name, shortLink: /^[a-z\d]{8}$/i.test(c.shortLink) ? c.shortLink : '', due: c.due, done: !!c.dueComplete,
+      members:(c.idMembers || []).map(id=>members.get(id)||id), labels:(c.labels || []).map(label=>label.name || label.color || '').filter(Boolean) }))
   return { name: data.name, lists, cards }
 }
 
@@ -34,10 +37,11 @@ export async function editTrelloBoard(board: string, access: TrelloAccess, edit:
   const current = await readTrelloBoard(board, access, request)
   if (!current.lists.some(l => l.id === edit.list)) throw new Error('That list is no longer on this board. Refresh to see its current lists.')
   let path = '/cards'
-  const body: { idList: string; pos: string; name?: string } = { idList: edit.list, pos: 'bottom' }
+  const body: { idList: string; pos: string; name?: string; desc?:string } = { idList: edit.list, pos: 'bottom' }
   if (edit.kind === 'create') {
     if (typeof edit.name !== 'string' || !edit.name.trim() || edit.name.trim().length > 16384) throw new Error('Enter a card title of 1 to 16,384 characters.')
     body.name = edit.name.trim()
+    if(typeof edit.description==='string' && edit.description.trim())body.desc=edit.description.trim().slice(0,8000)
   } else if (edit.kind === 'move') {
     const card = current.cards.find(c => c.id === edit.card)
     if (!card) throw new Error('That card is no longer on this board. Refresh to see its current cards.')

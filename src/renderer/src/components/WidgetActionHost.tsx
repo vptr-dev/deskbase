@@ -1,3 +1,4 @@
+import { saveMedia } from '../lib/mediaQueue'
 import { useEffect, useRef, useState, type HTMLAttributes, type MouseEvent } from 'react'
 import { act, getData, toast, useData } from '../store'
 import type { Block, Widget } from '../types'
@@ -34,16 +35,19 @@ function Section({ label, actions, close }: { label: string; actions: Action[]; 
   const available = actions.filter(a => !a.divider)
   if (!available.length) return null
   return <section className="widget-menu-section" role="group" aria-label={label}><div className="widget-menu-heading">{label}</div>
-    {available.map((a,i) => <button key={i} type="button" role="menuitem" className={'menu-item' + (a.danger ? ' danger' : '')} disabled={a.disabled} onClick={() => { if (!a.form) close(); a.onClick?.() }}>
-      <Icon name={a.checked ? 'check' : a.icon || 'chevron-right'} size={14} /><span className="menu-label">{a.label}</span></button>)}</section>
+    {available.map((a,i) => <button key={i} type="button" role="menuitem" className={'menu-item' + (a.danger ? ' danger' : '')} aria-disabled={a.disabled || undefined} title={a.disabled ? a.hint || "Unavailable for this item" : undefined} onClick={() => { if(a.disabled)return; if (!a.form) close(); a.onClick?.() }}>
+      <Icon name={a.checked ? 'check' : a.icon || 'chevron-right'} size={14} /><span className="menu-label">{a.label}{a.disabled && <small className="menu-unavailable">{a.hint || "Unavailable for this item"}</small>}</span></button>)}</section>
 }
 
 export function WidgetActionHost({ widget: w, source, name, globalActions = [], desktopId, resetTimer, children, ...host }: HostProps): JSX.Element {
   const root = useRef<HTMLDivElement>(null)
-  const opener = useRef<Element | null>(null)
+  const opener = useRef<HTMLElement | null>(null)
+  const previous = useRef<HTMLElement | null>(null)
   const search = useRef({ prefix: '', time: 0 })
   const body = useRef<HTMLDivElement>(null)
   const doc = useDoc()
+  const [more,setMore]=useState(false)
+  const prefs=useData(d=>d.settings.panelMenus?.[w.type])
   const [menu, setMenu] = useState<MenuState | null>(null)
   const [task, setTask] = useState<{ title: string; notes: string } | null>(null)
   const [insert, setInsert] = useState<PageInsert | null>(null)
@@ -51,7 +55,15 @@ export function WidgetActionHost({ widget: w, source, name, globalActions = [], 
   const [query, setQuery] = useState('')
   const [newName, setNewName] = useState('')
   const pages = useData(d => d.pages)
-  const close = (): void => { setMenu(null); setTask(null); setInsert(null) }
+  const close = (restore=true): void => {
+    const open=opener.current
+    const prior=previous.current
+    setMenu(null); setTask(null); setInsert(null);setMore(false)
+    if(restore && open?.isConnected){
+      if(!open.matches('a,button,input,textarea,select,[tabindex]'))open.tabIndex=-1
+      open.focus({preventScroll:true})
+    }else if(restore && prior?.isConnected)prior.focus({preventScroll:true})
+  }
   const focus = (): Promise<unknown> => desktopId ? api.desk.focus(desktopId).catch(() => {}) : Promise.resolve()
   const openTask = (title = '', notes = ''): void => {
     setDestination(w.config.pageId || w.config.sourcePageId || ''); setTask({ title, notes })
@@ -62,13 +74,17 @@ export function WidgetActionHost({ widget: w, source, name, globalActions = [], 
   const saveTo = (id?: string): void => {
     if (!insert) return
     const block = insert.block()
+    let saved=false
     act(d => {
       const p = id ? d.pages[id] : newPage('doc', newName.trim() || 'Untitled')
       if (!p || p.deletedAt || p.locked || p.type !== 'doc') return
       if (!id) { d.pages[p.id] = p; d.rootOrder.push(p.id) }
       p.blocks.push(block); p.updatedAt = Date.now()
+      saved=true
     })
-    close(); toast('Added to page', { undo: true })
+    if(saved){close();toast('Added to page',{undo:true})}
+    else toast('Choose an editable page.')
+
   }
   const copy = (text: string): void => {
     void doc.defaultView?.navigator.clipboard.writeText(text).then(() => toast('Copied')).catch(() => toast('Clipboard unavailable'))
@@ -79,10 +95,13 @@ export function WidgetActionHost({ widget: w, source, name, globalActions = [], 
     if (!panel || !panel.contains(el) || el.closest('[data-widget-host]') !== panel) return
     e.preventDefault(); e.stopPropagation()
     const item = el.closest<HTMLElement>('[data-widget-item]')
-    const target = item || el.closest('button, input, textarea, select, a') || panel
+    const target = el.closest<HTMLElement>('button, input, textarea, select, a') || item || panel
+    if(menu && el.closest('[data-widget-item]') && opener.current?.closest('[data-widget-item]')===item){close();return}
     if (menu && opener.current === target) { close(); return }
+    previous.current = doc.activeElement as HTMLElement | null
     opener.current = target
     search.current = { prefix: '', time: 0 }
+    setMore(false)
     const title = itemTitle || item?.dataset.widgetItem || ''
     const url = item?.dataset.itemUrl || ''
     const summary = item?.dataset.itemSummary || ''
@@ -90,7 +109,7 @@ export function WidgetActionHost({ widget: w, source, name, globalActions = [], 
     const field = el.closest<HTMLInputElement | HTMLTextAreaElement>('input:not([type=password]),textarea')
     if (field && field.type !== 'checkbox') {
       itemTitle = 'Text'
-      rows.push({label:'Copy text',icon:'copy',disabled:!field.value,onClick:() => {
+      rows.push({label:'Copy text',icon:'copy',disabled:!field.value,hint:"This field is empty",onClick:() => {
         const a = field.selectionStart, b = field.selectionEnd
         copy(a !== null && b !== null && a !== b ? field.value.slice(a,b) : field.value)
       }})
@@ -101,7 +120,8 @@ export function WidgetActionHost({ widget: w, source, name, globalActions = [], 
       if (check) rows.push({label: check.getAttribute('aria-checked') === 'true' ? 'Uncheck item' : 'Check item', icon:'check', onClick: () => check.click()})
     }
     if (url) rows.push({ label: 'Open original', icon: 'external', onClick: () => { void api.openExternal(url) } },
-      { label: 'Copy link', icon: 'link', onClick: () => copy(url) })
+      { label: 'Copy link', icon: 'link', onClick: () => copy(url) },
+      { label: 'Save to media queue', icon:'bookmark', onClick:()=>{if(saveMedia({url,title:title || url,source:name,topic:''}))toast('Saved to media queue',{undo:true})} })
     if (title) {
       rows.push({ label: 'Copy title', icon: 'copy', onClick: () => copy(title) })
       if (!supplied.length) rows.push({ label: 'Make a task', form: true, icon: 'square-check-big', onClick: () => openTask(title, [summary,url].filter(Boolean).join('\n')) })
@@ -114,11 +134,13 @@ export function WidgetActionHost({ widget: w, source, name, globalActions = [], 
     if (w.type === 'timer' && resetTimer) actions.push({ label: 'Reset timer', icon: 'rotate-ccw', onClick: resetTimer })
     const kind = w.type === 'events' ? 'calendar' : w.type === 'feed' ? 'rss' : w.type
     if (isService(w.type) || ['events','feed','github','mail','todoist'].includes(w.type)) {
-      const eligible = getData().connections.filter(c => !c.off && c.kind === kind)
-      const conns = w.type === 'events' ? eligible.filter(c => !w.config.conns?.length || w.config.conns.includes(c.id)) :
-        eligible.filter(c => c.id === (w.config.conn && w.config.conn !== 'first' ? w.config.conn : eligible[0]?.id))
+      const eligible = getData().connections.filter(c => !c.off && c.kind === (w.type==='feed'?'rss':kind))
+      const multiple=w.type==='events' || w.type==='youtube' && w.config.mediaMode==='channels' || kind==='rss' && w.config.conns?.length
+      const conns=w.type==='youtube' && w.config.mediaMode==='queue'?[]:multiple
+        ? eligible.filter(c=>w.type==='youtube'? !w.config.conns || w.config.conns.includes(c.id):!w.config.conns?.length || w.config.conns.includes(c.id))
+        : eligible.filter(c=>c.id===(w.config.conn && w.config.conn!=='first'?w.config.conn:eligible[0]?.id))
       if (conns.length) actions.push({ label: 'Refresh connection', icon: 'refresh', onClick: () => {
-        void Promise.all(conns.map(c => loadFeed(c,true))).then(results => toast(results.every(r => r.ok) ? 'Connection refreshed' : results.find(r => !r.ok)?.error || 'Refresh failed'))
+        void Promise.all(conns.map(c => loadFeed(c,true,w.type==='mail'?w.config.folder:undefined))).then(results => toast(results.every(r => r.ok) ? 'Connection refreshed' : results.find(r => !r.ok)?.error || 'Refresh failed'))
       } })
     }
     const content = panel.querySelector<HTMLElement>('.dw-body, .widget-body')?.innerText.trim()
@@ -140,16 +162,31 @@ export function WidgetActionHost({ widget: w, source, name, globalActions = [], 
     })
     // Windows sends transient blur events between desktop skins while acquiring focus.
     // Close on an explicit dismissal (outside click, Escape, or opening another menu).
-    window.addEventListener('desk:widget-menu-opening', close)
-    return () => { live = false; window.removeEventListener('desk:widget-menu-opening', close) }
+    const dismiss=()=>close(false)
+    window.addEventListener('desk:widget-menu-opening', dismiss)
+    return () => { live = false; window.removeEventListener('desk:widget-menu-opening', dismiss) }
   }, [menu, task, insert, desktopId, doc])
+  const hidden=menu?.widget.filter(a=>prefs?.hidden.includes(a.label)) || []
+  const pinned=(prefs?.pinned || []).flatMap(label=>menu?.widget.filter(a=>label===a.label) || [])
+  const standard=menu?.widget.filter(a=>![...pinned,...hidden].includes(a)) || []
+  const visibleActions=[...pinned,...standard]
+  if(hidden.length)visibleActions.push({label:more?'Fewer actions':'More actions',icon:more?'chevron-up':'chevron-down',form:true,onClick:()=>setMore(!more)})
+  if(more)visibleActions.push(...hidden)
   const planners = Object.values(pages).filter(p => !p.deletedAt && ['tasks','board','project'].includes(p.type))
-  return <div {...host} ref={root} data-widget-host="" onMouseDownCapture={e => {
+  return <div {...host} ref={root} data-widget-host="" data-panel-id={w.id} data-panel-quiet={w.config.reduceMotion?'true':undefined} onMouseDownCapture={e => {
     // Let contextmenu toggle the current action menu before the outside-click handler clears it.
     if (menu && e.button === 2 && root.current?.contains(e.target as Node)) e.stopPropagation()
-  }} onContextMenu={e => show(e)}>
+  }} onContextMenu={e => show(e)} onKeyDown={e=>{
+    host.onKeyDown?.(e)
+    if(e.defaultPrevented || !(e.key==='ContextMenu' || e.shiftKey && e.key==='F10'))return
+    const target=e.target as HTMLElement
+    if(target.closest('[data-widget-host]')!==root.current)return
+    e.preventDefault()
+    const box=target.getBoundingClientRect()
+    target.dispatchEvent(new doc.defaultView!.MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:box.left,clientY:box.bottom}))
+  }}>
     <WidgetItemMenu.Provider value={show}>{children}</WidgetItemMenu.Provider>
-    {menu && <Popover anchor={menu.anchor} width={task || insert ? 260 : 216} className="widget-action-popover" theme={root.current?.dataset.theme} style={Object.fromEntries(Object.entries(host.style ?? {}).filter(([k]) => k.startsWith('--')))} onClose={close}>
+    {menu && <Popover anchor={menu.anchor} width={task || insert ? 260 : 216} className="widget-action-popover" theme={root.current?.dataset.theme} style={Object.fromEntries(Object.entries(host.style ?? {}).filter(([k]) => k.startsWith('--')))} onClose={reason=>close(reason!=='outside')}>
       <div ref={body} className="widget-action-content" onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()} onContextMenu={e => {e.preventDefault();e.stopPropagation();close()}} onKeyDown={e => {
         if (task || insert || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return
         const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=menuitem]:not(:disabled)'))
@@ -158,7 +195,7 @@ export function WidgetActionHost({ widget: w, source, name, globalActions = [], 
           const now = Date.now()
           const prefix = (now - search.current.time < 750 ? search.current.prefix : '') + e.key.toLowerCase()
           search.current = { prefix, time: now }
-          const match = buttons.find(button => button.textContent?.trim().toLowerCase().startsWith(prefix))
+          const match = buttons.find(button => button.querySelector('.menu-label')?.firstChild?.textContent?.trim().toLowerCase().startsWith(prefix))
           if (match) { e.preventDefault(); match.focus() }
           return
         }
@@ -169,11 +206,11 @@ export function WidgetActionHost({ widget: w, source, name, globalActions = [], 
       }}>
       {task ? <div className="widget-menu-form"><strong>Add a task</strong>
         <label>Planner<select className="input input-sm" value={planners.some(p => p.id === destination) ? destination : ''} onChange={e => setDestination(e.target.value)}><option value="">Default to-do list</option>{planners.map(p => <option key={p.id} value={p.id}>{p.title || 'Untitled'}</option>)}</select></label>
-        <QuickAdd schedulePicker submitButton pageId={destination} resolvePage={() => ensureTaskPlanner(destination)} initialTitle={task.title} defaults={{ notes: task.notes, due: w.type === 'tasks' && (w.config.filter ?? 'today') === 'today' ? today() : null }} onAdded={close} onEscape={close} /></div> :
+        <QuickAdd schedulePicker submitButton pageId={destination} resolvePage={() => ensureTaskPlanner(destination)} initialTitle={task.title} defaults={{ notes: task.notes, due: w.type === 'tasks' && (w.config.filter ?? 'today') === 'today' ? today() : null }} onAdded={()=>close()} onEscape={close} /></div> :
       insert ? <div className="widget-menu-form"><strong>{insert.label}</strong><input aria-label="Find page" className="input input-sm" placeholder="Find a page" value={query} onChange={e => setQuery(e.target.value)} />
         {Object.values(pages).filter(p => p.type === 'doc' && !p.locked && !p.deletedAt && !p.rowOf && (p.title || 'Untitled').toLowerCase().includes(query.toLowerCase())).map(p => <button key={p.id} className="menu-item" onClick={() => saveTo(p.id)}>{p.title || 'Untitled'}</button>)}
         <form className="row gap-xs" onSubmit={e => { e.preventDefault(); saveTo() }}><input className="input input-sm" aria-label="New page name" placeholder="New page name" value={newName} onChange={e => setNewName(e.target.value)} /><button className="btn btn-sm" disabled={!newName.trim()}>Create</button></form></div> :
-      <div role="menu" aria-label={name + ' actions'}>{[[menu.title,menu.item],[name,menu.widget],[desktopId ? 'Desktop' : 'Dashboard',globalActions]].map(([title,actions],i) =>
+      <div role="menu" aria-label={name + ' actions'}>{[[menu.title,menu.item],[name,visibleActions],[desktopId ? 'Desktop' : 'Dashboard',globalActions]].map(([title,actions],i) =>
         <Section key={i} label={String(title)} actions={actions as Action[]} close={close} />)}</div>}
       </div></Popover>}
   </div>

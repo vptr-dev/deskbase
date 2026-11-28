@@ -36,7 +36,7 @@ export const SERVICES = {
   stackoverflow: { name: 'Stack Overflow', icon: 'comment', desc: 'Recent questions with a tag', field: 'Tag', example: 'typescript' },
   hackernews: { name: 'Hacker News', icon: 'rss', desc: 'Recent stories matching a topic', field: 'Search', example: 'engineering' },
   devto: { name: 'DEV Community', icon: 'code', desc: 'Articles about a tag', field: 'Tag', example: 'webdev' },
-  youtube: { name: 'YouTube', icon: 'play', desc: 'Recent uploads from a channel', field: 'Channel ID', example: 'UC…' },
+  youtube: { name: 'YouTube', icon: 'play', desc: 'Public uploads or playlist entries', field: 'Channel ID or public playlist link', example: 'UC… or youtube.com/playlist?list=…' },
   openlibrary: { name: 'Open Library', icon: 'book-open', desc: 'Books matching a title, author or subject', field: 'Search', example: 'electronics' },
   crossref: { name: 'Crossref', icon: 'search', desc: 'Research works and DOI links', field: 'Search', example: 'satellite telemetry' },
   europepmc: { name: 'Europe PMC', icon: 'search', desc: 'Research articles by topic', field: 'Search', example: 'sleep' },

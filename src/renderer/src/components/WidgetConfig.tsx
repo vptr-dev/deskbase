@@ -1,6 +1,6 @@
 import { api, isDesktop } from '../lib/api'
 import { NamedSourceFields } from './NamedSources'
-import { ButtonActionFields, defaultAction } from './ButtonActions'
+import { ButtonActionFields, CopyRoutine, defaultAction } from './ButtonActions'
 import type { PanelButton } from './PersonalWidgets'
 import { isService, type ServiceId } from '../../../shared/services'
 import {useState,type ReactNode} from 'react'
@@ -48,6 +48,34 @@ function PagePicker({ value, onChange, pages, empty = 'Choose…' }: { value: st
 }
 
 /** Settings for what a widget shows. `patch` changes the widget, `set` one config key. */
+function PanelMenuPreferences({ type }: { type:AnyWidget['type'] }) {
+  const pref=useData(d=>d.settings.panelMenus?.[type])
+  const library=['Copy widget text','Save snapshot to page','Embed widget in page']
+  if(['tasks','quickadd','agenda','week','calendar'].includes(type))library.unshift('Add a task')
+  if(type==='timer')library.unshift('Reset timer')
+  if(isService(type) || ['events','feed','github','mail','todoist'].includes(type))library.unshift('Refresh connection')
+  const choices=[...new Set([...library,...pref?.pinned ?? [],...pref?.hidden ?? []])]
+  function set(label:string,mode:string):void{
+    setSettings(s=>{
+      const menus=s.panelMenus??={}
+      const next=menus[type]??={pinned:[],hidden:[]}
+      if(mode==='pin' && next.pinned.length>=3)return
+      next.pinned=next.pinned.filter(name=>name!==label)
+      next.hidden=next.hidden.filter(name=>name!==label)
+      if(mode==='pin')next.pinned.push(label)
+      if(mode==='hide')next.hidden.push(label)
+    })
+  }
+  return <details><summary>Action menu for this panel type</summary>
+    <div className="doc-tool-dialog">{choices.map(label=>{
+      const pinned=pref?.pinned.includes(label)
+      return <label key={label}>{label}<select className="input input-sm" aria-label={label+' menu placement'} value={pinned?'pin':pref?.hidden.includes(label)?'hide':'show'} onChange={e=>set(label,e.target.value)}>
+        <option value="show">Show</option><option value="pin" disabled={!pinned && (pref?.pinned.length || 0)>=3}>Pin to top</option><option value="hide">More actions</option>
+      </select></label>
+    })}</div>
+  </details>
+}
+
 export function WidgetConfigFields({ w, set, patch, selfPageId }: {
   w: AnyWidget
   set: (key: string, value: any) => void
@@ -123,9 +151,12 @@ export function WidgetConfigFields({ w, set, patch, selfPageId }: {
   const editButton = (config: PanelButton, save: (patch: PanelButton) => void): JSX.Element => <>
     <Field label="Button label"><input className="input input-sm" value={config.label ?? ''} placeholder="Button" onChange={e => save({ label: e.target.value })} /></Field>
     <ButtonActionFields action={config.action ?? defaultAction} onChange={action => save({ action })} />
+    <CopyRoutine action={config.action ?? defaultAction} label={config.label || 'Routine'}/>
   </>
   return (
     <div className="form-grid">
+      <Field label="Reduce motion on this panel"><Toggle checked={!!w.config.reduceMotion} onChange={value=>set('reduceMotion',value)}/></Field>
+      <PanelMenuPreferences type={w.type}/>
       <details><summary>Named panel views</summary><div className="row wrap gap-sm">{(d.settings.panelViews??[]).filter(v=>v.type===w.type).map(v=><span key={v.name}><button type="button" className="btn btn-sm" onClick={()=>patch(x=>{x.config={...structuredClone(v.config),pinnedEverywhere:x.config.pinnedEverywhere,visibleInSpaces:x.config.visibleInSpaces}})}>{v.name}</button>
         <button type="button" className="icon-btn" aria-label={'Remove view '+v.name} onClick={()=>setSettings(s=>{s.panelViews=s.panelViews?.filter(i=>i.type!==w.type||i.name!==v.name)})}>×</button></span>)}
         <input className="input input-sm" value={viewName} placeholder="View name" onChange={e=>setViewName(e.target.value)}/>
@@ -296,6 +327,10 @@ export function WidgetConfigFields({ w, set, patch, selfPageId }: {
         </Field>
         <Field label="Disk"><input className="input input-sm w-60" maxLength={1} placeholder="C" value={c.drive ?? ''} onChange={(e) => set('drive', e.target.value.replace(/[^a-z]/gi, '').toUpperCase())} /><input className="input input-sm w-80" placeholder="SSD" value={c.diskLabel ?? ''} onChange={(e) => set('diskLabel', e.target.value)} /></Field>
       </>}
+      {w.type==='timer' && <details className="lab-section"><summary>Run a routine when the timer ends</summary>
+        <label><input type="checkbox" checked={!!c.onFinish} onChange={e=>set('onFinish',e.target.checked?{kind:'task',target:''}:undefined)}/> Enable timer action</label>
+        {c.onFinish && <><ButtonActionFields action={c.onFinish} onChange={value=>set('onFinish',value)}/><CopyRoutine action={c.onFinish} label={c.label || 'Timer routine'}/></>}
+      </details>}
       {w.type === 'timer' && <>
         <Field label="Minutes"><input className="input input-sm w-80" type="number" min={1} max={600} value={c.minutes ?? 5} onChange={(e) => patch((x) => { x.config.minutes = Math.max(1, Math.min(600, Number(e.target.value) || 1)); x.config.endsAt = null; x.config.left = null })} /></Field>
         <Field label="Label"><input className="input input-sm grow" placeholder="Optional" value={c.label ?? ''} onChange={(e) => set('label', e.target.value)} /></Field>
@@ -696,11 +731,55 @@ function ConnFields({ type, c, set }: { type: ServiceId | 'events' | 'feed' | 'g
       </Field>
     )}
     {type === 'events' && <Field label="Looking ahead"><Segmented small value={String(c.days ?? 14)} onChange={(v) => set('days', Number(v))} options={[{ value: '1', label: 'Today' }, { value: '7', label: 'Week' }, { value: '14', label: '2 weeks' }, { value: '31', label: 'Month' }]} /></Field>}
+    {type==='youtube' && <>
+      <Field label="YouTube source"><select className="input input-sm" value={c.mediaMode || 'feed'} onChange={e=>set('mediaMode',e.target.value)}>
+        <option value="feed">Uploads or public playlist</option><option value="channels">Saved channels</option><option value="queue">Hand-picked queue</option>
+      </select></Field>
+      {c.mediaMode==='queue' && <Field label="Saved media queue"><QueuePicker value={c.queuePage || ''} set={v=>set('queuePage',v)}/></Field>}
+      {c.mediaMode==='channels' && <Field label="Channel selection">
+        {conns.map(conn=><label key={conn.id}><input type="checkbox" checked={!c.conns || c.conns.includes(conn.id)} onChange={e=>{
+          const ids=c.conns || conns.map(x=>x.id)
+          set('conns',e.target.checked?[...ids,conn.id]:ids.filter((id:string)=>id!==conn.id))
+        }}/> {name(conn)}</label>)}<input className="input input-sm" aria-label="Channel group name" placeholder="Topic name" value={c.topic || ''} onChange={e=>set('topic',e.target.value)}/>
+      </Field>}
+      <Field label="Sort"><select className="input input-sm" value={c.mediaSort || 'newest'} onChange={e=>set('mediaSort',e.target.value)}>
+        <option value="newest">Newest</option><option value="oldest">Oldest</option><option value="title">Title</option><option value="rotation">Rotate among sources</option>
+      </select></Field>
+      <Field label="Only unwatched"><Toggle checked={!!c.unwatched} onChange={v=>set('unwatched',v)}/></Field>
+      <Field label="Permissions"><small className="muted">Public feeds are read-only. Private playlists require account authorization through YouTube.</small></Field>
+    </>}
+    {type==='feed' && conns.length>1 && <Field label="Combine feeds">
+      {conns.map(conn=><label key={conn.id}><input type="checkbox" checked={Array.isArray(c.conns)&&c.conns.includes(conn.id)} onChange={e=>{
+        const ids=c.conns || []
+        set('conns',e.target.checked?[...ids,conn.id]:ids.filter((id:string)=>id!==conn.id))
+      }}/> {name(conn)}</label>)}
+    </Field>}
+    {type==='trello' && <>
+      <Field label="Member filter"><input className="input input-sm" value={c.memberFilter || ''} onChange={e=>set('memberFilter',e.target.value)} /></Field>
+      <Field label="Label filter"><input className="input input-sm" value={c.labelFilter || ''} onChange={e=>set('labelFilter',e.target.value)} /></Field>
+      <Field label="Due by"><input type="date" className="input input-sm" value={c.dueBy || ''} onChange={e=>set('dueBy',e.target.value)} /></Field>
+    </>}
+    {type==='github' && <Field label="Review filter"><input className="input input-sm" aria-label="Repository filter" placeholder="owner/repository" value={c.repoFilter || ''} onChange={e=>set('repoFilter',e.target.value)}/>
+      <select className="input input-sm" aria-label="Review state" value={c.reviewState || ''} onChange={e=>set('reviewState',e.target.value)}>
+        <option value="">All states</option>{['open','draft','closed','merged'].map(state=><option key={state}>{state}</option>)}
+      </select>
+    </Field>}
     {type === 'github' && <Field label="Show"><Segmented small value={c.show ?? 'all'} onChange={(v) => set('show', v)} options={[{ value: 'all', label: 'Both' }, { value: 'issues', label: 'Issues' }, { value: 'prs', label: 'Pull requests' }]} /></Field>}
+    {type==='mail' && <Field label="Mailbox folder" sub="Use the exact IMAP path, such as INBOX or [Gmail]/Sent Mail.">
+      <input className="input input-sm" aria-label="Mailbox folder" defaultValue={c.folder || ''} placeholder="INBOX"
+        onBlur={e=>set('folder',e.target.value.trim() || undefined)} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur()}}/>
+    </Field>}
     {type === 'mail' && <Field label="Only unread"><Toggle checked={!!c.unreadOnly} onChange={(v) => set('unreadOnly', v)} /></Field>}
     {type === 'todoist' && <Field label="Show"><Segmented small value={c.show ?? 'today'} onChange={(v) => set('show', v)} options={[{ value: 'today', label: 'Today and late' }, { value: 'week', label: 'Next 7 days' }, { value: 'all', label: 'Everything' }]} /></Field>}
     {isService(type) && <Field label="Filter items"><input className="input input-sm" value={c.textFilter ?? ''} onChange={e => set('textFilter', e.target.value)} /></Field>}
       {(type === 'feed' || isService(type)) && <Field label="Summaries"><Toggle checked={c.summary !== false} onChange={(v) => set('summary', v)} /></Field>}
     <Field label="How many"><Segmented small value={String(c.count ?? (type === 'feed' ? 6 : 8))} onChange={(v) => set('count', Number(v))} options={['4', '6', '8', '12'].map((n) => ({ value: n, label: n }))} /></Field>
   </>
+}
+
+function QueuePicker({value,set}:{value:string;set:(value:string)=>void}) {
+  const pages=useData(d=>d.pages)
+  return <select className="input" aria-label="Saved media queue" value={value} onChange={e=>set(e.target.value)}>
+    <option value="">First queue</option>{Object.values(pages).filter(p=>p.type==='mediaqueue'&&!p.deletedAt).map(p=><option key={p.id} value={p.id}>{p.title || 'Untitled'}</option>)}
+  </select>
 }

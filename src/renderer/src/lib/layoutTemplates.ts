@@ -63,6 +63,10 @@ function layoutCopier(snapshot: AppData, d: AppData, mode: TemplateMode) {
       if (p.cards) p.cards = p.cards.map(c=>({...c,interval:0,due:''}))
       if (p.study) p.study = {...p.study, reviews:[],lastPaper:undefined}
       if (p.lab) p.lab = {parts:[],pins:[],runs:[]}
+      if (p.home) p.home={...p.home,photos:[],scratch:undefined,notice:undefined,memory:{},shutdown:p.home.shutdown?.map(t=>({...t,day:undefined}))}
+      if (p.mediaQueue) p.mediaQueue = {...p.mediaQueue,entries:[]}
+      if (p.money) p.money={...p.money,expenses:[],subscriptions:[],funds:[],bills:[],budgets:[]}
+      if (p.outings) p.outings={contacts:[],trips:[],occasions:[],appliances:[],errands:[],parcels:[],rooms:[]}
       if (p.household) p.household = {...p.household,meals:[],stock:[],receipts:[],care:undefined,
         routine:p.household.routine?{...p.household.routine,checkins:[]}:undefined}
       for (const m of Object.values(snapshot.metrics).filter(m => m.pageId === id)) {

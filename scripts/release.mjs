@@ -1,4 +1,4 @@
-// Cut a release: node scripts/release.mjs [patch|minor|major]
+// Cut a release: node scripts/release.mjs [patch|minor|major|X.Y.Z]
 // Checks the tree is clean, type-checks and builds, bumps the version, moves the
 // "Unreleased" notes in CHANGELOG.md under the new version, commits and pushes.
 // Pushing the release commit starts the GitHub workflow that builds the installer and publishes
@@ -10,8 +10,9 @@ const run = (cmd) => execSync(cmd, { stdio: 'inherit' })
 const out = (cmd) => execSync(cmd, { encoding: 'utf8' }).trim()
 
 const kind = process.argv[2] ?? 'patch'
-if (!['patch', 'minor', 'major'].includes(kind)) {
-  console.error('Usage: npm run release -- [patch|minor|major]')
+const explicit = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(kind)
+if (!explicit && !['patch', 'minor', 'major'].includes(kind)) {
+  console.error('Usage: npm run release -- [patch|minor|major|X.Y.Z]')
   process.exit(1)
 }
 if (out('git status --porcelain')) {
@@ -19,12 +20,17 @@ if (out('git status --porcelain')) {
   process.exit(1)
 }
 
-run('npm run typecheck')
-run('npm run build')
-
 const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'))
 const [ma, mi, pa] = pkg.version.split('.').map(Number)
-const next = kind === 'major' ? `${ma + 1}.0.0` : kind === 'minor' ? `${ma}.${mi + 1}.0` : `${ma}.${mi}.${pa + 1}`
+const next = explicit ? kind : kind === 'major' ? `${ma + 1}.0.0` : kind === 'minor' ? `${ma}.${mi + 1}.0` : `${ma}.${mi}.${pa + 1}`
+const nextParts = next.split('.').map(Number)
+const currentParts = [ma, mi, pa]
+const firstChanged = nextParts.findIndex((part, i) => part !== currentParts[i])
+if (nextParts.some(part => !Number.isSafeInteger(part)) || firstChanged < 0 || nextParts[firstChanged] < currentParts[firstChanged]) {
+  throw new Error('The release version must be newer than ' + pkg.version)
+}
+run('npm run typecheck')
+run('npm run build')
 pkg.version = next
 fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n')
 

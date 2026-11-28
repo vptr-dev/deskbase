@@ -310,10 +310,7 @@ function registerIpc(): void {
   ipcMain.handle('data:breakdown', () => storageBreakdown())
   ipcMain.handle('backups:list', () => listBackups())
   ipcMain.handle('backups:create', () => createBackup('manual'))
-  ipcMain.handle('backups:read', (_e, name: string) => {
-    createBackup('before-restore')
-    return readBackup(name)
-  })
+  ipcMain.handle('backups:read', (_e, name: string) => readBackup(name))
   ipcMain.handle('app:openDataFolder', () => shell.openPath(dataDir()))
   ipcMain.handle('history:list', (_e, id: string) => listVersions(String(id)))
   ipcMain.handle('history:save', (_e, id: string, v) => saveVersion(String(id), v))

@@ -1,6 +1,6 @@
 export interface TrelloAccess { key: string; token: string }
-export type TrelloEdit = { kind: 'create'; list: string; name: string } | { kind: 'move'; list: string; card: string }
-export interface TrelloCard { id: string; name: string; list: string; shortLink: string; due: string | null; done: boolean }
+export type TrelloEdit = { kind: 'create'; list: string; name: string; description?:string } | { kind: 'move'; list: string; card: string }
+export interface TrelloCard { id: string; name: string; list: string; shortLink: string; due: string | null; done: boolean; members?:string[]; labels?:string[] }
 export interface TrelloBoard { name: string; lists: { id: string; name: string }[]; cards: TrelloCard[] }
 
 export function boardKey(input: string): string | null {
