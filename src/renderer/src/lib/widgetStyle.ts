@@ -34,7 +34,7 @@ export function widgetVars(st: WidgetStyle): CSSProperties {
   return v as CSSProperties
 }
 
-const SURFACE_MATERIAL: Record<Surface, DeskMaterial> = { glass: 'glass', blur: 'blur', frosted: 'acrylic', solid: 'tint' }
+const SURFACE_MATERIAL: Record<Surface, DeskMaterial> = { clear: 'blur', glass: 'acrylic', solid: 'tint' }
 
 /** The material that 'auto' stands for: the app's surface, or the desktop panels' own one when it is set. */
 export function surfaceMaterial(look: Partial<Look> | undefined, panel: boolean): DeskMaterial {

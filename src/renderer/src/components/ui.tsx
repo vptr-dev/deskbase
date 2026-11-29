@@ -151,12 +151,12 @@ export function SourceSelect({label, value, options, onChange}: {
 }
 
 /** Button that opens a menu. */
-export function MenuButton({ items, icon = 'more', title = 'More', label, small = true, align = 'end' }: { items: MenuItem[]; icon?: string; title?: string; label?: ReactNode; small?: boolean; align?: 'start' | 'end' }): JSX.Element {
+export function MenuButton({ items, icon = 'more', title = 'More', label, small = true, align = 'end', popoverClass }: { items: MenuItem[]; icon?: string; title?: string; label?: ReactNode; small?: boolean; align?: 'start' | 'end'; popoverClass?: string }): JSX.Element {
   const [el, setEl] = useState<HTMLElement | null>(null)
   return (
     <>
       <Button kind="ghost" small={small} icon={icon} title={title} onClick={(e) => setEl(e.currentTarget as HTMLElement)}>{label}</Button>
-      {el && <Popover anchor={el} align={align} onClose={reason => {setEl(null);if(reason==="escape")el.focus({preventScroll:true})}}><Menu items={items} onClose={() => {setEl(null);el.focus({preventScroll:true})}} /></Popover>}
+      {el && <Popover anchor={el} align={align} className={popoverClass} onClose={reason => {setEl(null);if(reason==="escape")el.focus({preventScroll:true})}}><Menu items={items} onClose={() => {setEl(null);el.focus({preventScroll:true})}} /></Popover>}
     </>
   )
 }

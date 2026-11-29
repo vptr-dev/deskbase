@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { act, duplicatePage, movePage, openPage, openView, openSettings, renamePageTitle, setOverlay, setSettings, trashPage, updatePage, useApp, useData } from '../store'
 import { newTab, openFromClick } from '../lib/tabs'
 import { typeInfo } from '../lib/defaults'
@@ -16,7 +16,7 @@ let dragId: string | null = null
 function PageRow({ id, depth, pinned = false }: { id: string; depth: number; pinned?: boolean }): JSX.Element | null {
   const page = useData((d) => d.pages[id])
   const current = useApp((s) => s.current)
-  const childIds = useData((d) => (d.pages[id]?.children ?? []).filter((c) => d.pages[c] && !d.pages[c].deletedAt).join(','))
+  const childIds = useData((d) => (d.pages[id]?.children ?? []).filter((c) => d.pages[c] && !d.pages[c].deletedAt && !d.pages[c].inlineTool).join(','))
   const [menu, setMenu] = useState<{ x: number; y: number } | HTMLElement | null>(null)
   const [renaming, setRenaming] = useState(false)
   const [drop, setDrop] = useState<DropPos | null>(null)
@@ -28,7 +28,7 @@ function PageRow({ id, depth, pinned = false }: { id: string; depth: number; pin
     }
   }, [menu])
   useEffect(() => { if (renaming) inputRef.current?.select() }, [renaming])
-  if (!page || page.deletedAt) return null
+  if (!page || page.deletedAt || page.inlineTool) return null
   const children = !pinned && childIds ? childIds.split(',') : []
   const title = page.title || 'Untitled'
   const icon = page.icon || typeInfo(page.type).icon
@@ -184,9 +184,9 @@ function UpdatePill(): JSX.Element | null {
   return null
 }
 
-export function Sidebar(): JSX.Element {
-  const rootIds = useData((d) => d.rootOrder.filter((id) => d.pages[id] && !d.pages[id].deletedAt).join(','))
-  const favIds = useData((d) => Object.values(d.pages).filter((p) => p.favorite && !p.deletedAt).map((p) => p.id).join(','))
+export function Sidebar({ pageActions }: { pageActions?: ReactNode }): JSX.Element {
+  const rootIds = useData((d) => d.rootOrder.filter((id) => d.pages[id] && !d.pages[id].deletedAt && !d.pages[id].inlineTool).join(','))
+  const favIds = useData((d) => Object.values(d.pages).filter((p) => p.favorite && !p.deletedAt && !p.inlineTool).map((p) => p.id).join(','))
   const width = useData((d) => d.settings.sidebarWidth)
   const collapsed = useData((d) => d.settings.sidebarCollapsed)
   const current = useApp((s) => s.current)
@@ -248,7 +248,7 @@ export function Sidebar(): JSX.Element {
       document.removeEventListener('keydown', close)
     }
   }, [collapsed])
-  const matches = fq ? Object.values(pages).filter((p) => !p.deletedAt && !p.rowOf && (p.title || 'Untitled').toLowerCase().includes(fq)).sort((a, b) => (a.title || '').localeCompare(b.title || '')) : []
+  const matches = fq ? Object.values(pages).filter((p) => !p.deletedAt && !p.rowOf && !p.inlineTool && (p.title || 'Untitled').toLowerCase().includes(fq)).sort((a, b) => (a.title || '').localeCompare(b.title || '')) : []
 
   const startResize = (e: React.MouseEvent): void => {
     e.preventDefault()
@@ -276,6 +276,9 @@ export function Sidebar(): JSX.Element {
       <div className="sidebar-top drag">
         {!collapsed && <AppMenu />}
         {visible && <SpaceSwitcher />}
+        <button type="button" className="icon-btn no-drag sidebar-toggle" title={collapsed ? 'Pin sidebar' : 'Auto-hide sidebar'}
+          aria-label={collapsed ? 'Pin sidebar' : 'Auto-hide sidebar'} aria-controls="workspace-sidebar" aria-pressed={!collapsed}
+          onClick={() => setSettings(settings => { settings.sidebarCollapsed = !settings.sidebarCollapsed })}><Icon name="sidebar" size={16} /></button>
       </div>
 
 
@@ -327,9 +330,10 @@ export function Sidebar(): JSX.Element {
       <div className="sidebar-bottom">
         <UpdatePill />
         <div className="sidebar-footer-icons">
-          <button className={'icon-btn' + (current === '@appearance' ? ' active' : '')} title="Appearance" aria-label="Appearance" onClick={() => openView('@appearance')}><Icon name="palette" size={15} /></button>
           <button className={'icon-btn' + (current === '@trash' ? ' active' : '')} title="Trash" aria-label="Trash" aria-current={current === '@trash' ? 'page' : undefined} onClick={() => openView('@trash')}><Icon name="trash" size={15} /></button>
+          <button className={'icon-btn' + (current === '@appearance' ? ' active' : '')} title="Appearance" aria-label="Appearance" onClick={() => openView('@appearance')}><Icon name="palette" size={15} /></button>
           <button className={'icon-btn' + (current === '@settings' ? ' active' : '')} title="Settings" aria-label="Settings" aria-current={current === '@settings' ? 'page' : undefined} onClick={() => openSettings()}><Icon name="settings" size={15} /></button>
+          {pageActions && <div className="sidebar-page-actions">{pageActions}</div>}
         </div>
       </div>
       {!collapsed && <div className="sidebar-resizer" onMouseDown={startResize} onDoubleClick={() => setSettings((s) => { s.sidebarWidth = 248 })} />}

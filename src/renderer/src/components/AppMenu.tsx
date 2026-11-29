@@ -12,7 +12,6 @@ export function AppMenu(): JSX.Element {
   const [group, setGroup] = useState<string | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const menu = useRef<HTMLDivElement>(null)
-  const hover = useRef<number | undefined>()
   const left=useData(d=>d.settings.submenuSide==='left')
   const current = useApp(s => s.current)
   const page = useData(d => current ? d.pages[current] : undefined)
@@ -52,20 +51,12 @@ export function AppMenu(): JSX.Element {
     ],
     Help: [{ label: 'Keyboard shortcuts', onClick: () => setOverlay('shortcuts') }]
   }
-  const cancelHover=():void=>window.clearTimeout(hover.current)
-  const hoverGroup=(name:string):void=>{
-    cancelHover()
-    if(group && group!==name)hover.current=window.setTimeout(()=>setGroup(name),270)
-    else setGroup(name)
-  }
-  const close = (): void => { cancelHover(); setOpen(false); setGroup(null) }
-  useEffect(()=>()=>window.clearTimeout(hover.current),[])
+  const close = (): void => { setOpen(false); setGroup(null) }
   const toggle = (): void => { if (open) close(); else setOpen(true) }
   useEffect(() => {
     if (open) menu.current?.querySelector<HTMLButtonElement>('button')?.focus()
   }, [open])
   const enter = (name: string): void => {
-    cancelHover()
     setGroup(name)
     requestAnimationFrame(() => menu.current?.querySelector<HTMLButtonElement>('.app-submenu button:enabled')?.focus())
   }
@@ -90,11 +81,11 @@ export function AppMenu(): JSX.Element {
       }}>
         <div className="app-menu-groups" role="menu" aria-label="Application menu">
           {Object.keys(groups).map(name => <button key={name} role="menuitem" data-group={name} aria-haspopup="menu" aria-expanded={name === group}
-            className={'menu-item' + (group === name ? ' chosen' : '')} onMouseEnter={() => hoverGroup(name)} onClick={() => enter(name)}>
+            className={'menu-item' + (group === name ? ' chosen' : '')} onMouseEnter={() => setGroup(name)} onClick={() => enter(name)}>
             <span className="menu-label">{name}</span><Icon name={left?"left":"right"} size={12} />
           </button>)}
         </div>
-        {group && <div className="app-submenu" role="menu" aria-label={group} onMouseEnter={cancelHover}>
+        {group && <div className="app-submenu" role="menu" aria-label={group}>
           {groups[group].map(item => <button key={item.label} className="menu-item" role="menuitem" aria-disabled={item.disabled || undefined}
             onClick={() => { if(item.disabled)return;close(); trigger.current?.focus(); item.onClick?.() }}>
             <span className="menu-label">{item.label}</span>{item.disabled?<small className="menu-unavailable">{item.hint || 'Unavailable in this page'}</small>:item.hint && <kbd>{item.hint}</kbd>}

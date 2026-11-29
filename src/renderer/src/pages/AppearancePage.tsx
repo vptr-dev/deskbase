@@ -5,11 +5,11 @@ import { act, openView, setAppearance, setSettings, toast, useData } from '../st
 import type { Look, Settings, Surface } from '../types'
 import { ACCENTS, BACKDROPS, DEFAULT_LOOK, DEFAULT_WIDGET_STYLE, normalizeStyle, normalizeLook } from '../lib/defaults'
 import { FONT_CHOICES, PRESETS, TEXT_TONES, exportTheme, parseTheme, type ThemePreset } from '../lib/look'
-import { api, isDesktop } from '../lib/api'
+import { api } from '../lib/api'
 import { pickImageData } from '../lib/image'
 import { Button, OptionalColor, PreferenceGroup, Segmented, SideIndex, Toggle, useSectionIndex } from '../components/ui'
 import { Icon } from '../components/Icon'
-import { DeskLookPicker, Field, StyleFields } from '../components/WidgetConfig'
+import { Field, StyleFields } from '../components/WidgetConfig'
 import { fullStyle } from '../lib/widgetStyle'
 import type { WidgetStyle } from '../types'
 
@@ -51,7 +51,7 @@ function applyPreset(p: ThemePreset): void {
     s.backdrop = p.backdrop
     s.glassStrength = p.glassStrength
     s.font = p.font
-    s.look = { ...DEFAULT_LOOK, surface: s.look.surface, panelSurface: s.look.panelSurface, backdropImage: s.look.backdropImage, customCss: s.look.customCss, fontFamily: '', headingFamily: '', ...p.look, preset: p.id }
+    s.look = { ...DEFAULT_LOOK, surface: p.id === 'clear' ? 'clear' : 'glass', panelSurface: s.look.panelSurface, backdropImage: s.look.backdropImage, customCss: s.look.customCss, fontFamily: '', headingFamily: '', ...p.look, preset: p.id }
   })
 }
 
@@ -94,20 +94,20 @@ function FontInput({ value, onChange, placeholder }: { value: string; onChange: 
   )
 }
 
-const SURFACES: { value: Surface; name: string; sub: string }[] = [
-  { value: 'glass', name: 'Glass', sub: 'Clear, with a light edge' },
-  { value: 'blur', name: 'Blur', sub: 'Softens what is behind' },
-  { value: 'frosted', name: 'Frosted', sub: 'Heavy blur' },
-  { value: 'solid', name: 'Solid', sub: 'No see-through' }
+const SURFACES: { value: Surface | 'none'; name: string; sub: string }[] = [
+  { value: 'clear', name: 'Clear', sub: 'Light tint and soft blur' },
+  { value: 'glass', name: 'Glass', sub: 'Rich tint and stronger blur' },
+  { value: 'solid', name: 'Solid', sub: 'Opaque surface' },
+  { value: 'none', name: 'No background', sub: 'Show the content alone' }
 ]
 
 const TONE_NAMES: [Look['textTone'], string][] = [['auto', 'Default'], ['soft', 'Soft'], ['ink', 'Ink'], ['warm', 'Warm'], ['cool', 'Cool'], ['custom', 'Your own']]
 
-function SurfacePick({ value, onChange }: { value: Surface; onChange: (v: Surface) => void }): JSX.Element {
+function SurfacePick({ value, onChange, desktop = false }: { value: Surface | 'none'; onChange: (v: Surface | 'none') => void; desktop?: boolean }): JSX.Element {
   return (
     <div className="surface-pick">
-      {SURFACES.map((o) => (
-        <button key={o.value} className={`surface-opt ${value === o.value ? 'active' : ''}`} onClick={() => onChange(o.value)}>
+      {SURFACES.filter(o => desktop || o.value !== 'none').map((o) => (
+        <button key={o.value} className={`surface-opt ${value === o.value ? 'active' : ''}`} aria-pressed={value === o.value} onClick={() => onChange(o.value)}>
           <span className="surface-demo"><span className={`surface-demo-card s-${o.value}`}><i /><i /></span></span>
           <span className="surface-name">{o.name}</span>
           <span className="surface-sub">{o.sub}</span>
@@ -130,27 +130,25 @@ const APP_INDEX = [
   { id: 'text', label: 'Text', icon: 'type' }, { id: 'motion', label: 'Motion', icon: 'activity' }, { id: 'advanced', label: 'Advanced', icon: 'sliders-horizontal' }
 ]
 const DESK_INDEX = [
-  { id: 'd-looks', label: 'Looks', icon: 'wand-sparkles' }, { id: 'd-background', label: 'Background', icon: 'layers' }, { id: 'd-edges', label: 'Edges', icon: 'shapes' },
+  { id: 'themes', label: 'Themes', icon: 'palette' }, { id: 'd-background', label: 'Background', icon: 'layers' }, { id: 'd-edges', label: 'Edges', icon: 'shapes' },
   { id: 'd-text', label: 'Text and titles', icon: 'type' }, { id: 'd-spacing', label: 'Spacing and arranging', icon: 'move' }, { id: 'd-reset', label: 'Reset', icon: 'restore' }
 ]
 
 /** Everything about how the desktop panels look. Edits the style every panel shares. */
 function DesktopPlace(): JSX.Element {
   const desk = useData((d) => d.desktop)
+  const surface = useData(d => d.settings.look.surface)
   const st = fullStyle(undefined, desk.style, 'auto')
   const own = desk.widgets.filter((w) => Object.keys(w.style ?? {}).length > 0).length
-  const set = (p: Partial<WidgetStyle>): void => act(d => {
-    Object.assign(d.desktop.style, p)
-    d.settings.look.preset = 'custom'
-    d.settings.themeDirty = true
-    delete d.settings.activeTheme
-  }, { key: 'deskstyle' })
+  const set = (p: Partial<WidgetStyle>): void => act(d => { Object.assign(d.desktop.style, p) }, { key: 'deskstyle' })
   return <>
-    <Section id="d-looks" title="Looks" icon="wand-sparkles">
-      <p className="muted small">Every panel on the desktop uses this style unless it has its own. Pick a look, then fine-tune it below.</p>
-      <DeskLookPicker style={st} onPick={set} />
+    <Section id="d-background" title="Surface" icon="layers">
+      <SurfacePick desktop value={st.material === 'clear' ? 'none' : st.material === 'tint' ? 'solid' : st.material === 'acrylic' ? 'glass' : st.material === 'auto' ? surface : 'clear'}
+        onChange={value => set({ material: { clear: 'blur', glass: 'acrylic', solid: 'tint', none: 'clear' }[value] as WidgetStyle['material'],
+          opacity: value === 'solid' ? 100 : value === 'glass' ? 56 : value === 'clear' ? 25 : 0 })}
+      />
+      <PreferenceGroup label="Panel finish"><StyleFields desktop part="background" hideMaterial style={st} set={set} /></PreferenceGroup>
     </Section>
-    <Section id="d-background" title="Background" icon="layers"><StyleFields desktop part="background" style={st} set={set} /></Section>
     <Section id="d-edges" title="Edges" icon="shapes"><StyleFields desktop part="edges" style={st} set={set} /></Section>
     <Section id="d-text" title="Text and titles" icon="type"><StyleFields desktop part="text" style={st} set={set} /></Section>
     <Section id="d-spacing" title="Spacing and arranging" icon="move">
@@ -161,7 +159,7 @@ function DesktopPlace(): JSX.Element {
       </div>
     </Section>
     <Section id="d-reset" title="Reset" icon="restore">
-      <Row label="Panel style" sub="Back to the default look"><Button small kind="ghost" icon="restore" onClick={() => confirmAction({ title: 'Reset the desktop panel style?', message: 'This restores the default shared look for your panels.', action: 'Reset style', confirm: () => act(d => { d.desktop.style = { ...DEFAULT_WIDGET_STYLE } }) })}>Reset</Button></Row>
+      <Row label="Panel style" sub="Restore the shared desktop style"><Button small kind="ghost" icon="restore" onClick={() => confirmAction({ title: 'Reset the desktop panel style?', message: 'This restores the default shared look for your panels.', action: 'Reset style', confirm: () => act(d => { d.desktop.style = { ...DEFAULT_WIDGET_STYLE } }) })}>Reset</Button></Row>
       <Row label="Panels with their own style" sub={own ? `${own} panel${own === 1 ? '' : 's'} look different from the rest` : 'None'}>
         <Button small kind="ghost" icon="layers" disabled={!own} onClick={() => confirmAction({ title: 'Use the shared style for all panels?', message: 'This clears individual appearance overrides on all desktop panels.', action: 'Clear overrides', confirm: () => act(d => { for (const w of d.desktop.widgets) w.style = {} }) })}>Use this style for all</Button>
       </Row>
@@ -173,7 +171,7 @@ export function AppearancePage(): JSX.Element {
   const s = useData((d) => d.settings)
   const l = s.look
   const isDark = document.documentElement.dataset.theme === 'dark'
-  const blurs = [l.surface, l.panelSurface].some((x) => x === 'blur' || x === 'frosted')
+  const blurs = l.surface !== 'solid'
   const set = setAppearance
   const panelStyle=useData(d=>d.desktop.style)
   const [includePanels,setIncludePanels]=useState(true)
@@ -185,7 +183,7 @@ export function AppearancePage(): JSX.Element {
   const match = named.find(theme => theme.name.toLowerCase() === name.toLowerCase())
   const activeName = s.activeTheme ?? PRESETS.find(p => p.id === s.look.preset)?.name ?? 'Custom theme'
   const switchTheme = (apply: () => void): void => {
-    if (!s.themeDirty && cssDraft === null) { apply(); return }
+    if (place === 'desktop' || (!s.themeDirty && cssDraft === null)) { apply(); return }
     confirmAction({
       title: 'Switch appearance?',
       message: 'The current appearance has edits you have not saved as a theme.',
@@ -195,12 +193,10 @@ export function AppearancePage(): JSX.Element {
     })
   }
   const saveTheme = (nameToSave: string): void => {
-    const snapshot = { name: nameToSave, json: exportTheme(s), ...(includePanels ? { panels: { ...panelStyle } } : {}) }
+    const snapshot = { name: nameToSave, json: exportTheme(s), ...(includePanels || place === 'desktop' ? { panels: { ...panelStyle } } : {}) }
     setSettings(x => {
       x.savedThemes = [...(x.savedThemes ?? []).filter(theme => theme.name !== nameToSave), snapshot]
-      x.look.preset = 'custom'
-      x.activeTheme = nameToSave
-      x.themeDirty = false
+      if (place === 'app') { x.look.preset = 'custom'; x.activeTheme = nameToSave; x.themeDirty = false }
     })
     selectTheme(nameToSave)
     setThemeName(nameToSave)
@@ -218,8 +214,21 @@ export function AppearancePage(): JSX.Element {
   }
   const [cssDraft, setCssDraft] = useState<string | null>(null)
   const place = useLookPlace((x) => x.place)
-  const [mica, setMica] = useState<boolean | null>(null)
-  useEffect(() => { api.info().then((i) => setMica(i.micaSupported)).catch(() => {}) }, [])
+  const [desktopPreset, setDesktopPreset] = useState<string>()
+  const applyTheme = (p: ThemePreset): void => {
+    if (place === 'app') { applyPreset(p); setCssDraft(null); return }
+    const surface = p.look.surface ?? (p.id === 'clear' ? 'clear' : 'glass')
+    act(d => {
+      Object.assign(d.desktop.style, {
+        material: surface === 'solid' ? 'tint' : surface === 'clear' ? 'blur' : 'acrylic',
+        opacity: surface === 'solid' ? 100 : surface === 'clear' ? 25 : p.glassStrength,
+        radius: p.look.radius ?? DEFAULT_WIDGET_STYLE.radius,
+        theme: p.theme === 'system' ? 'auto' : p.theme,
+        accent: p.accent, font: '', tint: '', text: ''
+      })
+    })
+    setDesktopPreset(p.id)
+  }
   const items = place === 'app' ? APP_INDEX : DESK_INDEX
   const { body, active, go } = useSectionIndex(items.map((x) => x.id), useLookPlace.getState().section)
   useEffect(() => { const sec = useLookPlace.getState().section; if (sec) requestAnimationFrame(() => go(sec)) }, [place])
@@ -251,15 +260,14 @@ export function AppearancePage(): JSX.Element {
       <div className="look-layout">
         <SideIndex className="look-index" items={items} active={active} go={go} />
         <div className="look-main" ref={body} key={place}>
-          {place === 'desktop' ? <DesktopPlace /> : <>
           <Section id="themes" title="Themes" icon="palette" aside={<>
-            <Button small kind="ghost" icon="upload" onClick={importTheme}>Import</Button>
-            <Button small kind="ghost" icon="download" onClick={() => api.exportFile(exportTheme(s), 'theme.json')}>Export</Button>
+            {place === 'app' && <Button small kind="ghost" icon="upload" onClick={importTheme}>Import</Button>}
+            {place === 'app' && <Button small kind="ghost" icon="download" onClick={() => api.exportFile(exportTheme(s), 'theme.json')}>Export</Button>}
           </>}>
-            <div className="theme-current"><Icon name="palette" size={16} /> <strong>{activeName}</strong>{s.themeDirty && <span className="muted small">Unsaved theme edits</span>}</div>
+            <div className="theme-current"><Icon name="palette" size={16} /> <strong>{place === 'desktop' ? 'Desktop panel themes' : activeName}</strong>{place === 'app' && s.themeDirty && <span className="muted small">Unsaved theme edits</span>}</div>
             <div className="preset-grid">
               {PRESETS.filter(p => !hidden.includes(p.id)).map(p => <div className="theme-preset" key={p.id}>
-                <PresetCard p={p} active={l.preset === p.id} select={() => switchTheme(() => { applyPreset(p); setCssDraft(null) })} />
+                <PresetCard p={p} active={(place === 'desktop' ? desktopPreset : l.preset) === p.id} select={() => switchTheme(() => applyTheme(p))} />
                 <Button small kind="ghost" icon="x" title={'Remove ' + p.name + ' preset'} onClick={() => confirmAction({
                   title: 'Remove preset from the picker?',
                   message: 'Hide "' + p.name + '" from Appearance. You can restore it later.',
@@ -286,6 +294,23 @@ export function AppearancePage(): JSX.Element {
                   setThemeName(t.name)
                   setIncludePanels(!!t.panels)
                   setCssDraft(null)
+                  if (place === 'desktop') {
+                    act(d => {
+                      if (t.panels) d.desktop.style = normalizeStyle(t.panels)
+                      else {
+                        const look = normalizeLook(settings.look)
+                        d.desktop.style = normalizeStyle({
+                          ...DEFAULT_WIDGET_STYLE,
+                          material: look.surface === 'solid' ? 'tint' : look.surface === 'clear' ? 'blur' : 'acrylic',
+                          opacity: look.surface === 'solid' ? 100 : settings.glassStrength,
+                          radius: look.radius, accent: settings.accent === 'windows' ? '' : settings.accent,
+                          theme: settings.theme === 'system' ? 'auto' : settings.theme, font: look.fontFamily
+                        })
+                      }
+                    })
+                    setDesktopPreset(undefined)
+                    return
+                  }
                   act(d => {
                     Object.assign(d.settings, settings)
                     d.settings.look = normalizeLook({ ...d.settings.look, ...settings.look, preset: 'custom' })
@@ -317,11 +342,12 @@ export function AppearancePage(): JSX.Element {
                   confirm: () => saveTheme(match.name)
                 })}>Update {match.name}</Button>}
                 {selectedTheme && name && !match && <Button small kind="ghost" onClick={renameTheme}>Rename {selectedTheme}</Button>}
-                <label className="row gap-xs"><input type="checkbox" checked={includePanels} onChange={e => setIncludePanels(e.target.checked)} />Include desktop panel style</label>
+                {place === 'app' && <label className="row gap-xs"><input type="checkbox" checked={includePanels} onChange={e => setIncludePanels(e.target.checked)} />Include desktop panel style</label>}
               </form>
             </div>
           </Section>
 
+          {place === 'desktop' ? <DesktopPlace /> : <>
           <Section id="color" title="Color" icon="droplet">
             <Row label="Mode"><Segmented small value={s.theme} onChange={(v) => set((x) => { x.theme = v })} options={[{ value: 'system', label: 'System' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }]} /></Row>
             <Row label="Accent">
@@ -337,7 +363,7 @@ export function AppearancePage(): JSX.Element {
           </Section>
 
           <Section id="surface" title="Surface" icon="layers">
-            <SurfacePick value={l.surface} onChange={(v) => setLook({ surface: v, ...((v==='blur'||v==='frosted')&&!l.blur?{blur:28}:{}) })} />
+            <SurfacePick value={l.surface} onChange={v => { if (v !== 'none') setLook({ surface: v, ...(v !== 'solid' && !l.blur ? { blur: 28 } : {}) }) }} />
             <PreferenceGroup label="Borders">
             <Row label="Borders" sub="Edges of the app window and its cards"><Slider value={l.border} min={0} max={100} unit="%" onChange={(v) => setLook({ border: v }, 'border')} /></Row>
             <Row label="Border width"><Segmented small value={l.borderWidth} onChange={(v) => setLook({ borderWidth: v })} options={[{ value: 0, label: 'None' }, { value: 1, label: 'Thin' }, { value: 1.5, label: 'Medium' }, { value: 2, label: 'Thick' }]} /></Row>
@@ -354,6 +380,7 @@ export function AppearancePage(): JSX.Element {
           </Section>
 
           <Section id="background" title="Background" icon="image">
+            {l.surface === 'glass' ? <>
             <div className="backdrop-picker big">
               {BACKDROPS.map((b) => (
                 <button key={b.id} title={b.name} className={`backdrop-swatch ${s.backdrop === b.id ? 'active' : ''}`} data-swatch={b.id}
@@ -373,10 +400,8 @@ export function AppearancePage(): JSX.Element {
                 </button>
               ))}
             </div>
-            {s.backdrop === 'mica' && <p className="muted small">Shows your desktop through the window (Windows 11).</p>}
-            {isDesktop && <Row label="Window material" sub={mica === false ? 'Mica needs Windows 11' : 'Used with the Desktop background'}>
-              <Segmented small value={s.material} onChange={(v) => { set((x) => { x.material = v }) }} options={[{ value: 'mica', label: 'Mica' }, { value: 'acrylic', label: 'Acrylic' }, { value: 'none', label: 'Solid' }]} />
-            </Row>}
+            {s.backdrop === 'mica' && l.surface === 'glass' && <p className="muted small">Shows your desktop through the window (Windows 11).</p>}
+
             {s.backdrop === 'custom' && <>
               <Row label="Colors">
                 <div className="row gap-sm">
@@ -397,6 +422,7 @@ export function AppearancePage(): JSX.Element {
               <Row label="Blur"><Slider value={l.backdropBlur} min={0} max={60} unit="px" onChange={(v) => setLook({ backdropBlur: v }, 'bblur')} /></Row>
               <Row label="Dim" sub="Left lightens, right darkens"><Slider value={l.backdropDim} min={-60} max={60} onChange={(v) => setLook({ backdropDim: v }, 'bdim')} /></Row>
             </>}
+            </> : <p className="small">{l.surface === 'clear' ? 'Clear shows a softly blurred desktop where supported.' : 'Solid uses the system Mica background where supported.'} Choose Glass to use a color or picture backdrop.</p>}
           </Section>
 
 

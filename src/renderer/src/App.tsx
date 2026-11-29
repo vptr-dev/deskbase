@@ -77,12 +77,12 @@ function SubpageList({ page }: { page: Page }): JSX.Element | null {
   const embedded = new Set<string>()
   const collect = (blocks: Page['blocks']): void => {
     for (const b of blocks) {
-      if (b.type === 'tool' && b.ref) embedded.add(b.ref)
+      if ((b.type === 'tool' || b.type === 'database') && b.ref) embedded.add(b.ref)
       b.cols?.forEach(collect)
     }
   }
   collect(page.blocks)
-  const kids = page.children.filter(id => !embedded.has(id)).map((c) => pages[c]).filter((c) => c && !c.deletedAt)
+  const kids = page.children.filter(id => !embedded.has(id)).map((c) => pages[c]).filter((c) => c && !c.deletedAt && !c.inlineTool)
   if (!kids.length) return null
   return (
     <div className="subpages">
@@ -268,7 +268,14 @@ function useAppearance(): void {
   useEffect(() => { api.setTheme(s.theme) }, [s.theme])
   useEffect(() => { api.setShell({ closeToTray: s.closeToTray, quickAddHotkey: s.quickAddHotkey, quickAddKey:s.quickAddKey }).catch(() => {}) }, [s.closeToTray, s.quickAddHotkey,s.quickAddKey])
   useEffect(() => api.onQuickAdd(() => setOverlay('quickAdd')), [])
-  useEffect(() => { let active=true;api.info().then(i=>{if(active&&i.micaSupported&&i.material!==s.material)void api.setMaterial(s.material)});return ()=>{active=false} }, [s.material])
+  const windowMaterial = s.look.surface === 'solid' ? 'mica' : s.look.surface === 'clear' || s.backdrop === 'mica' ? 'acrylic' : s.material
+  useEffect(() => {
+    let active = true
+    void api.info().then(info => {
+      if (active && info.micaSupported && info.material !== windowMaterial) return api.setMaterial(windowMaterial)
+    }).catch(() => {})
+    return () => { active = false }
+  }, [windowMaterial])
   useEffect(() => api.onOpenPage((id) => openPage(id)), [])
   const dark = s.theme === 'dark' || (s.theme === 'system' && systemDark)
   const [windowsAccent, setWindowsAccent] = useState<string | null>(null)
@@ -287,8 +294,15 @@ function useAppearance(): void {
   useEffect(() => { applyLook(document.documentElement, s, dark, windowsAccent) }, [dark, s, windowsAccent])
   useEffect(() => { applyCustomCss(document, s.look.customCss) }, [s.look.customCss])
   useEffect(() => {
-    api.info().then((i) => document.documentElement.classList.toggle('mica', i.micaSupported && s.material !== 'none' && s.backdrop === 'mica'))
-  }, [s.material, s.backdrop])
+    let active = true
+    void api.info().then(info => {
+      if (!active) return
+      const nativeBackdrop = info.micaSupported && windowMaterial !== 'none' &&
+        (s.look.surface !== 'glass' || s.backdrop === 'mica')
+      document.documentElement.classList.toggle('mica', nativeBackdrop)
+    }).catch(() => {})
+    return () => { active = false }
+  }, [windowMaterial, s.backdrop, s.look.surface])
 }
 
 /** Keeps pages imported from the Notion app up to date. */
@@ -461,23 +475,9 @@ function MainApp(): JSX.Element {
   return (
     <div className={`app ${collapsed ? 'sidebar-collapsed' : ''} ${assistantVisible ? 'assistant-open' : ''}`}>
       <RoutinePromptDialog/>
-      <Sidebar />
-      <main className="main">
-        {tabCount > 1 && <TabStrip captionSpace={!assistantVisible} />}
-        <header className={`topbar drag ${tabCount > 1 ? 'under-tabs' : ''}`}>
-          {collapsed && <AppMenu />}
-          <button className="icon-btn no-drag" title="Back (Ctrl+[)" onClick={goBack}><Icon name="left" size={15} stroke={2} /></button>
-          <button className="icon-btn no-drag" title="Forward (Ctrl+])" onClick={goForward}><Icon name="right" size={15} stroke={2} /></button>
-          {view ? <div className="crumbs"><span className="crumb"><Icon name={APP_VIEWS[view].icon} size={14} /> {APP_VIEWS[view].title}</span></div> : page && <Breadcrumbs page={page} />}
-          <div className="spacer" />
-          <FocusMini />
-          <SaveIndicator />
-          <button className="icon-btn no-drag" title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={undo}><Icon name="undo" size={15} /></button>
-          <button className="icon-btn no-drag" title="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo}><Icon name="redo" size={15} /></button>
-          <button className={`icon-btn no-drag ${assistantOpen ? 'accent' : ''}`} title="Assistant (Ctrl+J)" onClick={toggleAssistant}><Icon name="sparkle" size={15} /></button>
-          {page && !view && (
+      <Sidebar pageActions={page && !view && (
             <span className="no-drag">
-              <MenuButton items={[
+              <MenuButton key={page.id} align="start" popoverClass="sidebar-popover" title="Page settings" icon="sliders-horizontal" items={[
                 { label: page.favorite ? 'Unpin page' : 'Pin page', icon: 'star', onClick: () => updatePage(page.id, (p) => { p.favorite = !p.favorite }) },
                 { label: page.cover ? 'Remove cover' : 'Add cover', icon: 'grid', onClick: () => updatePage(page.id, (p) => { p.cover = p.cover ? null : randomCover() }) },
                 { label: 'Full width', checked: !!page.fullWidth, onClick: () => updatePage(page.id, (p) => { p.fullWidth = !p.fullWidth }) },
@@ -503,10 +503,20 @@ function MainApp(): JSX.Element {
                 { label: 'Move to trash', icon: 'trash', danger: true, onClick: () => trashPage(page.id) }
               ]} />
             </span>
-          )}
-          <button type="button" className="icon-btn no-drag sidebar-toggle" title={collapsed ? 'Pin sidebar' : 'Auto-hide sidebar'}
-            aria-label={collapsed ? 'Pin sidebar' : 'Auto-hide sidebar'} aria-controls="workspace-sidebar" aria-pressed={!collapsed}
-            onClick={() => setSettings(s => { s.sidebarCollapsed = !s.sidebarCollapsed })}><Icon name="sidebar" size={16} /></button>
+          )} />
+      <main className="main">
+        {tabCount > 1 && <TabStrip captionSpace={!assistantVisible} />}
+        <header className={`topbar drag ${tabCount > 1 ? 'under-tabs' : ''}`}>
+          {collapsed && <AppMenu />}
+          <button className="icon-btn no-drag" title="Back (Ctrl+[)" onClick={goBack}><Icon name="left" size={15} stroke={2} /></button>
+          <button className="icon-btn no-drag" title="Forward (Ctrl+])" onClick={goForward}><Icon name="right" size={15} stroke={2} /></button>
+          {view ? <div className="crumbs"><span className="crumb"><Icon name={APP_VIEWS[view].icon} size={14} /> {APP_VIEWS[view].title}</span></div> : page && <Breadcrumbs page={page} />}
+          <div className="spacer" />
+          <FocusMini />
+          <SaveIndicator />
+          <button className="icon-btn no-drag" title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={undo}><Icon name="undo" size={15} /></button>
+          <button className="icon-btn no-drag" title="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo}><Icon name="redo" size={15} /></button>
+          <button className={`icon-btn no-drag ${assistantOpen ? 'accent' : ''}`} title="Assistant (Ctrl+J)" onClick={toggleAssistant}><Icon name="sparkle" size={15} /></button>
           {!assistantVisible && tabCount < 2 && <div className="caption-space" />}
         </header>
         <div className="scroll" ref={scrollRef} tabIndex={view === '@settings' ? 0 : undefined} key={location}

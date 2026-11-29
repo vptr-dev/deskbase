@@ -244,6 +244,8 @@ export interface HomeProfile {
   reading?:{active:boolean;page?:string;style:'paper'|'dark'|'soft';font:'serif'|'system';hidden?:string[]}
 }
 export interface Page {
+  /** Backing data for a panel owned by its parent document. */
+  inlineTool?: boolean
   home?:HomeProfile
   mediaQueue?:MediaQueueData
   money?:MoneyData
@@ -320,6 +322,7 @@ export type ViewType = 'table' | 'board' | 'gallery' | 'list' | 'calendar' | 'ti
 export interface DbChart { kind: 'bar' | 'hbar' | 'line' | 'donut'; by: string | null; value: string | null; fn: 'count' | 'sum' | 'avg' }
 export interface DbFilter { id: string; prop: string; op: 'is' | 'not' | 'contains' | 'empty' | 'notEmpty' | 'gt' | 'lt' | 'checked' | 'unchecked'; value?: any }
 export interface DbView {
+  appearance?: { corners?: number; border?: boolean; stripe?: boolean; density?: 'compact' | 'comfortable' }
   id: string
   name: string
   type: ViewType
@@ -365,7 +368,7 @@ export interface Widget {
 /** auto: follows the surface picked in Appearance; glass: clear tinted card; blur / acrylic: real blur of what is behind; tint: solid card; clear: no card at all */
 export type DeskMaterial = 'auto' | 'glass' | 'blur' | 'acrylic' | 'tint' | 'clear'
 /** The look of every window, card and panel: clear glass, blurred glass, heavily frosted glass or solid. */
-export type Surface = 'glass' | 'blur' | 'frosted' | 'solid'
+export type Surface = 'clear' | 'glass' | 'solid'
 export interface WidgetStyle {
   material: DeskMaterial
   /** card color; '' follows the theme */

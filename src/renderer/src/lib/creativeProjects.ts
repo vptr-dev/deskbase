@@ -7,11 +7,12 @@ const registers = {
   'Game asset register': ['Asset type', 'Source file', 'Concept art'],
   'Scene board': ['Character', 'Location', 'Point of view']
 } as const
-export const creativeNames = [...Object.keys(registers), 'Mood board', 'Reference sheet', 'Sketch practice', 'Draft comparison', 'Experiments', 'Voice ideas'] as const
+export const creativeNames = [...Object.keys(registers), 'Reference sheet', 'Sketch practice', 'Draft comparison', 'Experiments', 'Voice ideas'] as const
 
 export function creativeBlock(kind: string, parentId: string, title = kind): { block: Block; source?: Page } {
   if (Object.hasOwn(registers, kind)) {
     const source = newPage('database', title, parentId)
+    source.inlineTool = true
     const db = source.db!
     const status = db.props[0]
     const fields: DbProp[] = registers[kind as keyof typeof registers].map(name=>({id:uid(),name,type:name==='Source file' || name==='Concept art' ? 'url' : 'text'}))

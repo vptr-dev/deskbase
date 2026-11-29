@@ -691,7 +691,7 @@ export function DatabaseView({ dbId, viewId, embedded }: { dbId: string; viewId?
   const setActive = (id: string): void => act((d) => { const p = d.pages[dbId]; p.view = { ...(p.view ?? {}), activeView: id } }, { history: false })
   const viewMenu = (v: DbView): MenuItem[] => [
     { label: 'Rename', icon: 'edit', onClick: () => { renaming.current = v.id; force((n) => n + 1) } },
-    ...VIEW_TYPES.map((t) => ({ label: `Layout: ${t.name}`, checked: v.type === t.type, onClick: () => updateView(dbId, v.id, (x) => {
+    ...VIEW_TYPES.filter(t => t.type !== 'list').map((t) => ({ label: `Layout: ${t.name}`, checked: v.type === t.type, onClick: () => updateView(dbId, v.id, (x) => {
       x.type = t.type
       if (t.type === 'board' && !x.groupBy) x.groupBy = (db.props.find((p) => p.type === 'status') ?? db.props.find((p) => p.type === 'select'))?.id ?? null
       if ((t.type === 'calendar' || t.type === 'timeline') && !x.dateProp) x.dateProp = db.props.find((p) => p.type === 'date')?.id ?? null
@@ -721,8 +721,14 @@ export function DatabaseView({ dbId, viewId, embedded }: { dbId: string; viewId?
   )
   const groupable = db.props.filter((p) => p.type === 'select' || p.type === 'status')
   const dates = db.props.filter((p) => p.type === 'date')
+  const appearance = view.appearance ?? {}
+  const setAppearance = (patch: NonNullable<DbView['appearance']>): void => {
+    if (!page.locked) updateView(dbId, view.id, next => { next.appearance = { ...next.appearance, ...patch } })
+  }
   return (
-    <div className={`db ${embedded ? 'embedded' : ''}`}>
+    <div className={'db' + (embedded ? ' embedded' : '') + (appearance.stripe ? ' db-striped' : '')}
+      data-db-border={appearance.border === false ? 'off' : 'on'} data-db-density={appearance.density ?? 'comfortable'}
+      style={appearance.corners === undefined ? undefined : { '--db-rounding': appearance.corners + 'px' } as React.CSSProperties}>
       <div className="db-toolbar">
         {!viewId && (
           <div className="db-tabs">
@@ -744,6 +750,24 @@ export function DatabaseView({ dbId, viewId, embedded }: { dbId: string; viewId?
         )}
         <div className="spacer" />
         {!embedded && <div className="search-mini"><Icon name="search" size={13} /><input placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} /></div>}
+        {!page.locked && <ToolbarPop icon="palette" label="Database appearance">
+          <div className="db-appearance-fields">
+            <label>Corner roundness <input type="range" min={0} max={32} value={appearance.corners ?? 16}
+              onChange={e => setAppearance({ corners: Number(e.target.value) })} /></label>
+            <label><input type="checkbox" checked={appearance.border !== false}
+              onChange={e => setAppearance({ border: e.target.checked })} /> Show borders</label>
+            {view.type === 'table' && <label><input type="checkbox" checked={!!appearance.stripe}
+              onChange={e => setAppearance({ stripe: e.target.checked })} /> Alternate row shading</label>}
+            <label>Row spacing <select className="input input-sm" value={appearance.density ?? 'comfortable'}
+              onChange={e => setAppearance({ density: e.target.value === 'compact' ? 'compact' : 'comfortable' })}>
+              <option value="comfortable">Comfortable</option><option value="compact">Compact</option>
+            </select></label>
+            <Button small disabled={!view.appearance} onClick={() => confirmAction({
+              title: 'Reset this view’s appearance?', message: 'The shared appearance will replace your saved styling.',
+              action: 'Reset style', confirm: () => updateView(dbId, view.id, next => { delete next.appearance })
+            })}>Reset style</Button>
+          </div>
+        </ToolbarPop>}
         <ToolbarPop icon="filter" label={(view.filters ?? []).length ? `Filter ${(view.filters ?? []).length}` : 'Filter'} active={!!(view.filters ?? []).length}><FilterEditor dbId={dbId} db={db} view={view} /></ToolbarPop>
         <ToolbarPop icon="sort" label="Sort" active={!!view.sort}>
           <div className="row gap-xs">
@@ -799,7 +823,7 @@ export function DatabaseView({ dbId, viewId, embedded }: { dbId: string; viewId?
         { label: 'New template', icon: 'plus', onClick: () => openPage(addTemplate(dbId)) }
       ]} /></Popover>}
       {viewEl && <Popover anchor={viewEl.el} onClose={() => setViewEl(null)}><Menu items={viewMenu(db.views.find((v) => v.id === viewEl.id) ?? view)} onClose={() => setViewEl(null)} /></Popover>}
-      {addEl && <Popover anchor={addEl} onClose={() => setAddEl(null)}><Menu items={VIEW_TYPES.map((t) => ({ label: t.name, icon: t.icon, onClick: () => { const nv = newView(t.type, db); updateDb(dbId, (s) => { s.views.push(nv) }); setActive(nv.id) } }))} onClose={() => setAddEl(null)} /></Popover>}
+      {addEl && <Popover anchor={addEl} onClose={() => setAddEl(null)}><Menu items={VIEW_TYPES.filter(t => t.type !== 'list').map((t) => ({ label: t.name, icon: t.icon, onClick: () => { const nv = newView(t.type, db); updateDb(dbId, (s) => { s.views.push(nv) }); setActive(nv.id) } }))} onClose={() => setAddEl(null)} /></Popover>}
     </div>
   )
 }

@@ -4,7 +4,6 @@ import { habitDoneOn, habitScheduled } from '../lib/habits'
 import { DAYS_SHORT, addDays, dayKey, formatMinutes, friendlyDay, parseDay, today, weekStartOf } from '../lib/util'
 import { AutoText, BarChart, Stat } from '../components/ui'
 import { Glyph, Icon } from '../components/Icon'
-import { MOOD_NAMES } from './JournalPage'
 import { api } from '../lib/api'
 import { formatValue } from '../lib/values'
 
@@ -35,7 +34,6 @@ export function ReviewPage({ pageId }: { pageId: string }): JSX.Element {
     for (const h of habits) for (const k of days) if (k <= today() && habitScheduled(h, k)) { sched++; if (habitDoneOn(h, k)) hit++ }
     const focus = d.focus.filter((f) => f.kind === 'focus' && inRange(f.start, from, to)).reduce((a, f) => a + f.minutes, 0)
     const entries = Object.values(d.journal).filter((j) => j.date >= from && j.date < to && j.text.trim())
-    const moods = entries.filter((j) => j.mood > 0)
     const fromMs = new Date(from + 'T00:00').getTime()
     const toMs = new Date(to + 'T00:00').getTime()
     const valueChanges = Object.values(d.values)
@@ -49,7 +47,6 @@ export function ReviewPage({ pageId }: { pageId: string }): JSX.Element {
       habitRate: sched ? hit / sched : null,
       focus,
       entries: entries.length,
-      mood: moods.length ? moods.reduce((a, j) => a + j.mood, 0) / moods.length : 0,
       valueChanges,
       tags: [...tagCount.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6),
       overdue: tasks.filter((t) => !t.done && !t.archived && t.due && t.due < today()).length,
@@ -75,7 +72,7 @@ export function ReviewPage({ pageId }: { pageId: string }): JSX.Element {
         <Stat label="Tasks done" value={s.done.length} sub={previous+" last week"} />
         <Stat label="Habits" value={s.habitRate === null ? '–' : `${Math.round(s.habitRate * 100)}%`} />
         <Stat label="Focus" value={s.focus ? formatMinutes(Math.round(s.focus)) : '0m'} />
-        <Stat label="Journal" value={s.entries} sub={s.mood ? `mood: ${(MOOD_NAMES[Math.round(s.mood)] ?? '').toLowerCase()}` : undefined} />
+        <Stat label="Journal" value={s.entries} />
       </div>
       <details className="panel glass"><summary>{year} in review</summary><p>{annual} completed tasks · {formatMinutes(yearFocus)} focused</p></details>
       <div className="review-grid">

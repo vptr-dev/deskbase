@@ -27,6 +27,6 @@ export const creativeOptions = creativeNames.map(name => {
 })
 
 export const pageCatalog = [
-  ...PAGE_TYPES.map(item => ({...item,group:pageGroup(item.type),creative:false as const})),
+  ...PAGE_TYPES.filter(item => item.type !== 'list').map(item => ({...item,group:pageGroup(item.type),creative:false as const})),
   ...creativeOptions.map(item => ({...item,creative:true as const}))
 ]

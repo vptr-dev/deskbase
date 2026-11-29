@@ -7,7 +7,7 @@ import { WidgetActionHost } from './WidgetActionHost'
 import { WidgetConfigFields } from './WidgetConfig'
 import { WIDGETS, WidgetBody } from './Widgets'
 
-const desktopOnly = new Set(['dashboard', 'media', 'workspaces', 'network', 'battery', 'system'])
+const desktopOnly = new Set(['list', 'dashboard', 'media', 'workspaces', 'network', 'battery', 'system'])
 const panels = WIDGETS.filter(definition => !desktopOnly.has(definition.type))
 
 export function InlinePanel({ block, pageId, locked, patch }: {
@@ -17,7 +17,7 @@ export function InlinePanel({ block, pageId, locked, patch }: {
   patch: (recipe: (block: Block) => void) => void
 }): JSX.Element {
   const [configuring, setConfiguring] = useState(false)
-  const definition = panels.find(panel => panel.type === block.panelType)
+  const definition = WIDGETS.find(panel => panel.type === block.panelType)
   const picker = <SourceSelect label="Panel type" value={definition?.type ?? ''} onChange={type => {
     const next = panels.find(item => item.type === type)
     if (next) patch(b => {

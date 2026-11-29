@@ -60,7 +60,7 @@ const SLASH: SlashItem[] = [
   ...[4, 5, 6, 8, 12].map(cols => ({ type: 'columns' as const, label: cols + ' columns', icon: 'columns', hint: '', cols })),
   { type: 'tabs', label: 'Tabs', icon: 'tabs', hint: '' },
   { type: 'database', label: 'Database', icon: 'database', hint: '', category: 'Databases' },
-  ...PAGE_TYPES.filter(p => p.type !== 'doc' && p.type !== 'database').map(p => ({
+  ...PAGE_TYPES.filter(p => p.type !== 'doc' && p.type !== 'database' && p.type !== 'list').map(p => ({
     type: 'tool' as const, tool: p.type, icon: p.icon, label: p.type === 'calendar' ? 'Planner calendar' : p.name,
     hint: 'Inline', category: pageGroup(p.type), keywords: p.type + (p.type === 'calendar' ? ' schedule' : '')
   })),
@@ -339,7 +339,7 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
         const index = before ? at + 1 : at
         if (before) line.text = before
         list.splice(index, before ? 0 : 1, block)
-        if (tool) { tool.title = availablePageTitle(d.pages, tool); d.pages[tool.id] = tool; page.children.push(tool.id) }
+        if (tool) { tool.inlineTool = true; tool.title = availablePageTitle(d.pages, tool); d.pages[tool.id] = tool; page.children.push(tool.id) }
         let next = list[index + 1]
         if (!next || next.type !== 'p' || next.text) {
           next = { id: uid(), type: 'p', text: '' }
@@ -866,8 +866,8 @@ function InlineTool({ block, pageId, locked, onPick }: { block: Block; pageId: s
     <header className="inline-tool-head">
       <Glyph value={target.icon || info.icon} size={17} color={target.iconColor} />
       <strong>{target.title || info.name}</strong>
-      <button className="icon-btn" title="Open as a page" aria-label={'Open ' + (target.title || info.name) + ' as a page'}
-        onClick={e => openFromClick(target.id, e)} onAuxClick={e => { if (e.button === 1) openFromClick(target.id, e) }}><Icon name="pageLink" size={15} /></button>
+      {!target.inlineTool && <button className="icon-btn" title="Open as a page" aria-label={'Open ' + (target.title || info.name) + ' as a page'}
+        onClick={e => openFromClick(target.id, e)} onAuxClick={e => { if (e.button === 1) openFromClick(target.id, e) }}><Icon name="pageLink" size={15} /></button>}
     </header>
     <div className="inline-tool-body"><ToolBody key={target.id} page={target} embedded /></div>
   </section>
@@ -882,6 +882,7 @@ function InlineDatabase({ block, pageId, locked, set }: { block: Block; pageId: 
     if (locked) return <div />
     const make = (): void => {
       const db = newPage('database', 'Untitled database', pageId)
+      db.inlineTool = true
       act((d) => { db.title = availablePageTitle(d.pages, db); d.pages[db.id] = db; d.pages[pageId]?.children.push(db.id) })
       set((b) => { b.ref = db.id })
     }
@@ -897,10 +898,11 @@ function InlineDatabase({ block, pageId, locked, set }: { block: Block; pageId: 
   }
   return (
     <div className="inline-db">
-      <button className="inline-db-title" onClick={(e) => openFromClick(target.id, e)}>
-        <Glyph value={target.icon || 'database'} size={17} color={target.iconColor || undefined} />
-        <span>{target.title || 'Untitled'}</span>
-      </button>
+      {target.inlineTool ? <div className="inline-db-title"><Glyph value={target.icon || 'database'} size={17} /><span>{target.title || 'Untitled database'}</span></div> :
+        <button className="inline-db-title" onClick={e => openFromClick(target.id, e)}>
+          <Glyph value={target.icon || 'database'} size={17} color={target.iconColor || undefined} />
+          <span>{target.title || 'Untitled'}</span>
+        </button>}
       <DatabaseView dbId={target.id} embedded />
     </div>
   )

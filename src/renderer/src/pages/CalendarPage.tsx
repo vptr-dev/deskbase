@@ -9,7 +9,6 @@ import { DAYS_SHORT, MONTHS_LONG, addDays, dayKey, friendlyDay, longDate, parseD
 import { habitDoneOn } from '../lib/habits'
 import { Button, Empty, Segmented, SourceSelect } from '../components/ui'
 import { QuickAdd, TaskRow, useTaskDrawer } from '../components/TaskItems'
-import { MOODS } from './JournalPage'
 import { type CalEvent, eventsByDay, useCalendarEvents } from '../lib/connections'
 import { EventRow } from '../components/PanelKit5'
 
@@ -57,7 +56,6 @@ export function CalendarPage({ pageId }: { pageId: string }): JSX.Element {
   const target = planners.some(p=>p.id===destination) ? destination : planners.find(p=>p.id===pageId)?.id || planners[0]?.id
 
   const tasks = useData((d) => d.tasks)
-  const journal = useData((d) => d.journal)
   const habits = useData((d) => d.habits)
   const appWeekStart = useData(d => d.settings.weekStart)
   const rawOptions = useData(d => d.pages[pageId]?.view?.calendar)
@@ -124,11 +122,6 @@ export function CalendarPage({ pageId }: { pageId: string }): JSX.Element {
     return freeRanges(byDay[day]||[],evBy[day]||[],day,bounds,travel)
       .filter(r=>r.end-r.start>=meetingLength).map(r=>({day,start:r.start,end:r.end}))
   }).slice(0,12):[]
-  const moodBy = useMemo(() => {
-    const m: Record<string, number> = {}
-    for (const j of Object.values(journal)) if (j.mood) m[j.date] = j.mood
-    return m
-  }, [journal])
 
   const d = parseDay(cursor)
   const first = dayKey(new Date(d.getFullYear(), d.getMonth(), 1))
@@ -204,7 +197,7 @@ export function CalendarPage({ pageId }: { pageId: string }): JSX.Element {
             const inMonth = mode === 'week' || parseDay(k).getMonth() === d.getMonth()
             return (
               <div key={k} data-date={k} data-over-capacity={overCapacity || undefined} role="button" tabIndex={0} className={`cal-cell ${DAYS_SHORT[parseDay(k).getDay()] === heads[heads.length - 1] ? 'last-column' : ''} ${inMonth ? '' : 'other'} ${k === today() ? 'today' : ''} ${k === selected ? 'selected' : ''} ${dropOn === k ? 'drop' : ''}`} onClick={() => setSelected(k)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelected(k) } }} {...dropProps(k)}>
-                <div className="cal-num">{parseDay(k).getDate()}{overCapacity && <span className="danger" title="Estimated work exceeds available time" aria-label="Over capacity">!</span>}{moodBy[k] ? <span className="cal-mood"><Icon name={MOODS[moodBy[k]]} size={12} /></span> : null}</div>
+                <div className="cal-num">{parseDay(k).getDate()}{overCapacity && <span className="danger" title="Estimated work exceeds available time" aria-label="Over capacity">!</span>}</div>
                 <div className="cal-items">
                   {shownEv.map((e) => <div key={e.id + e.conn} className="cal-item cal-event" style={{ '--ev': e.color } as React.CSSProperties} title={[e.title, e.location].filter(Boolean).join(' · ')}>{e.allDay || e.start !== k ? '' : e.time + ' '}{e.title}</div>)}
                   {items.slice(0, room).map((t) => <div key={t.id} draggable title={t.title} onDragStart={(e) => { e.dataTransfer.setData('text/task', t.id); e.dataTransfer.effectAllowed = 'move' }} onDoubleClick={(e) => { e.stopPropagation(); openTask(t.id) }} className={`cal-item ${t.done ? 'done' : ''} ${!t.done && k < today() ? 'over' : ''}`}>{t.time ? t.time + ' ' : ''}{t.title}</div>)}

@@ -6,7 +6,7 @@ import { addDays, longDate, today } from '../lib/util'
 import { Progress, Ring } from '../components/ui'
 import { QuickAdd, TaskRow, useTaskDrawer } from '../components/TaskItems'
 import { logHabit } from './HabitsPage'
-import { ensureEntry, MOODS } from './JournalPage'
+import { ensureEntry } from './JournalPage'
 import { focusActions, fmtClock, remainingSecs, useFocus } from './FocusPage'
 import { Glyph, Icon } from '../components/Icon'
 import { goalProgress } from './GoalsPage'
@@ -101,7 +101,7 @@ export function TodayPage({ pageId }: { pageId: string }): JSX.Element {
           <div className="panel-head"><h3>Journal</h3></div>
           {journalPage ? (
             <button className="today-journal" onClick={() => { ensureEntry(journalPage.id, t); openPage(journalPage.id) }}>
-              {entry?.text ? <><span className="big"><Icon name={MOODS[entry.mood] || 'notebook-pen'} size={22} /></span><span className="muted ellipsis">{entry.title || entry.text.slice(0, 80)}</span></> : <span className="muted">Write today’s entry</span>}
+              {entry?.text ? <><span className="big"><Icon name="notebook-pen" size={22} /></span><span className="muted ellipsis">{entry.title || entry.text.slice(0, 80)}</span></> : <span className="muted">Write today’s entry</span>}
             </button>
           ) : <div className="muted small">Add a Journal page to write entries.</div>}
         </section>

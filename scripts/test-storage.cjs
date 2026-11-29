@@ -59,6 +59,23 @@ async function test() {
     store.setProtection(dir,password,'disable')
     store=restart()
     assert.equal(store.loadData().data.pages.bio.cover,photo)
+    const migration = store.parseImport(JSON.stringify({
+      schema: 35,
+      pages: {
+        owner: { id: 'owner', type: 'doc', children: ['panel', 'nested', 'ordinary'], blocks: [
+          { type: 'tool', ref: 'panel' },
+          { type: 'columns', cols: [[{ type: 'database', ref: 'nested' }]] }
+        ] },
+        panel: { id: 'panel', type: 'tasks', parentId: 'owner' },
+        nested: { id: 'nested', type: 'database', parentId: 'owner' },
+        ordinary: { id: 'ordinary', type: 'doc', parentId: 'owner' }
+      },
+      tasks: { existing: { id: 'existing', pageId: 'panel', title: 'Keep me' } }
+    }))
+    assert.equal(migration.pages.panel.inlineTool, true)
+    assert.equal(migration.pages.nested.inlineTool, true)
+    assert.equal(migration.pages.ordinary.inlineTool, undefined)
+    assert.equal(migration.tasks.existing.title, 'Keep me')
     const primary=store.dataFile()
     fs.writeFileSync(primary,JSON.stringify({...sample,schema:999}))
     assert.throws(()=>store.loadData(),/newer/)

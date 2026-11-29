@@ -8,7 +8,7 @@ import { normalizeRepeat, validDay } from './recurrence'
 import { uid } from './util'
 
 /** Matches CURRENT_SCHEMA in src/main/migrations.ts (saving stamps that value anyway). */
-export const SCHEMA = 35
+export const SCHEMA = 36
 
 export const PAGE_TYPES: { type: PageType; name: string; icon: string; desc: string }[] = [
   { type: 'doc', name: 'Page', icon: 'file-text', desc: 'Notes and documents' },
@@ -24,7 +24,7 @@ export const PAGE_TYPES: { type: PageType; name: string; icon: string; desc: str
   { type: 'money', name:'Money', icon:'wallet', desc:'Expenses, subscriptions, bills and savings' },
   { type: 'outings', name:'People & trips', icon:'map', desc:'Contacts, trips, errands and home inventory' },
   { type: 'household', name: 'Household', icon: 'home', desc: 'Recipes, weekly meals and household stock' },
-  { type: 'journal', name: 'Journal', icon: 'notebook-pen', desc: 'Daily entries and mood' },
+  { type: 'journal', name: 'Journal', icon: 'notebook-pen', desc: 'Daily notes and entries' },
   { type: 'goals', name: 'Goals', icon: 'target', desc: 'Goals and milestones' },
   { type: 'list', name: 'List tracker', icon: 'list-checks', desc: 'Track items, quantities and progress in a named list' },
   { type:'reading',name:'Reading list',icon:'book-open',desc:'Track books and pages read' },
@@ -490,12 +490,23 @@ export function normalize(raw: any): AppData {
       }
       p.wishlist.categories = wishlistCategories(p.wishlist)
     }
+    if (p.inlineTool !== true || !p.parentId || p.type === 'doc') delete p.inlineTool
     p.blocks = Array.isArray(p.blocks) ? normBlocks(p.blocks) : []
     if (!p.blocks.length) p.blocks = [{ id: uid(), type: 'p', text: '' }]
     p.view = p.view ?? {}
     if (p.type === 'database') {
       const db = obj(p.db)
       p.db = { props: Array.isArray(db.props) ? db.props.filter((x: any) => x && x.id) : [], views: Array.isArray(db.views) ? db.views.filter((x: any) => x && x.id) : [] }
+      for (const view of p.db?.views ?? []) {
+        if (!view.appearance) continue
+        const a = obj(view.appearance)
+        view.appearance = {
+          corners: typeof a.corners === 'number' && Number.isFinite(a.corners) ? Math.max(0, Math.min(32, a.corners)) : undefined,
+          border: typeof a.border === 'boolean' ? a.border : undefined,
+          stripe: a.stripe === true,
+          density: a.density === 'compact' ? 'compact' : 'comfortable'
+        }
+      }
       for (const pr of p.db.props) if (['select', 'multi', 'status'].includes(pr.type)) pr.options = Array.isArray(pr.options) ? pr.options : []
       for (const pr of p.db.props) {
         if (pr.type === 'formula') pr.formula = typeof pr.formula === 'string' ? pr.formula : ''
@@ -614,15 +625,15 @@ const num = (v: any, lo: number, hi: number, dflt: number): number => {
 }
 const color = (v: any, dflt: string): string => (typeof v === 'string' && /^(#[0-9a-fA-F]{3,8})?$/.test(v) ? v : dflt)
 
-const SURFACES = ['glass', 'blur', 'frosted', 'solid']
+const surfaceValue = (raw: unknown): Look['surface'] => raw === 'solid' ? 'solid' : raw === 'clear' || raw === 'blur' ? 'clear' : 'glass'
 export function normalizeLook(raw: any): Look {
   const l = { ...DEFAULT_LOOK, ...obj(raw) }
   const g = obj(raw?.gradient)
   const D = DEFAULT_LOOK
   return {
     preset: typeof l.preset === 'string' ? l.preset : D.preset,
-    surface: SURFACES.includes(l.surface) ? l.surface : D.surface,
-    panelSurface: l.panelSurface === 'same' || SURFACES.includes(l.panelSurface) ? l.panelSurface : 'same',
+    surface: surfaceValue(l.surface),
+    panelSurface: !l.panelSurface || l.panelSurface === 'same' ? 'same' : surfaceValue(l.panelSurface),
     border: num(l.border, 0, 100, D.border),
     borderWidth: num(l.borderWidth, 0, 3, D.borderWidth),
     radius: num(l.radius, 0, 32, D.radius),

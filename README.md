@@ -6,13 +6,13 @@
 
 ## Install
 
-Download **`Deskbase-Setup-0.32.0.exe`** from the [latest release](https://github.com/vptr-dev/deskbase/releases/latest), then run the installer and follow the prompts. If Deskbase is already installed, check for the update from Settings and choose **Restart to install** when it is ready.
+Download **`Deskbase-Setup-1.0.0.exe`** from the [latest release](https://github.com/vptr-dev/deskbase/releases/latest), then run the installer and follow the prompts. If Deskbase is already installed, check for the update from Settings and choose **Restart to install** when it is ready.
 
 ## Pages and panels
 
 Press **Ctrl+K** to search pinned pages, recent pages, tasks, and text inside page blocks. The sidebar supports arrow keys and Enter. In databases with many views, use the compact view picker.
 
-Use **New page** to start blank or browse tools by category. In a regular page, type `/panel` to add a panel, `/calendar panel` for a compact calendar, or `/connection` for a live connection. Add separate blocks to show different views of the same service, such as GitHub issues and pull requests. Calendar pages and panels can display one, several, or all planners and connected feeds.
+Use **New page** to start blank or browse tools by category. In a regular page, type `/panel` to add a panel, `/calendar panel` for a compact calendar, or `/connection` for a live connection. Add separate blocks to show different views of the same service, such as GitHub issues and pull requests. Calendar pages and panels can display one, several, or all planners and connected feeds. A new inline tool stays inside the page where you added it.
 
 **Trash** has its own page with search and restore. **Settings** and **Appearance** group advanced options under expandable sections. Choose **Windows accent** in Appearance to use the system color.
 
@@ -62,7 +62,7 @@ Launchers can open shortcuts in sequence, open an alternate target, browse a loc
 
 Choose a tool under **New page** to start a document with that tool and a place to write. Use the block handle or right-click a block to insert above or below, save a snippet, compare paragraph revisions, or move the block by keyboard. Right-click the blank area at the end to append another tool.
 
-Browse the New page categories for shot lists, scene boards, asset registers, mood boards, reference sheets, sketch pairs, draft comparisons, experiments and voice ideas. Mood boards can sample colours from an imported image. A reference image accepts a rating from 0 to 5 while it has keyboard focus. Voice notes record up to one minute and support a typed summary.
+Browse the New page categories for shot lists, scene boards, asset registers, reference sheets, sketch pairs, draft comparisons, experiments and voice ideas. A reference image accepts a rating from 0 to 5 while it has keyboard focus. Voice notes record up to one minute and support a typed summary.
 
 ## Named schedules and panel views
 
@@ -99,7 +99,7 @@ Under Settings → Data & backups you can import Markdown files, rename tags and
 - **Widget actions**. Right-click a panel for actions on the selected item, followed by widget actions and desktop controls. Locked panels still support task entry, timer controls and connection actions. Save a feed item to a page, turn it into a task or embed a live widget with **Embed widget in page**. Type `/linked widget` in a document to choose an existing widget.
 - **Panel locking**. Lock a panel from its right-click menu. Its content stays interactive. Open **Desktop** to unlock panels.
 - **Workspaces**, each with its own panel layout.
-- **Appearance**: glass, blur, frosted or solid, light and dark, borders, fonts, text tone and colors, with its own section for the desktop panels.
+- **Appearance**: Clear, Glass, and Solid, with light and dark themes, borders, fonts, and colors.
 - **Application menu** in the upper-left corner for files, editing, views, history, windows and keyboard shortcuts.
 - **Inline tools** on normal pages. Use the slash menu or right-click to insert tools, tabs or columns. Choose **Add to a normal page** to reuse an existing tool.
 - **Projects** with local tasks and linked Trello boards. Create cards and move them between lists. Tasks and habits support custom repeat intervals and weekdays.
@@ -108,11 +108,11 @@ Under Settings → Data & backups you can import Markdown files, rename tags and
 - **Assistant** in a side panel (Ctrl J) or a page of its own: chats with history, a provider and model per chat (Ollama, LM Studio, Anthropic, OpenAI, Gemini, OpenRouter), roles, and access from read-only to making changes with undo.
 - **Connection panels** for 34 additional services including Trello, Asana, Linear, ClickUp, Slack, Dropbox, Figma and research catalogs. Set the source, row count, summaries and text filter per panel. Codex CLI and Claude Code panels read recent local session indexes and copy resume commands. Account connections require credentials from the provider.
 - **Connections**: Google, Outlook and Apple calendars, mail (IMAP), Todoist, RSS feeds, GitHub issues and pull requests, and Notion pages and databases kept in sync, with panels for each, plus a Now playing panel.
-- **To-dos, databases** (relations, rollups, formulas; table, board, gallery, list, calendar, timeline and chart views), **habits, journal and goals**, with **Notion import** that keeps tabs, columns, colors, formatting and real databases with their views.
+- **To-dos, databases** (relations, rollups, formulas; table, board, gallery, calendar, timeline and chart views), **habits, journal and goals**, with **Notion import** that keeps tabs, columns, colors, formatting and real databases with their views.
 
 ## Themes, storage, and workspaces
 
-Edit any theme preset to start a custom theme. Use **Settings > Data & backups > Storage and cleanup** to preview targeted cleanup. Under **Desktop > Workspace settings**, schedule workspace changes by weekday and time zone.
+Choose Clear, Glass, or Solid in **Appearance**. Desktop panels offer No background and use the same theme picker. Database views have their own corner, border, and spacing controls. Use **Settings > Data & backups > Storage and cleanup** to preview targeted cleanup. Under **Desktop > Workspace settings**, schedule workspace changes by weekday and time zone.
 
 The provider consent flow for Gmail, Google Calendar, and Outlook requires Deskbase's app registrations. Browser sign-in is available in builds with those registrations configured.
 

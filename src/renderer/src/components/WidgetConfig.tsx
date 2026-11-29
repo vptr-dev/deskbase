@@ -543,12 +543,11 @@ export function ColorField({ value, onChange, auto = 'Auto' }: { value: string; 
 }
 
 const MATERIALS: { value: DeskMaterial; label: string; icon: string }[] = [
-  { value: 'auto', label: 'Match app', icon: 'blend' },
-  { value: 'glass', label: 'Glass', icon: 'droplet' },
-  { value: 'blur', label: 'Blur', icon: 'aperture' },
-  { value: 'acrylic', label: 'Frosted', icon: 'snowflake' },
+  { value: 'auto', label: 'Match shared style', icon: 'layers' },
+  { value: 'blur', label: 'Clear', icon: 'droplet' },
+  { value: 'acrylic', label: 'Glass', icon: 'layers' },
   { value: 'tint', label: 'Solid', icon: 'square' },
-  { value: 'clear', label: 'None', icon: 'eye-off' }
+  { value: 'clear', label: 'No background', icon: 'circle' }
 ]
 
 const CLOCK_STYLES = [
@@ -651,21 +650,21 @@ export function DeskLookPicker({ style, onPick }: { style: WidgetStyle; onPick: 
 export type StylePart = 'background' | 'edges' | 'text' | 'spacing'
 
 /** Look of a widget, or one part of it. `inherit` shows which values come from the shared default style. */
-export function StyleFields({ style, set, desktop, inherit, part }: { style: WidgetStyle; set: (patch: Partial<WidgetStyle>) => void; desktop?: boolean; inherit?: Partial<WidgetStyle>; part?: StylePart }): JSX.Element {
+export function StyleFields({ style, set, desktop, inherit, part, hideMaterial }: { style: WidgetStyle; set: (patch: Partial<WidgetStyle>) => void; desktop?: boolean; inherit?: Partial<WidgetStyle>; part?: StylePart; hideMaterial?: boolean }): JSX.Element {
   const own = (k: keyof WidgetStyle): string => (inherit && inherit[k] !== undefined ? 'own' : '')
   const show = (p: StylePart): boolean => !part || part === p
   const frost = style.material === 'blur' || style.material === 'acrylic'
   return (
     <div className="form-grid style-fields">
       {show('background') && <><Field label="Background">
-        <div className="material-pick">
-          {MATERIALS.filter((m) => desktop || m.value !== 'acrylic').map((m) => (
-            <button key={m.value} className={`material-opt ${style.material === m.value ? 'active' : ''} ${own('material')}`} onClick={() => set({ material: m.value })}>
+        {!hideMaterial && <div className="material-pick">
+          {MATERIALS.filter(m => desktop || m.value !== 'clear').map((m) => (
+            <button key={m.value} className={`material-opt ${(style.material === m.value || style.material === 'glass' && m.value === 'blur') ? 'active' : ''} ${own('material')}`} onClick={() => set({ material: m.value })}>
               <span className={`material-swatch mat-${m.value}`}><Icon name={m.icon} size={14} /></span>
               {m.label}
             </button>
           ))}
-        </div>
+        </div>}
       </Field>
       {style.material !== 'clear' && <>
         <Field label="Tint"><ColorField value={style.tint} onChange={(v) => set({ tint: v })} auto="Theme" /></Field>

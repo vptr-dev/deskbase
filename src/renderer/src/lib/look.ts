@@ -87,16 +87,15 @@ export function applyLook(root: HTMLElement, s: Settings, dark: boolean, windows
   set('--radius', l.radius + 'px')
   set('--radius-sm', Math.round(l.radius * 0.62) + 'px')
   set('--radius-panel', Math.round(l.radius + 4) + 'px')
-  // Surface: glass and solid have no blur, frosted doubles it. Cards that pick blur themselves use the -base values.
   const surface = l.surface || 'glass'
-  const k = surface === 'blur' ? 1 : surface === 'frosted' ? 1.8 : 0
+  const strength = surface === 'clear' ? Math.min(l.blur, 12) : surface === 'glass' ? Math.max(l.blur, 20) : 0
   root.dataset.surface = surface
   set('--solid', surface === 'solid' ? '1' : '0')
   set('--blur-base', l.blur + 'px')
   set('--sat-base', (l.saturation / 100).toFixed(2))
-  set('--blur', Math.round(l.blur * k) + 'px')
-  set('--blur-strong', Math.round(l.blur * 1.4 * k) + 'px')
-  set('--sat', k ? (l.saturation / 100).toFixed(2) : '1')
+  set('--blur', Math.round(strength) + 'px')
+  set('--blur-strong', Math.round(strength * 1.4) + 'px')
+  set('--sat', surface === 'glass' ? (l.saturation / 100).toFixed(2) : '1')
   set('--shine', (l.shine / 100).toFixed(2))
   set('--edge', ((l.border ?? 60) / 100).toFixed(2))
   set('--edge-n', ((l.border ?? 60) / 60).toFixed(3))
@@ -122,8 +121,10 @@ export function applyLook(root: HTMLElement, s: Settings, dark: boolean, windows
   set('--sidebar-icon', l.sidebarIconColor || fg)
   set('--sidebar-subtitle', l.sidebarSubtitleColor || fg)
   set('--fg', fg)
-  set('--fg-2', `color-mix(in srgb, ${fg} 82%, transparent)`)
-  set('--glass-text', `linear-gradient(180deg, ${fg} 30%, color-mix(in srgb, ${fg} ${dark ? 66 : 74}%, transparent) 100%)`)
+  set('--fg-2', fg)
+  set('--muted', fg)
+  set('--faint', fg)
+  set('--glass-text', 'linear-gradient(' + fg + ', ' + fg + ')')
   const soft = (l.textSoft ?? 0) / 100 * (dark ? 0.6 : 1)
   if (soft > 0) set('--text-halo', `0 0 ${(0.5 + soft * 1.5).toFixed(2)}px color-mix(in srgb, ${fg} ${Math.round(8 + soft * 32)}%, transparent)`)
   else set('--text-halo', 'none')

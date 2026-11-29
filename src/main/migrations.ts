@@ -9,7 +9,7 @@
 
 import { emojiToIcon, isEmoji } from '../shared/emoji-icons'
 
-export const CURRENT_SCHEMA = 35
+export const CURRENT_SCHEMA = 36
 
 type Raw = Record<string, any>
 
@@ -274,6 +274,24 @@ migrations[33] = d => d
 // Theme picker metadata and workspace switch rules are optional. Legacy daily
 // schedules continue to work until they are edited.
 migrations[34] = d => d
+migrations[35] = d => {
+  const pages = d.pages ?? {}
+  for (const owner of Object.values(pages) as any[]) {
+    if (owner.type !== 'doc') continue
+    const pending = [...(Array.isArray(owner.blocks) ? owner.blocks : [])]
+    while (pending.length) {
+      const block = pending.pop()
+      if (!block || typeof block !== 'object') continue
+      if (Array.isArray(block.cols)) {
+        for (const column of block.cols) if (Array.isArray(column)) pending.push(...column)
+      }
+      if (block.type !== 'tool' && block.type !== 'database') continue
+      const source = Object.hasOwn(pages, block.ref) ? pages[block.ref] : undefined
+      if (source && source.parentId === owner.id && !source.source && !source.rowOf && !source.template) source.inlineTool = true
+    }
+  }
+  return d
+}
 
 export function migrate(input: Raw): { data: Raw; from: number; changed: boolean } {
   let data: Raw = input && typeof input === 'object' ? input : {}

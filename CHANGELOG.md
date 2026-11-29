@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.0.0 - 2026-11-29
+
+- Unified app, menu, dialog, and desktop panel surfaces around Clear, Glass, and Solid. Desktop panels can also hide their background.
+- Added matching theme controls to desktop appearance, improved dialog and sidebar contrast, and moved page settings and the sidebar toggle onto the sidebar.
+- Added corner, border, spacing, and stripe controls to database views. Retired mood controls and the List layout from creation menus.
+- Kept the contents of existing tools and databases while making page-owned panels independent of sidebar navigation.
+
 ## 0.32.0 - 2026-11-29
 
 - Improved workspace search, sidebar keyboard navigation, page scroll restoration and the database view picker.

@@ -76,7 +76,7 @@ function EntryDetails({row,options,patch}:{row:ListEntry;options:ListOptions;pat
       <option value="">None</option>{[...new Set([...options.statuses,...row.status?[row.status]:[]])].map(s=><option key={s}>{s}</option>)}
     </select></label>}
     <div className="purchase-budget">
-      {(['mood','series','lender','handover','spoiler'] as const).map(field=><label key={field}>{field==='handover'?'Handover note':field==='spoiler'?'Spoiler note':field[0].toUpperCase()+field.slice(1)}
+      {(['series','lender','handover','spoiler'] as const).map(field=><label key={field}>{field==='handover'?'Handover note':field==='spoiler'?'Spoiler note':field[0].toUpperCase()+field.slice(1)}
         <input className="input" value={row[field] || ''} onChange={e=>patch({[field]:e.target.value})}/></label>)}
       <label>Run time (minutes)<input className="input" type="number" min="1" value={row.minutes ?? ''} onChange={e=>patch({minutes:Number(e.target.value)||undefined})}/></label>
       <label>Instalment number<input className="input" type="number" min="1" value={row.installment ?? ''} onChange={e=>patch({installment:Number(e.target.value)||undefined})}/></label>
@@ -116,7 +116,7 @@ export function Collection({page}:{page:Page}):JSX.Element{
   const categories=[...new Set(rows.map(r=>r.category||'Unsorted'))]
   const options=listOptions(page)
   const [title,setTitle]=useState(''),[category,setCategory]=useState(''),[filter,setFilter]=useState(''),[edit,setEdit]=useState('')
-  const [status,setStatus]=useState(''),[mood,setMood]=useState(''),[time,setTime]=useState('')
+  const [status,setStatus]=useState(''),[time,setTime]=useState('')
   const [selection,select]=useState<string[]>([]),[moveTo,setMoveTo]=useState('')
   function changeSelection(next:string[]):void {
     select(next)
@@ -128,7 +128,7 @@ export function Collection({page}:{page:Page}):JSX.Element{
   const clear=()=>{setTitle('');setCategory('');setEdit('');confirm(false)}
   const editRow=(id:string,fields:Partial<ListEntry>)=>updatePage(page.id,p=>{const row=p.entries?.find(r=>r.id===id);if(row)Object.assign(row,fields)})
   const visible=rows.filter(r=>(!filter || (r.category||'Unsorted')===filter) && (!status || r.status===status) &&
-    (!mood || normalized(r.mood||'').includes(normalized(mood))) && (!time || (!!r.minutes && r.minutes<=Number(time))))
+    (!time || (!!r.minutes && r.minutes<=Number(time))))
   const key=(row:ListEntry)=>group?row.series || 'Standalone':row.category || 'Unsorted'
   const groups=[...new Set(visible.map(key))]
   function saveEntry():void {
@@ -146,7 +146,6 @@ export function Collection({page}:{page:Page}):JSX.Element{
       <Button small onClick={()=>setModal('fields')}>Fields</Button><Button small onClick={()=>setModal('csv')}>Import CSV</Button><Button small onClick={()=>setModal('export')}>Export</Button>
     </div>
     <details><summary>Pick something to try</summary><div className="row wrap gap-xs">
-      <input className="input input-sm" aria-label="Mood filter" placeholder="Mood" value={mood} onChange={e=>setMood(e.target.value)}/>
       <input className="input input-sm w-80" type="number" aria-label="Available minutes" min="1" placeholder="Min" value={time} onChange={e=>setTime(e.target.value)}/>
       <Button small disabled={!visible.length} onClick={()=>pick(visible[Math.floor(Math.random()*visible.length)].id)}>Pick an entry</Button>
       {visible.some(r=>r.id===picked) && <strong>{visible.find(r=>r.id===picked)?.name}</strong>}

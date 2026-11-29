@@ -2977,3 +2977,43 @@ select option, select optgroup { color: CanvasText; background-color: Canvas; }
 .db-tabs { min-width: 0; }
 .db-tabs .source-select { max-width: min(240px, 64vw); }
 .db-tab { max-width: min(220px, 85vw); white-space: normal; overflow-wrap: anywhere; text-align: start; }
+
+:root[data-surface="clear"] { --shell-surface: color-mix(in srgb,var(--tint-base) 18%,transparent); --overlay-surface: color-mix(in srgb,var(--tint-solid) 74%,transparent); }
+:root[data-surface="glass"] { --shell-surface: color-mix(in srgb,var(--tint-base) 42%,transparent); --overlay-surface: color-mix(in srgb,var(--tint-solid) 81%,transparent); }
+:root[data-surface="solid"] { --shell-surface: var(--tint-solid); --overlay-surface: var(--tint-base); }
+:root[data-surface="clear"] .app > :is(.sidebar,.main), :root[data-surface="glass"] .app > :is(.sidebar,.main), :root[data-surface="solid"] .app > :is(.sidebar,.main) {
+  background: var(--shell-surface);
+}
+:root.mica[data-surface] body { background: transparent; }
+:root[data-surface="solid"]:not(.mica) body { background: var(--tint-solid); }
+:root[data-surface] .popover.glass, :root[data-surface] .modal.glass-strong {
+  background: var(--overlay-surface);
+  backdrop-filter: blur(var(--blur-strong)) saturate(var(--sat));
+  color: var(--fg);
+  border-color: var(--line-strong);
+}
+:root[data-surface] .modal-backdrop { backdrop-filter: none; }
+:root[data-surface="clear"] .modal-backdrop { background: color-mix(in srgb,var(--tint-solid) 22%,transparent); backdrop-filter: blur(5px); }
+:root[data-surface] :is(.type-icon,.creation-categories .chip-btn,.creation-search,.creation-fields > label,.creation-card-text .muted) { color: var(--fg); }
+:root[data-surface] .modal .btn-primary { background: var(--fg); color: var(--tint-base); border-color: transparent; }
+:root[data-surface] :is(input,textarea)::placeholder { color: var(--fg); opacity: 1; }
+
+.sidebar-page-actions { margin-inline-start: auto; }
+.sidebar-top .space-chip { min-width: 0; }
+.sidebar-top .sidebar-toggle { flex: 0 0 auto; margin-inline-start: auto; }
+.app-submenu { animation: none; }
+
+.surface-demo-card.s-clear { background: color-mix(in srgb,var(--tint-base) 24%,transparent); border: 1px solid var(--card-border); backdrop-filter: blur(5px); }
+.surface-demo-card.s-glass { background: color-mix(in srgb,var(--tint-base) 62%,transparent); backdrop-filter: blur(14px); }
+.surface-demo-card.s-none { background: transparent; border-color: transparent; box-shadow: none; }
+.db :is(.db-table-wrap,.db-card,.db-card-new,.board-col,.board-card) { border-radius: var(--db-rounding,var(--radius)); }
+.db[data-db-border="off"] :is(.db-table-wrap,.db-card,.db-card-new,.board-col,.board-card,.db-tr,.db-th) { border-color: transparent; }
+.db[data-db-density="compact"] .db-tr { min-height: 27px; }
+.db[data-db-density="compact"] .db-cell { min-height: 23px; padding-block: 0; }
+.db[data-db-density="compact"] .db-card { padding: 7px 8px; }
+.db-striped .db-tr:nth-child(even) { background: var(--hover); }
+.db-appearance-fields { display: grid; gap: 8px; padding: 8px; }
+.db-appearance-fields label { display: flex; align-items: center; gap: 7px; }
+
+:root[data-surface] .modal .btn-primary > .icon { color: inherit; }
+:root[data-surface="clear"] .app > .sidebar.floating { background: color-mix(in srgb,var(--tint-base) 58%,transparent); }

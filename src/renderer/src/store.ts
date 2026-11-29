@@ -208,7 +208,9 @@ export function openSettings(target: 'top' | 'assistant' | 'updates' = 'top'): v
 
 export function openPage(id: string): void {
   const d = getData()
-  if (!d.pages[id] || d.pages[id].deletedAt) return
+  const page = d.pages[id]
+  if (!page || page.deletedAt) return
+  if (page.inlineTool && page.parentId && d.pages[page.parentId] && !d.pages[page.parentId].deletedAt) id = page.parentId
   reveal()
   useApp.setState({ current: id, overlay: null })
   act((dr) => {
@@ -253,6 +255,7 @@ export function createToolDocument(type: PageType, parentId: string | null, titl
   const info = typeInfo(type)
   const page = newPage('doc', title || info.name, parentId)
   const source = newPage(type, page.title, page.id)
+  source.inlineTool = true
   page.icon = info.icon
   page.children.push(source.id)
   page.blocks.unshift({ id: uid(), type: type === 'database' ? 'database' : 'tool', text: '', ref: source.id })

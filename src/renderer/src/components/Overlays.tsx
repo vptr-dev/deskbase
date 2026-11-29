@@ -158,7 +158,7 @@ export function CommandPalette(): JSX.Element {
   const results = useMemo<Result[]>(() => {
     const ql = q.trim().toLowerCase()
     const out: Result[] = []
-    const pages = Object.values(data.pages).filter((p) => !p.deletedAt)
+    const pages = Object.values(data.pages).filter(p => !p.deletedAt && !p.inlineTool)
     const terms = ql.split(/\s+/).filter(Boolean)
     const matches = (text: string): boolean => terms.every(term => text.toLowerCase().includes(term))
     const pageResults = (group: string, items: typeof pages): void => {
@@ -172,7 +172,7 @@ export function CommandPalette(): JSX.Element {
       const pinned = pages.filter(page => page.favorite).slice(0, 5)
       const recent = data.recent.flatMap(id => {
         const page = data.pages[id]
-        return page && !page.deletedAt && !pinned.includes(page) ? [page] : []
+        return page && !page.deletedAt && !page.inlineTool && !pinned.includes(page) ? [page] : []
       }).slice(0, 7)
       pageResults('Pinned pages', pinned)
       pageResults('Recent pages', recent)
@@ -234,7 +234,7 @@ export function CommandPalette(): JSX.Element {
       { id: 'c-look', icon: 'palette', title: 'Appearance', sub: 'Themes, surface, fonts', run: () => openView('@appearance') },
       { id: 'c-assistant', icon: 'sparkle', title: 'Assistant', sub: 'Chats', run: () => openView('@assistant') },
       { id: 'c-connections', icon: 'plug', title: 'Connections', sub: 'Calendars, feeds, GitHub, Notion', run: () => openView('@connections') },
-      ...(['glass', 'blur', 'frosted', 'solid'] as const).map((v) => ({ id: 'c-surface-' + v, icon: 'layers', title: 'Surface: ' + v[0].toUpperCase() + v.slice(1), run: () => setAppearance(x => { x.look.surface = v; if ((v === 'blur' || v === 'frosted') && !x.look.blur) x.look.blur = 28 }) })),
+      ...(['clear', 'glass', 'solid'] as const).map((v) => ({ id: 'c-surface-' + v, icon: 'layers', title: 'Surface: ' + v[0].toUpperCase() + v.slice(1), run: () => setAppearance(x => { x.look.surface = v; if (v !== 'solid' && !x.look.blur) x.look.blur = 28 }) })),
       { id: 'c-values', icon: 'gem', title: 'Values and rules', sub: 'Your own numbers', run: () => setOverlay('values') },
       { id: 'c-quickadd', icon: 'square-check-big', title: 'Quick add task', sub: 'Ctrl Shift Space', run: () => setOverlay('quickAdd') },
       { id: 'c-settings', icon: 'settings', title: 'Open settings', sub: 'Ctrl ,', run: () => openSettings() },
@@ -247,7 +247,7 @@ export function CommandPalette(): JSX.Element {
       { id: 'c-undo', icon: 'undo', title: 'Undo', sub: 'Ctrl Z', run: undo },
       { id: 'c-redo', icon: 'redo', title: 'Redo', sub: 'Ctrl Shift Z', run: redo },
       { id: 'c-keys', icon: 'keyboard', title: 'Keyboard shortcuts', sub: 'Ctrl /', run: () => setOverlay('shortcuts') },
-      ...PAGE_TYPES.map((t) => ({ id: 'c-new-' + t.type, icon: t.icon, title: `New ${t.name.toLowerCase()} page`, run: () => { createToolDocument(t.type, null); setOverlay(null) } }))
+      ...PAGE_TYPES.filter(t => t.type !== 'list').map((t) => ({ id: 'c-new-' + t.type, icon: t.icon, title: `New ${t.name.toLowerCase()} page`, run: () => { createToolDocument(t.type, null); setOverlay(null) } }))
     ]
     out.push(...cmds.filter((c) => !ql || matches(c.title)).slice(0, ql ? 6 : 4).map(c => ({ ...c, group: 'Commands' })))
     return out
