@@ -19,7 +19,7 @@ interface MenuState {
   anchor: { x: number; y: number }; title: string; item: Action[]; widget: Action[]
 }
 interface HostProps extends HTMLAttributes<HTMLDivElement> {
-  widget: Pick<Widget,'id'|'type'|'config'>; source: WidgetSource; name: string
+  widget: Pick<Widget,'id'|'type'|'config'>; source?: WidgetSource; name: string
   globalActions?: Action[]; desktopId?: string; resetTimer?: () => void
 }
 function controlActions(root: HTMLElement, attribute: string): Action[] {
@@ -148,7 +148,7 @@ export function WidgetActionHost({ widget: w, source, name, globalActions = [], 
       actions.push({ label: 'Copy widget text', icon: 'copy', onClick: () => copy(content) },
         { label: 'Save snapshot to page', form: true, icon: 'file-plus', onClick: () => choosePage('Save snapshot to page', () => ({ id: uid(), type: 'quote', text: content })) })
     }
-    actions.push({ label: 'Embed widget in page', form: true, icon: 'embed', onClick: () => choosePage('Embed widget in page', () => ({ id: uid(), type: 'widget', text: name, widgetSource: source })) })
+    if (source) actions.push({ label: 'Embed widget in page', form: true, icon: 'embed', onClick: () => choosePage('Embed widget in page', () => ({ id: uid(), type: 'widget', text: name, widgetSource: source })) })
     setTask(null); setInsert(null)
     window.dispatchEvent(new Event('desk:widget-menu-opening'))
     setMenu({ anchor: { x: e.clientX, y: e.clientY }, title: title || itemTitle, item: rows, widget: actions })

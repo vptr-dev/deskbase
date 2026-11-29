@@ -1,3 +1,5 @@
+import { confirmAction } from '../lib/confirmation'
+import { nameKey, unusedName } from '../lib/pageNames'
 import { useState } from 'react'
 import { act, setOverlay, toast, useApp, useData } from '../store'
 import type { AppData, RuleTrigger, TrackedValue, ValueRule } from '../types'
@@ -13,7 +15,10 @@ export function newValue(order: number, name = ''): TrackedValue {
 
 export function createValue(name = 'New value'): string {
   const id = uid()
-  act((d) => { d.values[id] = { ...newValue(Object.keys(d.values).length, name), id } })
+  act(d => {
+    const values = Object.values(d.values)
+    d.values[id] = { ...newValue(values.length, unusedName(name, values.map(value => value.name))), id }
+  })
   return id
 }
 
@@ -122,7 +127,18 @@ function ValueDetail({ v }: { v: TrackedValue }): JSX.Element {
     <div className="value-detail">
       <div className="row gap-sm">
         <IconPickerButton value={v.icon} placeholder="gem" onChange={(icon) => patchValue(v.id, (x) => { x.icon = icon || 'gem' })} />
-        <input className="value-name" value={v.name} placeholder="Name" onChange={(e) => patchValue(v.id, (x) => { x.name = e.target.value }, 'vname:' + v.id)} />
+        <input key={v.name} className="value-name" defaultValue={v.name} placeholder="Name" onKeyDown={event => {
+          if (event.key === 'Enter') event.currentTarget.blur()
+          if (event.key === 'Escape') { event.currentTarget.value = v.name; event.currentTarget.blur() }
+        }} onBlur={event => {
+          const name = event.target.value.trim()
+          if (!name || Object.values(useApp.getState().data.values).some(value => value.id !== v.id && nameKey(value.name) === nameKey(name))) {
+            event.currentTarget.value=v.name
+            if (name && name !== v.name) toast('That value name is already in use.',{kind:'error'})
+            return
+          }
+          if (name !== v.name) patchValue(v.id, item => { item.name = name })
+        }} />
       </div>
       <div className="value-hero glass">
         <div>
@@ -167,7 +183,15 @@ function ValueDetail({ v }: { v: TrackedValue }): JSX.Element {
         </div>
       </>}
       <div className="row mt">
-        <Button small kind="ghost" icon="trash" onClick={() => { act((d) => { delete d.values[v.id]; d.rules = d.rules.filter((r) => r.valueId !== v.id) }); toast(`Deleted ${v.name || 'value'}`, { undo: true }) }}>Delete value</Button>
+        <Button small kind="ghost" icon="trash" onClick={() => confirmAction({
+              title: 'Delete value?',
+              message: 'This removes "' + (v.name || 'Untitled') + '", its history, and its rules.',
+              action: 'Delete value',
+              confirm: () => {
+                act(d => { delete d.values[v.id]; d.rules = d.rules.filter(r => r.valueId !== v.id) })
+                toast('Value deleted', { undo: true })
+              }
+            })}>Delete value</Button>
       </div>
     </div>
   )

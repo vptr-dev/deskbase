@@ -116,7 +116,7 @@ export type CalEvent = FeedEvent & { color: string; conn: string; connName: stri
 export function useCalendarEvents(only?: string[], cancelled=false): CalEvent[] {
   const conns = useData((d) => d.connections)
   const results = useFeeds((s) => s.results)
-  const cals = conns.filter((c) => c.kind === 'calendar' && !c.off && (!only?.length || only.includes(c.id)))
+  const cals = conns.filter((c) => c.kind === 'calendar' && !c.off && (!only || only.includes(c.id)))
   const key = cals.map((c) => c.id + c.url).join('|')
   useEffect(() => {
     for (const c of cals) { const r = useFeeds.getState().results[c.id]; if (!r || Date.now() - r.at > FRESH) void loadFeed(c) }

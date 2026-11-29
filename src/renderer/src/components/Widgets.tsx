@@ -63,7 +63,7 @@ export const WIDGETS: { type: WidgetType; name: string; icon: string; desc: stri
   { type: 'search', name: 'Web search', icon: 'search', desc: 'Search the web from the desktop', w: 4, h: 1, group: 'Work', config: { engine: 'google' } },
   { type: 'agenda', name: 'Agenda', icon: 'calendar-days', desc: 'The next days with tasks and times', w: 3, h: 4, group: 'Plan', config: { days: 5 } },
   { type: 'week', name: 'Week', icon: 'columns-3', desc: 'Seven days: what is due and what got done', w: 6, h: 2, group: 'Plan', config: {} },
-  { type: 'calendar', name: 'Month', icon: 'calendar', desc: "This month, with what's due today beside it", w: 5, h: 3, group: 'Plan', config: { list: true } },
+  { type: 'calendar', name: 'Calendar', icon: 'calendar', desc: 'Browse dates, tasks and events across calendars', w: 5, h: 3, group: 'Plan', config: { list: true } },
   { type: 'goals', name: 'Goals', icon: 'target', desc: 'Active goals and how far along they are', w: 3, h: 3, group: 'Plan', config: {} },
   { type: 'habits', name: 'Habits', icon: 'repeat', desc: "Today's habits to check off", w: 3, h: 3, group: 'Plan', config: {} },
   { type: 'countdown', name: 'Deadline', icon: 'hourglass', desc: 'Days left until a date', w: 2, h: 2, group: 'Plan', config: { title: '', date: '' } },
@@ -464,8 +464,13 @@ const RenderingWidgets = createContext<string[]>([])
 export function WidgetBody(props: WidgetBodyProps): JSX.Element {
   const ancestors = useContext(RenderingWidgets)
   const data=useData(d=>d)
-  const id=props.w.config.sourcePageId
-  const scope=useMemo(()=>(id||props.w.config.extraSources?.length) && aggregateWidgets.has(props.w.type) ? scopedData(data,[id,...(props.w.config.extraSources??[])].filter(Boolean)) : null,[id,data,props.w.type,props.w.config.extraSources])
+  const id = props.w.config.sourcePageId
+  const extra = props.w.config.extraSources
+  const calendars = props.w.type === 'calendar' ? props.w.config.calendarSourceIds : undefined
+  const scope = useMemo(() => {
+    if (Array.isArray(calendars)) return scopedData(data, calendars, false)
+    return (id || extra?.length) && aggregateWidgets.has(props.w.type) ? scopedData(data, [id, ...(extra ?? [])].filter(Boolean)) : null
+  }, [id, data, props.w.type, extra, calendars])
   if (ancestors.includes(props.w.id)) return <div className="small muted">This widget is already displayed above.</div>
   const button = props.w.config.footerButton
   return <RenderingWidgets.Provider value={[...ancestors,props.w.id]}><WidgetScope.Provider value={scope}><WidgetContent {...props} /></WidgetScope.Provider>{button && props.w.type !== 'button' && <div className="widget-action"><CustomButton config={button} /></div>}</RenderingWidgets.Provider>

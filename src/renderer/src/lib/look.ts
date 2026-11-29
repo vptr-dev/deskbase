@@ -66,7 +66,7 @@ export function readableOn(hex: string): string {
 const quote = (f: string): string => (/^[\w-]+$/.test(f) ? f : `"${f.replace(/"/g, '')}"`)
 
 /** CSS variables and data attributes for a look. Applied to the main document and every widget window. */
-export function applyLook(root: HTMLElement, s: Settings, dark: boolean): void {
+export function applyLook(root: HTMLElement, s: Settings, dark: boolean, windowsAccent: string | null = null): void {
   const l: Look = { ...DEFAULT_LOOK, ...(s.look ?? {}) }
   const set = (k: string, v: string): void => { if(root.style.getPropertyValue(k)!==v)root.style.setProperty(k,v) }
   root.dataset.theme = dark ? 'dark' : 'light'
@@ -76,9 +76,11 @@ export function applyLook(root: HTMLElement, s: Settings, dark: boolean): void {
   root.dataset.motion = s.reduceMotion ? 'off' : l.motion
   root.dataset.transition = l.pageTransition
   root.classList.toggle('reduce-motion', s.reduceMotion || l.motion === 'off')
-  set('--accent', s.accent)
-  set('--on-accent', readableOn(s.accent))
-  set('--accent-ink', accentInk(s.accent, dark))
+  const accent = s.accent === 'windows' ? windowsAccent ?? '#0a84ff' : s.accent
+  set('--windows-accent', windowsAccent ?? '#0a84ff')
+  set('--accent', accent)
+  set('--on-accent', readableOn(accent))
+  set('--accent-ink', accentInk(accent, dark))
   set('--fs', s.fontSize + 'px')
   set('--sidebar-w', s.sidebarWidth + 'px')
   set('--glass', String(s.glassStrength / 100))
@@ -161,7 +163,7 @@ export function parseTheme(text: string): Partial<Settings> | null {
     if(['none','mica','acrylic'].includes(t.material))out.material=t.material
     if(typeof t.reduceMotion==='boolean')out.reduceMotion=t.reduceMotion
     if (['system', 'light', 'dark'].includes(t.theme)) out.theme = t.theme
-    if (typeof t.accent === 'string' && /^#[0-9a-f]{3,8}$/i.test(t.accent)) out.accent = t.accent
+    if (typeof t.accent === 'string' && (t.accent === 'windows' || /^#[0-9a-f]{3,8}$/i.test(t.accent))) out.accent = t.accent
     if (typeof t.backdrop === 'string') out.backdrop = t.backdrop
     if (typeof t.glassStrength === 'number') out.glassStrength = Math.max(10, Math.min(100, t.glassStrength))
     if (['system', 'serif', 'mono'].includes(t.font)) out.font = t.font

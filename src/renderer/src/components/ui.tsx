@@ -20,50 +20,65 @@ export function Button({ children, onClick, kind = 'default', icon, title, disab
 }
 
 /** Floating popover anchored to an element or a point. Closes on outside click / Esc. */
-export function Popover({ anchor, onClose, children, align = 'start', width, className, style, theme }: {
-  anchor: Element | { x: number; y: number } | null; onClose: (reason:'outside'|'escape') => void; children: ReactNode; align?: 'start' | 'end'; width?: number; className?: string; style?: React.CSSProperties; theme?: string
+export function Popover({ anchor, onClose, children, align = 'start', width, className, style, theme, stayBelow = false }: {
+  anchor: Element | { x: number; y: number } | null; onClose: (reason:'outside'|'escape') => void; children: ReactNode; align?: 'start' | 'end'; width?: number; className?: string; style?: React.CSSProperties; theme?: string; stayBelow?: boolean
 }): JSX.Element | null {
   const ref = useRef<HTMLDivElement>(null)
   const doc = useDoc()
   const view = doc.defaultView ?? window
-  const [pos, setPos] = useState<{ left: number; top: number; origin: string }>({ left: -9999, top: -9999, origin: 'top left' })
+  const [pos, setPos] = useState<{ left: number; top: number; origin: string; maxHeight?: number }>({ left: -9999, top: -9999, origin: 'top left' })
   useLayoutEffect(() => {
     if (!anchor || !ref.current) return
     const element = ref.current
     const place = (): void => {
       const r = 'getBoundingClientRect' in anchor ? anchor.getBoundingClientRect() : { left: anchor.x, right: anchor.x, top: anchor.y, bottom: anchor.y }
-      const el = element.getBoundingClientRect()
-      let left = align === 'end' ? r.right - el.width : r.left
+      const menuWidth = element.offsetWidth
+      const menuHeight = element.offsetHeight
+      let left = align === 'end' ? r.right - menuWidth : r.left
       let top = r.bottom + 6
       let below = true
-      if (top + el.height > view.innerHeight - 8) { top = Math.max(8, r.top - el.height - 6); below = false }
-      left = Math.max(8, Math.min(left, view.innerWidth - el.width - 8))
-      top = Math.max(8, Math.min(top, view.innerHeight - el.height - 8))
-      setPos({ left, top, origin: `${below ? 'top' : 'bottom'} ${align === 'end' ? 'right' : 'left'}` })
+      const spaceBelow = view.innerHeight - top - 8
+      const spaceAbove = r.top - 14
+      if (!stayBelow && menuHeight > spaceBelow && spaceAbove > spaceBelow) {
+        top = Math.max(8, r.top - Math.min(menuHeight, spaceAbove) - 6)
+        below = false
+      }
+      left = Math.max(8, Math.min(left, view.innerWidth - menuWidth - 8))
+      top = Math.max(8, stayBelow ? top : Math.min(top, view.innerHeight - element.offsetHeight - 8))
+      setPos({ left, top, maxHeight: Math.max(0, Math.min(view.innerHeight * 0.7, below ? spaceBelow : spaceAbove)), origin: `${below ? 'top' : 'bottom'} ${align === 'end' ? 'right' : 'left'}` })
     }
     place()
     const resize = new ResizeObserver(place)
     resize.observe(element)
     view.addEventListener('resize', place)
-    return () => { resize.disconnect(); view.removeEventListener('resize', place) }
-  }, [anchor, align, view])
+    doc.addEventListener('scroll', place, true)
+    return () => {
+      resize.disconnect()
+      view.removeEventListener('resize', place)
+      doc.removeEventListener('scroll', place, true)
+    }
+  }, [anchor, align, view, doc, stayBelow])
   useEffect(() => {
-    const down = (e: MouseEvent): void => { if (ref.current && !ref.current.contains(e.target as Node)) onClose('outside') }
+    const down = (e: MouseEvent): void => {
+      const target = e.target as Node
+      if (anchor && 'contains' in anchor && anchor.contains(target)) return
+      if (ref.current && !ref.current.contains(target)) onClose('outside')
+    }
     const key = (e: KeyboardEvent): void => { if (e.key === 'Escape') { e.stopPropagation(); onClose('escape') } }
     const t = setTimeout(() => doc.addEventListener('mousedown', down), 0)
     doc.addEventListener('keydown', key, true)
     return () => { clearTimeout(t); doc.removeEventListener('mousedown', down); doc.removeEventListener('keydown', key, true) }
-  }, [onClose, doc])
+  }, [onClose, doc, anchor])
   if (!anchor) return null
   return createPortal(
-    <div ref={ref} className={["popover glass", className].filter(Boolean).join(" ")} data-theme={theme} style={{ ...style, left: pos.left, top: pos.top, width, transformOrigin: pos.origin }} onMouseDown={(e) => e.stopPropagation()}>
+    <div ref={ref} className={["popover glass", className].filter(Boolean).join(" ")} data-theme={theme} style={{ ...style, left: pos.left, top: pos.top, width, maxHeight: stayBelow ? pos.maxHeight : style?.maxHeight, transformOrigin: pos.origin }} onMouseDown={(e) => e.stopPropagation()}>
       {children}
     </div>,
     doc.body
   )
 }
 
-export interface MenuItem { label: string; icon?: string; onClick?: () => void; danger?: boolean; hint?: string; divider?: boolean; checked?: boolean; disabled?: boolean }
+export interface MenuItem { label: string; icon?: string; onClick?: () => void; danger?: boolean; hint?: string; heading?: boolean; divider?: boolean; checked?: boolean; disabled?: boolean }
 
 export function Menu({ items, onClose }: { items: MenuItem[]; onClose: () => void }): JSX.Element {
   const search=useRef({prefix:'',at:0})
@@ -87,7 +102,7 @@ export function Menu({ items, onClose }: { items: MenuItem[]; onClose: () => voi
       }
     }}>
       {items.map((it, i) =>
-        it.divider ? <div key={i} className="menu-divider" /> : (
+        it.divider ? <div key={i} className="menu-divider" /> : it.heading ? <div key={i} className="menu-section-heading" aria-hidden="true">{it.label}</div> : (
           <button key={i} role={it.checked===undefined?"menuitem":"menuitemcheckbox"} aria-checked={it.checked} className={`menu-item ${it.danger ? 'danger' : ''}`} aria-disabled={it.disabled || undefined} title={it.disabled ? it.hint || "Unavailable here" : undefined} onClick={() => { if(it.disabled)return; onClose(); it.onClick?.() }}>
             <span className="menu-icon">{it.checked !== undefined ? (it.checked ? <Icon name="check" size={14} /> : null) : it.icon ? <Icon name={it.icon} size={15} /> : null}</span>
             <span className="menu-label">{it.label}</span>
@@ -97,6 +112,42 @@ export function Menu({ items, onClose }: { items: MenuItem[]; onClose: () => voi
       )}
     </div>
   )
+}
+
+export function SourceSelect({label, value, options, onChange}: {
+  label: string; value: string; options: {value:string;label:string;detail?:string}[]; onChange: (value:string)=>void
+}): JSX.Element {
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
+  const [query, setQuery] = useState('')
+  const body = useRef<HTMLDivElement>(null)
+  const chosen = options.find(option => option.value === value)
+  const supportsSearch = options.length > 7
+  const matches = options.filter(option => (option.label + ' ' + (option.detail || '')).toLowerCase().includes(query.trim().toLowerCase()))
+  useEffect(() => {
+    if (anchor) body.current?.querySelector<HTMLElement>(supportsSearch ? 'input' : '[role^="menuitem"]')?.focus({ preventScroll: true })
+  }, [anchor, supportsSearch])
+  const hide = (restore: boolean):void => {
+    if (restore) anchor?.focus({ preventScroll: true })
+    setAnchor(null)
+  }
+  return <>
+    <button type="button" className="source-select input input-sm" aria-label={label} aria-haspopup="menu" aria-expanded={!!anchor}
+      onClick={event => { if (anchor) hide(false); else { setQuery(''); setAnchor(event.currentTarget) } }}>
+      <span className="ellipsis">{chosen?.label || 'Choose a source'}</span><Icon name="down" size={13}/>
+    </button>
+    {anchor && <Popover anchor={anchor} onClose={reason => hide(reason === 'escape')} width={Math.max(205, anchor.offsetWidth)} className="source-popover">
+      <div ref={body} className="source-options">
+        {supportsSearch && <input className="input input-sm" type="search" placeholder="Find a source" aria-label={'Find ' + label.toLowerCase()} value={query}
+          onChange={event => setQuery(event.target.value)} onKeyDown={event => {
+            if (event.key === 'ArrowDown') { event.preventDefault(); body.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus() }
+          }}/>}
+        <Menu onClose={() => hide(true)} items={matches.map(option => ({
+          label: option.label, hint: option.detail, checked: option.value === value, onClick: () => onChange(option.value)
+        }))}/>
+        {!matches.length && <div className="small muted pad">No matching sources</div>}
+      </div>
+    </Popover>}
+  </>
 }
 
 /** Button that opens a menu. */
@@ -110,22 +161,35 @@ export function MenuButton({ items, icon = 'more', title = 'More', label, small 
   )
 }
 
+const modalLocks = new WeakMap<HTMLElement, { count: number; wasInert: boolean }>()
+
 export function Modal({ onClose, children, width = 560, className = '', title }: { onClose: () => void; children: ReactNode; width?: number; className?: string; title?: string }): JSX.Element {
   const doc = useDoc()
   const dialog = useRef<HTMLDivElement>(null)
   const opener = useRef(doc.activeElement as HTMLElement | null)
   useLayoutEffect(() => {
     const root = doc.getElementById('root')
-    const wasInert = root?.inert ?? false
-    if (root) root.inert = true
+    if (root) {
+      const lock = modalLocks.get(root) ?? { count: 0, wasInert: root.inert }
+      lock.count++
+      modalLocks.set(root, lock)
+      root.inert = true
+    }
     if (!dialog.current?.contains(doc.activeElement)) dialog.current?.focus({ preventScroll: true })
     return () => {
-      if (root) root.inert = wasInert
+      const lock = root && modalLocks.get(root)
+      if (root && lock && --lock.count === 0) {
+        root.inert = lock.wasInert
+        modalLocks.delete(root)
+      }
       opener.current?.focus({ preventScroll: true })
     }
   }, [doc])
   useEffect(() => {
-    const key = (e: KeyboardEvent): void => { if (e.key === 'Escape') onClose() }
+    const key = (e: KeyboardEvent): void => { if (e.key === 'Escape' && !e.defaultPrevented && Array.from(doc.querySelectorAll('[aria-modal="true"]')).at(-1) === dialog.current) {
+        e.preventDefault()
+        onClose()
+      } }
     doc.addEventListener('keydown', key)
     return () => doc.removeEventListener('keydown', key)
   }, [onClose, doc])
@@ -398,6 +462,13 @@ export function useSectionIndex(ids: string[], initial?: string): { body: React.
   useLayoutEffect(() => { if (initial && ids.includes(initial)) go(initial) }, [])
   useEffect(() => { if (!ids.includes(active)) setActive(ids[0]) }, [key])
   return { body, active, go }
+}
+
+export function PreferenceGroup({ label, description, children }: { label: string; description?: string; children: ReactNode }): JSX.Element {
+  return <details className="preferences-group">
+    <summary><span>{label}{description && <small>{description}</small>}</span><Icon name="down" size={14} /></summary>
+    <div className="preferences-group-body">{children}</div>
+  </details>
 }
 
 export function SideIndex({ items, active, go, className = '' }: { items: { id: string; label: string; icon?: string }[]; active: string; go: (id: string) => void; className?: string }): JSX.Element {

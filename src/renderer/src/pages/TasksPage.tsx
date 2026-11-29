@@ -1,9 +1,10 @@
+import { confirmAction } from '../lib/confirmation'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { act, createPage, openPage, getData, moveOverdueToToday, setTaskDone, toast, updatePage, useData } from '../store'
+import { act, getData, moveOverdueToToday, setTaskDone, toast, updatePage, useData } from '../store'
 import type { Task, TaskStatus } from '../types'
-import { addDays, friendlyDay, today, uid } from '../lib/util'
+import { addDays, friendlyDay, today } from '../lib/util'
 import { QuickAdd, TaskRow, PRIORITY, useTaskDrawer } from '../components/TaskItems'
-import { Button, Modal, MenuButton, Progress, Segmented } from '../components/ui'
+import { Button, MenuButton, Progress, Segmented } from '../components/ui'
 import { Icon } from '../components/Icon'
 
 type Filter = 'all' | 'today' | 'upcoming' | 'overdue' | 'nodate' | 'done'
@@ -79,27 +80,6 @@ export function TasksPage({ pageId }: { pageId: string }): JSX.Element {
   const tabs: { id: string; name: string; options: Record<string, any> }[] = settings.taskViews ?? []
   const tab = tabs.find(v => v.id === settings.activeView) ?? tabs[0]
   const view = tab?.options ?? settings
-  const [naming, setNaming] = useState<'planner' | 'view' | 'rename' | null>(null)
-  const [name, setName] = useState('')
-  const askName = (kind: typeof naming, value = ''): void => { setName(value); setNaming(kind) }
-  const saveName = (): void => {
-    if (!name.trim()) return
-    if (naming === 'planner') createPage('tasks', null, name.trim())
-    else updatePage(pageId, p => {
-      p.view ??= {}
-      if (naming === 'rename' && tab) {
-        const current = p.view.taskViews.find((v: {id: string}) => v.id === tab.id)
-        if (current) current.name = name.trim()
-        return
-      }
-      const { taskViews, activeView, ...legacy } = settings
-      const first = { id: uid(), name: 'Tasks', options: legacy }
-      const next = { id: uid(), name: name.trim(), options: { ...(tab?.options ?? legacy) } }
-      p.view.taskViews = [...(tabs.length ? tabs : [first]), next]
-      p.view.activeView = next.id
-    })
-    setNaming(null)
-  }
   const showCompleted = useData((d) => d.settings.showCompleted)
   const tagColors = useData((d) => d.tags)
   const q: string = view.query ?? ''
@@ -110,7 +90,6 @@ export function TasksPage({ pageId }: { pageId: string }): JSX.Element {
   const group: Group = view.group ?? 'none'
   const tag: string | null = view.tag ?? null
   const hideDone = view.hideDone ?? !showCompleted
-  const energy: number = view.energy ?? 3
   const setView = (k: string, v: unknown): void => updatePage(pageId, (p) => { p.view ??= {}
     const current = p.view.taskViews?.find((x: {id: string}) => x.id === tab?.id)
     if (current) current.options[k] = v
@@ -120,8 +99,8 @@ export function TasksPage({ pageId }: { pageId: string }): JSX.Element {
   const visible = useMemo(() => {
     let list = filterTasks(mine, filter, q, tag)
     if (hideDone && filter !== 'done') list = list.filter((t) => !t.done)
-    return sortTasks(list.filter(t=>(t.energy ?? 2)<=energy), sort)
-  }, [mine, filter, q, tag, hideDone, sort, energy])
+    return sortTasks(list, sort)
+  }, [mine, filter, q, tag, hideDone, sort])
   const groups = groupTasks(visible, group)
   const deferred=mine.filter(t=>t.deferredUntilProject)
   const open = mine.filter((t) => !t.done && !t.archived).length
@@ -167,27 +146,6 @@ export function TasksPage({ pageId }: { pageId: string }): JSX.Element {
 
   return (
     <div className="tasks-page" data-hide-fields={(view.hiddenFields ?? []).join(' ')}>
-      <div className="planner-nav">
-        <select className="input input-sm" aria-label="Filter by energy" value={energy} onChange={e=>setView('energy',Number(e.target.value))}>
-          <option value={3}>Any energy level</option><option value={2}>Moderate or low energy</option><option value={1}>Low energy only</option>
-        </select>
-        {page?.type === 'tasks' && <><select aria-label="Task planner" className="input input-sm planner-select" value={pageId} onChange={e => openPage(e.target.value)}>
-          {Object.values(pages).filter(p => p.type === 'tasks' && !p.deletedAt).map(p => <option key={p.id} value={p.id}>{p.title || 'Untitled planner'}</option>)}
-        </select><Button small kind="ghost" icon="plus" onClick={() => askName('planner')}>New planner</Button></>}
-        <div className="spacer" /><Button small kind="ghost" icon="plus" onClick={() => askName('view')}>Add view</Button>
-      </div>
-      {tab && <div className="planner-tabs" role="tablist" aria-label="Saved task views">{tabs.map(v =>
-        <button role="tab" aria-selected={v.id === tab.id} key={v.id} className="chip-btn" onClick={() => updatePage(pageId, p => { p.view!.activeView = v.id })}>{v.name}</button>)}
-        <MenuButton title="View options" items={[
-          { label: 'Rename view', onClick: () => askName('rename', tab.name) },
-          { label: 'Remove view', disabled: tabs.length < 2, onClick: () => updatePage(pageId, p => {
-            p.view!.taskViews = tabs.filter(v => v.id !== tab.id); p.view!.activeView = p.view!.taskViews[0].id
-          }) }
-        ]} /></div>}
-      {naming && <Modal width={360} onClose={() => setNaming(null)}><form onSubmit={e => { e.preventDefault(); saveName() }}>
-        <div className="modal-head"><h3>{naming === 'planner' ? 'New task planner' : naming === 'rename' ? 'Rename view' : 'New saved view'}</h3></div>
-        <div className="modal-body"><label>Name<input className="input" autoFocus value={name} placeholder={naming === 'planner' ? 'Work or Home' : 'Upcoming'} onChange={e => setName(e.target.value)} /></label></div>
-        <div className="modal-foot"><button type="submit" className="btn btn-primary" disabled={!name.trim()}>Save</button></div></form></Modal>}
       <div className="toolbar">
         <Segmented small value={filter} onChange={(v) => setView('filter', v)} options={[
           { value: 'all', label: 'All' }, { value: 'today', label: 'Today' }, { value: 'upcoming', label: 'Upcoming' },
@@ -206,10 +164,17 @@ export function TasksPage({ pageId }: { pageId: string }): JSX.Element {
         }))} />
         <MenuButton title="More" items={[
           { label: hideDone ? 'Show completed' : 'Hide completed', icon: hideDone ? 'eye' : 'eyeOff', onClick: () => setView('hideDone', !hideDone) },
-          { label: 'Clear completed', icon: 'trash', onClick: () => {
-            const n = mine.filter((t) => t.done).length
-            act((d) => { for (const t of Object.values(d.tasks)) if (t.pageId === pageId && t.done) delete d.tasks[t.id] })
-            toast(`Cleared ${n} completed`, { undo: true })
+          { label: 'Clear completed', icon: 'trash', danger: true, disabled: !mine.some(t => t.done), onClick: () => {
+            const ids = mine.filter(t => t.done).map(t => t.id)
+            confirmAction({
+              title: 'Clear completed tasks?',
+              message: 'This deletes ' + ids.length + ' completed task' + (ids.length === 1 ? '' : 's') + ' from this planner.',
+              action: 'Clear completed',
+              confirm: () => {
+                act(d => { for (const id of ids) if (d.tasks[id]?.pageId === pageId && d.tasks[id].done) delete d.tasks[id] })
+                toast('Completed tasks cleared', { undo: true })
+              }
+            })
           } },
           { label: 'Complete all visible', icon: 'check', onClick: () => visible.filter((t) => !t.done).forEach((t) => setTaskDone(t.id, true)) },
           { label: 'Select all visible', icon: 'list', onClick: () => setSelected(order) },
@@ -336,7 +301,16 @@ export function BulkBar({ ids, onClear }: { ids: string[]; onClear: () => void }
       ]} />
       <MenuButton icon="flag" title="Priority" label="Priority" items={PRIORITY.map((p) => ({ label: p.label, onClick: () => each((t) => { t.priority = p.v as Task['priority'] }) }))} />
       <MenuButton icon="folder" title="Move to list" label="Move" items={lists.map((p) => ({ label: p.title || 'Untitled', onClick: () => { each((t) => { t.pageId = p.id }); onClear(); toast(`Moved ${n} task${n === 1 ? '' : 's'}`, { undo: true }) } }))} />
-      <Button small icon="trash" onClick={() => { act((d) => { for (const id of ids) delete d.tasks[id] }); onClear(); toast(`Deleted ${n} task${n === 1 ? '' : 's'}`, { undo: true }) }}>Delete</Button>
+      <Button small icon="trash" onClick={() => confirmAction({
+        title: 'Delete selected tasks?',
+        message: 'This deletes ' + n + ' selected task' + (n === 1 ? '' : 's') + '.',
+        action: 'Delete tasks',
+        confirm: () => {
+          act(d => { for (const id of ids) delete d.tasks[id] })
+          onClear()
+          toast('Selected tasks deleted', { undo: true })
+        }
+      })}>Delete</Button>
       <button className="icon-btn" title="Clear selection (Esc)" onClick={onClear}><Icon name="x" size={14} /></button>
     </div>
   )

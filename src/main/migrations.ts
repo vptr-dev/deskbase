@@ -9,7 +9,7 @@
 
 import { emojiToIcon, isEmoji } from '../shared/emoji-icons'
 
-export const CURRENT_SCHEMA = 32
+export const CURRENT_SCHEMA = 34
 
 type Raw = Record<string, any>
 
@@ -267,6 +267,10 @@ migrations[29] = d => d
 migrations[30] = d => d
 // Home profiles and routine action metadata extend existing pages and buttons.
 migrations[31] = d => d
+// Schema 33 adds optional inline connection references. Older blocks are already valid.
+migrations[32] = d => d
+// Page panels and connection view options are optional and coexist with linked widget blocks.
+migrations[33] = d => d
 
 export function migrate(input: Raw): { data: Raw; from: number; changed: boolean } {
   let data: Raw = input && typeof input === 'object' ? input : {}

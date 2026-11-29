@@ -1,6 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
 const api = {
+  windowsAccent: () => ipcRenderer.invoke('app:windowsAccent'),
+  onWindowsAccent: (fn: (color: string | null) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, color: string | null): void => fn(color)
+    ipcRenderer.on('app:windowsAccent', listener)
+    return () => ipcRenderer.removeListener('app:windowsAccent', listener)
+  },
   info: () => ipcRenderer.invoke('app:info'),
   load: () => ipcRenderer.invoke('data:load'),
   save: (data: unknown) => ipcRenderer.invoke('data:save', data),

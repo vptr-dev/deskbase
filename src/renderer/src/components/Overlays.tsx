@@ -1,14 +1,16 @@
-import { creativeNames } from '../lib/creativeProjects'
+import { isCreativeDatabase } from '../lib/creativeProjects'
+import { pageCatalog, pageGroups, type PageGroup } from '../lib/pageCatalog'
+import { sourceNameTaken } from '../lib/pageNames'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { newTab, reopenTab } from '../lib/tabs'
-import { updatePage, createCreativePage, createToolDocument, createPage, getData, openPage, openSettings, openView, purgePage, restorePage, setOverlay, setSettings, toast, useApp, useData, undo, redo } from '../store'
+import { updatePage, createCreativePage, createToolDocument, createPage, getData, openPage, openSettings, openView, setOverlay, setSettings, toast, useApp, useData, undo, redo } from '../store'
 import { PAGE_TYPES, typeInfo } from '../lib/defaults'
 import { useFeeds } from '../lib/connections'
 import { api, isDesktop } from '../lib/api'
 import { exportAll } from '../lib/exporters'
 import { createFromPageLayout, type TemplateMode } from '../lib/layoutTemplates'
-import { uid,timeAgo } from '../lib/util'
-import { Button, ConfirmButton, Empty, Modal } from './ui'
+import { uid } from '../lib/util'
+import { Button, Empty, Modal, SourceSelect } from './ui'
 import { Glyph, Icon } from './Icon'
 import { toggleAssistant } from './Assistant'
 import { QuickAdd } from './TaskItems'
@@ -31,9 +33,8 @@ export function QuickAddDialog(): JSX.Element {
             {lists.length > 1 && (
               <div className="row gap-sm">
                 <span className="muted small">Add to</span>
-                <select id="quickadd-list" className="input input-sm" value={pageId} onChange={(e) => setPageId(e.target.value)}>
-                  {lists.map((p) => <option key={p.id} value={p.id}>{p.title || 'Untitled'}</option>)}
-                </select>
+                <SourceSelect label="Planner" value={pageId} onChange={setPageId} options={lists.filter(p=>!p.template)
+                  .map(page=>({value:page.id,label:page.title || 'Untitled'}))}/>
               </div>
             )}
           </>
@@ -48,8 +49,20 @@ export function NewPageDialog(): JSX.Element {
   const arg = useApp((s) => s.overlayArg) as { parentId: string | null } | null
   const [title, setTitle] = useState('')
   const [mode, setMode] = useState<TemplateMode>('linked')
+  const [group, setGroup] = useState<PageGroup | null>(null)
+  const [query, setQuery] = useState('')
+  const [nameError, setNameError] = useState('')
+  const searching = !!query.trim()
+  const catalog = pageCatalog.filter(item => (searching || !group || item.group === group)
+    && (item.name + ' ' + item.desc + ' ' + item.group).toLowerCase().includes(query.trim().toLowerCase()))
+  const rejectDuplicate = (type: (typeof PAGE_TYPES)[number]['type']): boolean => {
+    if (!sourceNameTaken(getData().pages, type, title)) return false
+    setNameError('That source name is already in use. Choose another name.')
+    return true
+  }
   const templates = useData((d) => Object.values(d.pages).filter((p) => p.template && !p.rowOf && !p.deletedAt))
   const make = (type: (typeof PAGE_TYPES)[number]['type']): void => {
+    if (rejectDuplicate(type)) return
     const id = createToolDocument(type, arg?.parentId ?? null, title.trim() || undefined)
     ;(window as any).__lastCreated = id
     setOverlay(null)
@@ -60,24 +73,49 @@ export function NewPageDialog(): JSX.Element {
     setOverlay(null)
   }
   return (
-    <Modal onClose={() => setOverlay(null)} width={620}>
-      <div className="modal-head"><h3>New page</h3></div>
-      <div className="modal-body">
-        <input id="newpage-title" className="input" autoFocus placeholder="Page name (optional)" value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') make('doc') }} />
-        <div className="type-grid">
-          {PAGE_TYPES.map((t) => (
-            <button key={t.type} className="type-card" onClick={() => make(t.type)}>
-              <span className="type-icon"><Icon name={t.icon} size={18} /></span>
-              <span className="strong">{t.name}</span>
-              <span className="muted small">{t.desc}</span>
-            </button>
-          ))}
+    <Modal onClose={() => setOverlay(null)} width={820} title="New page" className="creation-dialog">
+      <div className="creation-fields">
+        <label htmlFor="newpage-title">Page name</label>
+        <div className="creation-name">
+          <input id="newpage-title" className="input" autoFocus placeholder="Untitled" value={title}
+            onChange={e => { setTitle(e.target.value); setNameError('') }} onKeyDown={e => { if (e.key === 'Enter') make('doc') }} />
+          <Button small kind="primary" icon="plus" onClick={() => make('doc')}>Blank page</Button>
         </div>
-        <details><summary>Creative projects</summary><div className="type-grid">
-          {creativeNames.map(kind=><button key={kind} className="type-card" onClick={()=>{createCreativePage(kind,arg?.parentId ?? null,title);setOverlay(null)}}>{kind}</button>)}
-        </div></details>
-        {templates.length > 0 && <>
-          <div className="section-label">Templates</div>
+        {nameError && <p className="source-error" role="alert">{nameError}</p>}
+      </div>
+      <div className="modal-body creation-browser">
+        <nav className="creation-categories" aria-label="Page categories">
+          {[null, ...pageGroups].map(category => <button type="button" className="chip-btn" aria-pressed={!searching && group === category}
+            key={category ?? 'all'} onClick={() => { setGroup(category); setQuery('') }}>{category || 'All types'}</button>)}
+          {templates.length > 0 && <button type="button" className="chip-btn" onClick={() => {
+            setGroup(null); setQuery(''); requestAnimationFrame(() => document.querySelector('.creation-templates')?.scrollIntoView({ block: 'nearest' }))
+          }}>Templates</button>}
+        </nav>
+        <div className="creation-results">
+          <div className="creation-search"><Icon name="search" size={15} />
+            <input className="input" type="search" aria-label="Find a page type" placeholder="Search page types" value={query} onChange={e => setQuery(e.target.value)} />
+          </div>
+        {pageGroups.map(category => {
+          const items=catalog.filter(item => item.group===category)
+          if (!items.length) return null
+          return <section className="creation-group" key={category}>
+            <h4>{category}</h4>
+            <div className="type-grid">{items.map(item => (
+              <button key={item.name} type="button" className="type-card" onClick={() => {
+                if (!item.creative) { make(item.type); return }
+                if (isCreativeDatabase(item.name) && rejectDuplicate('database')) return
+                createCreativePage(item.name,arg?.parentId ?? null,title)
+                setOverlay(null)
+              }}>
+                <span className="type-icon"><Icon name={item.icon} size={17}/></span>
+                <span className="creation-card-text"><strong className="strong">{item.name}</strong><small className="muted">{item.desc}</small></span>
+              </button>
+            ))}</div>
+          </section>
+        })}
+        {!catalog.length && <p className="small muted">No page types match.</p>}
+        {!group && !searching && templates.length > 0 && <section className="creation-group creation-templates">
+          <h4>Templates</h4>
           <label>Template lists<select className="input input-sm" value={mode} onChange={e => setMode(e.target.value as TemplateMode)}><option value="linked">Link to existing lists</option><option value="fresh">Start with fresh lists</option></select></label>
           <div className="type-grid">
             {templates.map((t) => (
@@ -88,7 +126,8 @@ export function NewPageDialog(): JSX.Element {
               </button>
             ))}
           </div>
-        </>}
+        </section>}
+        </div>
       </div>
     </Modal>
   )
@@ -155,7 +194,7 @@ export function CommandPalette(): JSX.Element {
       { id: 'c-values', icon: 'gem', title: 'Values and rules', sub: 'Your own numbers', run: () => setOverlay('values') },
       { id: 'c-quickadd', icon: 'square-check-big', title: 'Quick add task', sub: 'Ctrl Shift Space', run: () => setOverlay('quickAdd') },
       { id: 'c-settings', icon: 'settings', title: 'Open settings', sub: 'Ctrl ,', run: () => openSettings() },
-      { id: 'c-trash', icon: 'trash', title: 'Open trash', run: () => setOverlay('trash') },
+      { id: 'c-trash', icon: 'trash', title: 'Open trash', run: () => openView('@trash') },
       { id: 'c-theme', icon: 'contrast', title: 'Toggle dark mode', run: () => { const dark = document.documentElement.dataset.theme === 'dark'; setSettings((s) => { s.theme = dark ? 'light' : 'dark' }) } },
       { id: 'c-sidebar', icon: 'sidebar', title: 'Toggle sidebar', sub: 'Ctrl \\', run: () => setSettings((s) => { s.sidebarCollapsed = !s.sidebarCollapsed }) },
       { id: 'c-export', icon: 'download', title: 'Export all data', run: () => exportAll() },
@@ -192,28 +231,6 @@ export function CommandPalette(): JSX.Element {
           </button>
         ))}
         {results.length === 0 && <div className="muted pad">No results</div>}
-      </div>
-    </Modal>
-  )
-}
-
-// ---------- Trash ----------
-export function TrashDialog(): JSX.Element {
-  const pages = useData((d) => d.pages)
-  const deleted = Object.values(pages).filter((p) => p.deletedAt && !(p.parentId && pages[p.parentId]?.deletedAt)).sort((a, b) => (b.deletedAt ?? 0) - (a.deletedAt ?? 0))
-  return (
-    <Modal onClose={() => setOverlay(null)} width={520}>
-      <div className="modal-head"><h3>Trash</h3>{deleted.length > 0 && <ConfirmButton label="Empty trash" confirmLabel="Delete forever" onConfirm={() => deleted.forEach((p) => purgePage(p.id))} />}</div>
-      <div className="modal-body">
-        {deleted.length === 0 ? <Empty icon="trash" title="Trash is empty" /> : deleted.map((p) => (
-          <div key={p.id} className="trash-row">
-            <Glyph value={p.icon || typeInfo(p.type).icon} size={15} />
-            <span className="grow ellipsis">{p.title || 'Untitled'}</span>
-            <span className="muted small">{timeAgo(p.deletedAt!)}</span>
-            <Button small kind="ghost" icon="restore" onClick={() => restorePage(p.id)}>Restore</Button>
-            <ConfirmButton label="" confirmLabel="Delete" onConfirm={() => purgePage(p.id)} />
-          </div>
-        ))}
       </div>
     </Modal>
   )

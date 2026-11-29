@@ -1,3 +1,4 @@
+import { confirmAction } from '../lib/confirmation'
 import { RoutineHistory } from '../components/ButtonActions'
 import { useFeeds } from '../lib/connections'
 import { useEffect, useLayoutEffect, useState } from 'react'
@@ -9,7 +10,7 @@ import type { AppData, AssistantPreset, AssistantSettings as AssistantSettingsT 
 import { api, isDesktop, type AppInfo, type UpdateStatus } from '../lib/api'
 import { exportAll, tasksToCsv } from '../lib/exporters'
 import { today } from '../lib/util'
-import { Button, Modal, IconPickerButton, Segmented, SideIndex, Toggle, useSectionIndex } from '../components/ui'
+import { Button, Modal, IconPickerButton, PreferenceGroup, Segmented, SideIndex, SourceSelect, Toggle, useSectionIndex } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { PROVIDERS, type AiConfig } from '../../../shared/ai-core'
 import { PlaceSearch } from '../components/PanelKit'
@@ -28,10 +29,10 @@ function DesktopSettings(): JSX.Element {
     <p className="muted small set-intro">Your tasks, pages and notes as panels on the Windows desktop. Each workspace keeps its own layout.</p>
     <Row label="Show panels on the desktop"><Toggle checked={desk.enabled} onChange={(v) => act((d) => { d.desktop.enabled = v })} /></Row>
     <Row label="Panels" sub={`${desk.widgets.filter((w) => !w.hidden && w.space === desk.active).length} in this workspace, ${desk.spaces.length} workspace${desk.spaces.length === 1 ? '' : 's'}`}><Button small icon="monitor" onClick={() => openView('@desktop')}>Open Desktop</Button></Row>
-    <StartWithWindows sub="Starts in the tray with just your panels showing" />
+    <PreferenceGroup label="Weather preferences">
     <Row label="Weather place" sub={place ? place.name : 'For weather and daylight panels'}><PlaceSearch compact /></Row>
     <Row label="Temperature"><Segmented small value={fahrenheit ? 'f' : 'c'} onChange={(v) => setSettings((s) => { s.fahrenheit = v === 'f' })} options={[{ value: 'c', label: '°C' }, { value: 'f', label: '°F' }]} /></Row>
-    <p className="muted small">While panels are showing, closing the window keeps it running in the tray. Right-click a panel for its options; switch workspaces from the tray or the top of the sidebar.</p>
+    </PreferenceGroup>
   </>
 }
 
@@ -68,7 +69,8 @@ export function SettingsPage(): JSX.Element {
     ...(isDesktop ? [{ id: 'widget', label: 'Desktop', icon: 'monitor' }] : []),
     { id: 'assistant', label: 'Assistant', icon: 'sparkles' },
     { id: 'data', label: 'Data & backups', icon: 'database' },
-    { id: 'about', label: 'About & updates', icon: 'info' }
+    { id: 'updates', label: 'Updates', icon: 'download' },
+    { id: 'about', label: 'About', icon: 'info' }
   ]
   const { body, active, go } = useSectionIndex(SECTIONS.map((x) => x.id))
   useLayoutEffect(() => {
@@ -126,38 +128,41 @@ export function SettingsPage(): JSX.Element {
   useEffect(() => { api.info().then(setInfo); api.updater.status().then(setUpd); api.listBackups().then(setBackups).catch(() => {}); return api.updater.onStatus(setUpd) }, [])
   const set = setSettings
   return (
-    <div className="page page-settings">
+    <div className="page page-settings preferences-page">
       <div className="page-header"><h1 className="page-title static">Settings</h1></div>
       <div className="look-layout">
         <SideIndex className="look-index" items={SECTIONS} active={active} go={go} />
         <div className="settings-content" ref={body}>
           <section className="set-section glass" data-section="general">
             <h3>General</h3>
-            <Row label="Open on start"><select id="set-start" className="input input-sm" value={s.startPage} onChange={(e) => set((x) => { x.startPage = e.target.value })}>
-              <option value="last">Last opened page</option>
-              {Object.values(pages).filter((p) => !p.deletedAt && !p.rowOf).map((p) => <option key={p.id} value={p.id}>{p.title || 'Untitled'}</option>)}
-            </select></Row>
+            <Row label="Open on start">
+              <SourceSelect label="Open on start" value={pages[s.startPage] && !pages[s.startPage].deletedAt ? s.startPage : 'last'} onChange={id => set(x => { x.startPage = id })}
+                options={[{ value: 'last', label: 'Last opened page' }, ...Object.values(pages)
+                  .filter(page => !page.deletedAt && !page.rowOf && !page.template)
+                  .map(page => ({ value: page.id, label: page.title || 'Untitled' }))]} />
+            </Row>
+            <PreferenceGroup label="Dates, tasks and writing">
             <Row label="Week starts on"><Segmented small value={s.weekStart} onChange={(v) => set((x) => { x.weekStart = v })} options={[{ value: 1, label: 'Monday' }, { value: 0, label: 'Sunday' }]} /></Row>
             <Row label="Time format"><Segmented small value={s.use24h ? 1 : 0} onChange={(v) => set((x) => { x.use24h = v === 1 })} options={[{ value: 0, label: '12-hour' }, { value: 1, label: '24-hour' }]} /></Row>
             <Row label="Show completed tasks"><Toggle checked={s.showCompleted} onChange={(v) => set((x) => { x.showCompleted = v })} /></Row>
             <Row label="Spellcheck"><Toggle checked={s.spellcheck} onChange={(v) => set((x) => { x.spellcheck = v })} /></Row>
+            </PreferenceGroup>
             <Row label="Notifications" sub="Reminders and focus timer"><Toggle checked={s.notifications} onChange={(v) => set((x) => { x.notifications = v })} /></Row>
             <Row label="Sounds"><Toggle checked={s.sounds} onChange={(v) => set((x) => { x.sounds = v })} /></Row>
+            <PreferenceGroup label="Window and shortcuts">
             {isDesktop && <StartWithWindows />}
             {isDesktop && <Row label="Close to tray" sub="Closing the window keeps it running in the tray"><Toggle checked={s.closeToTray} onChange={(v) => set((x) => { x.closeToTray = v })} /></Row>}
             <Row label="Submenus open"><Segmented small value={s.submenuSide || 'right'} options={[{value:'left',label:'Left'},{value:'right',label:'Right'}]} onChange={value=>set(x=>{x.submenuSide=value})}/></Row>
             <Row label="Keyboard shortcuts"><Button small icon="keyboard" onClick={()=>setOverlay("shortcuts")}>Edit</Button></Row>
             {isDesktop && <Row label="Quick add hotkey" sub="Add a task from anywhere"><Toggle checked={s.quickAddHotkey} onChange={(v) => set((x) => { x.quickAddHotkey = v })} /></Row>}
+            </PreferenceGroup>
           </section>
           {isDesktop && <section className="set-section glass" data-section="widget"><DesktopSettings /></section>}
           <section className="set-section glass" data-section="assistant"><AssistantSettings /></section>
           <section className="set-section glass" data-section="data">
-            <TagManager/>
-            {isDesktop&&<details><summary>Workspace password</summary><p className="small muted">Protects local pages, images, history and backups. Keep your password safe. Exported files are readable without it.</p><WorkspacePassword mode={protectedFiles?'disable':'enable'} onDone={()=>setProtectedFiles(!protectedFiles)}/></details>}
-            <h3>Data & backups</h3>
-            <RoutineHistory/>
-            {isDesktop && <StorageBreakdown/>}
-            <p className="muted small">Everything is stored on this computer{info?.dataPath ? <> in <code>{info.dataPath}</code></> : null}. Updates never touch your data, and a backup is made every day.</p>
+            <h3>Data &amp; backups</h3>
+            <Row label="Data location" sub={info?.dataPath}>{isDesktop && <Button small icon="folder" onClick={() => api.openDataFolder()}>Open folder</Button>}</Row>
+            <PreferenceGroup label="Import and export">
             <Row label="Import Markdown pages"><label className="btn btn-sm">Choose files<input type="file" accept=".md,.markdown" multiple hidden onChange={async e=>{
               const files=Array.from(e.target.files??[]);e.target.value=''
               try {const pages=await Promise.all(files.map(async f=>{const p=newPage('doc',f.name.replace(/\.(md|markdown)$/i,''));p.blocks=markdownToBlocks(await f.text());return p}))
@@ -172,12 +177,31 @@ export function SettingsPage(): JSX.Element {
                 await flushSave()
                 if(useApp.getState().saving==='error')throw new Error('Could not save current data. Import was cancelled.')
                 const d = await api.importFile()
-                if(d)replaceData(d,'Import complete')
+                if (d) confirmAction({
+                  title: 'Replace your Deskbase data?',
+                  message: 'Importing this backup replaces the pages, desktop panels, and settings in this workspace.',
+                  action: 'Replace data',
+                  confirm: () => { void (async () => {
+                    await flushSave()
+                    if (useApp.getState().saving === 'error') throw new Error('Could not save current data. Import was cancelled.')
+                    if (isDesktop) await api.createBackup()
+                    replaceData(d, 'Import complete')
+                  })().catch(e => toast(e instanceof Error ? e.message : 'Import failed', { kind: 'error' })) }
+                })
               } catch (e) { toast(e instanceof Error?e.message:'Import failed', {kind:'error'}) }
             }}>Import</Button></Row>
-            {isDesktop && <Row label="Data folder"><Button small icon="folder" onClick={() => api.openDataFolder()}>Open</Button></Row>}
-            {isDesktop && <>
-              <div className="row between mt"><div className="section-label">Backups</div><Button small kind="ghost" icon="plus" onClick={async () => { await api.createBackup(); setBackups(await api.listBackups()); toast('Backup created') }}>Back up now</Button></div>
+            </PreferenceGroup>
+            <PreferenceGroup label="Workspace tools">
+              <TagManager />
+              <RoutineHistory />
+              {isDesktop && <StorageBreakdown />}
+              {isDesktop && <details><summary>Workspace password</summary>
+                <p className="muted small">Protects local pages, images, history and backups. Exported files are readable without it.</p>
+                <WorkspacePassword mode={protectedFiles ? 'disable' : 'enable'} onDone={() => setProtectedFiles(value => !value)} />
+              </details>}
+            </PreferenceGroup>
+            {isDesktop && <PreferenceGroup label="Backups" description="Review earlier snapshots or save one now">
+              <div className="row end"><Button small kind="ghost" icon="plus" onClick={async () => { await api.createBackup(); setBackups(await api.listBackups()); toast('Backup created') }}>Back up now</Button></div>
               <div className="backup-list">
                 {backups.length === 0 && <div className="muted small">No backups yet.</div>}
                 {backups.map((b) => (
@@ -187,7 +211,7 @@ export function SettingsPage(): JSX.Element {
                   </div>
                 ))}
               </div>
-            </>}
+            </PreferenceGroup>}
             {preview && <Modal title="Preview backup" onClose={()=>{if(!restoring)setPreview(null)}}>
               <div className="modal-body doc-tool-dialog">
                 <strong>{preview.name}</strong>
@@ -202,6 +226,7 @@ export function SettingsPage(): JSX.Element {
                   <Button disabled={restoring} kind="primary" onClick={()=>void restoreBackup()}>{restoring?'Restoring…':'Restore backup'}</Button></div>
               </div>
             </Modal>}
+            <PreferenceGroup label="Erase workspace">
             <Row label="Erase all data" sub="Starts fresh. A backup is made first.">
               <Button small kind="ghost" icon="trash" onClick={() => setConfirmErase(true)}>Erase</Button>
                 {confirmErase && <Modal title="Erase all data?" width={410} onClose={() => { if (!erasing) setConfirmErase(false) }}>
@@ -211,14 +236,29 @@ export function SettingsPage(): JSX.Element {
                   </div>
                 </Modal>}
             </Row>
+            </PreferenceGroup>
+          </section>
+          <section className="set-section glass" data-section="updates">
+            <h3>Updates</h3>
+            <Row label="Installed version"><span>{info?.version ?? 'Loading…'}</span></Row>
+            <Row label="Update status" sub={updText(upd)}>
+              {upd.state === 'ready' ? <Button small kind="primary" icon="download" onClick={() => confirmAction({
+                title: 'Restart to install the update?',
+                message: 'Deskbase will save your changes and restart.',
+                action: 'Restart to install',
+                danger: false,
+                confirm: () => { void flushSave().then(() => {
+                  if (useApp.getState().saving === 'error') toast('Could not save current changes. Try again after saving.', { kind: 'error' })
+                  else void api.updater.install().catch(() => toast('Could not install the update.', { kind: 'error' }))
+                }) }
+              })}>Restart to install</Button>
+                : <Button small icon="restore" disabled={['checking', 'available', 'downloading', 'dev'].includes(upd.state)} onClick={() => { void api.updater.check().catch(() => toast('Could not check for updates.', { kind: 'error' })) }}>{upd.state === 'error' ? 'Retry update check' : 'Check for updates'}</Button>}
+            </Row>
+            {upd.state === 'downloading' && <progress className="update-progress" max={100} value={upd.percent} aria-label="Update download progress" />}
+            <Row label="Release history" sub="See available versions and installation instructions"><Button small kind="ghost" icon="external" onClick={() => api.openExternal('https://github.com/vptr-dev/deskbase/releases')}>View releases</Button></Row>
           </section>
           <section className="set-section glass" data-section="about">
-            <h3>About &amp; updates</h3>
-            <Row label="Version"><span>{info?.version ?? '…'}</span></Row>
-            <Row label="Updates" sub={updText(upd)}>
-              {upd.state === 'ready' ? <Button small kind="primary" icon="download" onClick={() => api.updater.install()}>Restart and update</Button>
-                : <Button small icon="restore" disabled={upd.state === 'checking' || upd.state === 'downloading' || upd.state === 'dev'} onClick={() => api.updater.check()}>Check now</Button>}
-            </Row>
+            <h3>About Deskbase</h3>
             <Row label="Source code"><Button small kind="ghost" icon="external" onClick={() => api.openExternal('https://github.com/vptr-dev/deskbase')}>GitHub</Button></Row>
           </section>
         </div>
@@ -259,7 +299,12 @@ function ProviderRow({ p, cfg, onSaved }: { p: (typeof PROVIDERS)[number]; cfg: 
             <Row label="API key" sub={slot?.hasKey ? 'Saved and encrypted on this computer' : 'Stored encrypted on this computer, never in exports'}>
               <input type="password" className="input input-sm w-220" placeholder={slot?.hasKey ? '••••••••••••' : 'Paste key'} value={key} onChange={(e) => setKey(e.target.value)} />
               <Button small disabled={!key.trim()} onClick={async () => { await save({ key: key.trim() }); setKey('') }}>Save</Button>
-              {slot?.hasKey && <Button small kind="ghost" onClick={() => save({ key: null })}>Remove</Button>}
+              {slot?.hasKey && <Button small kind="ghost" onClick={() => confirmAction({
+                title: 'Remove saved API key?',
+                message: 'You will need to enter the key again to use this provider.',
+                action: 'Remove key',
+                confirm: () => { void save({ key: null }) }
+              })}>Remove</Button>}
               {p.keyUrl && !slot?.hasKey && <Button small kind="ghost" icon="external" onClick={() => api.openExternal(p.keyUrl!)}>Get a key</Button>}
             </Row>
           )}
@@ -303,14 +348,13 @@ function AssistantSettings(): JSX.Element {
   return (
     <>
       <h3>Assistant</h3>
-      <p className="muted small">Chat in the side panel (Ctrl J) or on the Assistant page. Each chat can use its own provider and model. Local models keep everything on this computer.</p>
-      <div className="section-label">Providers</div>
-      {!cfg ? <div className="muted small">Loading…</div> : <div className="provider-list">{PROVIDERS.map((p) => <ProviderRow key={p.id} p={p} cfg={cfg} onSaved={setCfg} />)}</div>}
-      <div className="section-label mt">What it may see and do</div>
+      <PreferenceGroup label="Providers and models">
+        {!cfg ? <div className="muted small">Loading…</div> : <div className="provider-list">{PROVIDERS.map(p => <ProviderRow key={p.id} p={p} cfg={cfg} onSaved={setCfg} />)}</div>}
+      </PreferenceGroup>
       <Row label="Access" sub={{ none: 'Only what you type in the chat', read: 'Reads your pages, tasks and databases; changes nothing', ask: 'Reads, and suggests changes for you to approve', auto: 'Reads and makes changes right away (you can undo)' }[st.access]}>
         <Segmented small value={st.access} onChange={(v) => set((s) => { s.access = v })} options={[{ value: 'none', label: 'Nothing' }, { value: 'read', label: 'Read' }, { value: 'ask', label: 'Ask first' }, { value: 'auto', label: 'Do it' }]} />
       </Row>
-      <div className="section-label mt">How it answers</div>
+      <PreferenceGroup label="Response preferences">
       <Row label="About you" sub="Sent with every chat: who you are, what you are working on, how you like answers">
         <textarea className="input input-area w-320" rows={3} value={st.instructions} placeholder="I'm a student; keep plans light and use 24-hour times." onChange={(e) => set((s) => { s.instructions = e.target.value }, 'aiinstr')} />
       </Row>
@@ -320,9 +364,8 @@ function AssistantSettings(): JSX.Element {
         {st.temperature !== null && <><input type="range" min={0} max={1.5} step={0.1} value={st.temperature} onChange={(e) => set((s) => { s.temperature = Number(e.target.value) }, 'aitemp')} /><span className="muted small w-40">{st.temperature.toFixed(1)}</span></>}
       </Row>
       <Row label="Thinking" sub="How hard Claude models think before answering"><Segmented small value={st.effort} onChange={(v) => set((s) => { s.effort = v })} options={[{ value: 'low', label: 'Quick' }, { value: 'medium', label: 'Normal' }, { value: 'high', label: 'Deep' }]} /></Row>
-      <div className="section-label mt">Roles</div>
-      <p className="muted small">Pick a role for a chat from the top of the chat.</p>
-      <PresetEditor />
+      </PreferenceGroup>
+      <PreferenceGroup label="Roles"><PresetEditor /></PreferenceGroup>
     </>
   )
 }
@@ -333,7 +376,7 @@ function updText(u: UpdateStatus): string {
     case 'none': return 'You have the latest version'
     case 'available': return `Version ${u.version} found, downloading`
     case 'downloading': return `Downloading ${u.percent}%`
-    case 'ready': return `Version ${u.version} is ready to install`
+    case 'ready': return 'Version ' + u.version + ' is ready. Restart when you are ready to install it.'
     case 'error': return `Could not check: ${u.message}`
     case 'dev': return 'Updates are off in development builds'
     default: return 'Checks automatically on start'

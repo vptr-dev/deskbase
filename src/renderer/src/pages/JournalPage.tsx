@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { act, emit, getData, patch, removeItem, updatePage, useData } from '../store'
 import type { JournalEntry } from '../types'
 import { addDays, diffDays, longDate, parseDay, today, uid } from '../lib/util'
-import { AutoText, Button, ConfirmButton, Empty, MenuButton, Ring } from '../components/ui'
+import { AutoText, Button, Empty, MenuButton, Ring } from '../components/ui'
 import { Icon } from '../components/Icon'
 
 /** Mood 1-5 as icon names. */
@@ -83,7 +83,7 @@ function Entry({ entry, wordGoal }: { entry: JournalEntry; wordGoal: number }): 
         {wordGoal > 0 && <Ring value={words / wordGoal} size={26} stroke={3} color={words >= wordGoal ? 'var(--success)' : undefined}>{words >= wordGoal ? <Icon name="check" size={12} stroke={3} /> : null}</Ring>}
         {!entry.text.trim() && <button className="icon-btn" title="Another prompt" onClick={() => setShift(shift + 1)}><Icon name="restore" size={14} /></button>}
         <button className={`icon-btn ${entry.pinned ? 'accent' : ''}`} title="Pin" onClick={() => set((j) => { j.pinned = !j.pinned })}><Icon name="pin" size={14} /></button>
-        <ConfirmButton label="" onConfirm={() => removeItem('journal', entry.id, 'entry')} />
+        <button className="icon-btn" title="Delete entry" aria-label="Delete entry" onClick={() => removeItem('journal', entry.id, 'entry')}><Icon name="trash" size={14} /></button>
       </div>
       <input id={`jt-${entry.id}`} className="journal-title" placeholder="Title" value={entry.title} onChange={(e) => set((j) => { j.title = e.target.value }, 'jt:' + entry.id)} />
       <div className="mood-row">

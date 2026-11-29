@@ -1,3 +1,4 @@
+import { confirmAction } from '../lib/confirmation'
 import { pickImageData } from '../lib/image'
 import { StudyDiagram, StudyPlan, saveStudySheet } from '../components/StudyTools'
 import { StudyPaper, mistakeReasons } from '../components/StudyPaper'
@@ -42,7 +43,15 @@ function ReadingProgress({page}:{page:Page}):JSX.Element {
       {page.type==='reading'&&<label className="small">Page <input className="input input-sm" style={{width:'6em'}} aria-label={'Current page of '+row.name} type="number" min="0" max={row.target} value={row.done} onChange={e=>{const n=e.target.valueAsNumber;if(Number.isFinite(n))update(row.id,r=>{r.done=Math.min(r.target,Math.max(0,n))})}}/></label>}
       {row.target>1 && <button className="btn btn-sm" data-item-action="Add one" disabled={row.done>=row.target} onClick={()=>update(row.id,r=>{r.done=Math.min(r.target,r.done+1)})}>+1</button>}
       <Button small kind="ghost" icon="edit" title={'Edit '+row.name} onClick={()=>{setEditing(row.id);setName(row.name);setQuantity(String(row.target));setUnit(row.unit)}}/>
-      <Button small kind="ghost" icon="trash" title={'Remove '+row.name} onClick={()=>{updatePage(page.id,p=>{p.entries=p.entries?.filter(r=>r.id!==row.id)});if(editing===row.id)clear()}}/>
+      <Button small kind="ghost" icon="trash" title={'Remove '+row.name} onClick={() => confirmAction({
+          title: 'Delete list entry?',
+          message: 'Remove "' + row.name + '" and its details from this list?',
+          action: 'Delete entry',
+          confirm: () => {
+            updatePage(page.id, p => { p.entries = p.entries?.filter(r => r.id !== row.id) })
+            if (editing === row.id) clear()
+          }
+        })}/>
     </div>)}
   </section>
 }
@@ -136,7 +145,15 @@ export function StudyDeck({page}: {page:Page}): JSX.Element {
         <button className="btn btn-sm" disabled={!paste.trim()||paste.trim().split(/\r?\n/).some(s=>s.split('\t').length!==2||s.split('\t').some(v=>!v.trim()))}>Import cards</button></form></details>
       {cards.map(c=><div className="list-entry" key={c.id}><span className="grow">{c.question}</span>
         <Button small kind="ghost" icon="edit" title="Edit card" onClick={()=>{setEdit(c.id);setFront(c.question);setBack(c.answer);setDiagram(c.diagram);setMasks(c.masks || [])}}/>
-        <Button small kind="ghost" icon="trash" title="Remove card" onClick={()=>{updatePage(page.id,p=>{p.cards=p.cards?.filter(x=>x.id!==c.id)});if(edit===c.id)clear()}}/></div>)}</>}
+        <Button small kind="ghost" icon="trash" title="Remove card" onClick={() => confirmAction({
+        title: 'Delete study card?',
+        message: 'Remove this card from the deck and future reviews?',
+        action: 'Delete card',
+        confirm: () => {
+          updatePage(page.id, p => { p.cards = p.cards?.filter(x => x.id !== c.id) })
+          if (edit === c.id) clear()
+        }
+      })}/></div>)}</>}
   </section>
 }
 
@@ -166,5 +183,10 @@ export function WorkoutLog({page}:{page:Page}):JSX.Element {
  <label>Unit<select className="input" value={unit} onChange={e=>setUnit(e.target.value)}><option>kg</option><option>lb</option></select></label>
  <button className="btn btn-primary btn-sm">Log workout</button></form>
  {last&&<small>Previous session · {last.date} · {last.sets} × {last.reps} at {last.weight} {last.unit}</small>}
- {log.map(w=><div className="list-entry" data-widget-item={w.exercise} key={w.id}><span className="grow"><strong>{w.exercise}</strong><br/>{w.date}{w.routine && ' · '+w.routine} · {w.sets} × {w.reps} · {w.weight} {w.unit}</span><Button small kind="ghost" icon="repeat" title="Repeat workout" onClick={()=>{setExercise(w.exercise);setSets(String(w.sets));setReps(String(w.reps));setWeight(String(w.weight));setUnit(w.unit);setRoutine(w.routine || '');setDate(today())}}/><Button small kind="ghost" icon="trash" title="Remove workout" onClick={()=>updatePage(page.id,p=>{p.workouts=p.workouts?.filter(x=>x.id!==w.id)})}/></div>)}</section>
+ {log.map(w=><div className="list-entry" data-widget-item={w.exercise} key={w.id}><span className="grow"><strong>{w.exercise}</strong><br/>{w.date}{w.routine && ' · '+w.routine} · {w.sets} × {w.reps} · {w.weight} {w.unit}</span><Button small kind="ghost" icon="repeat" title="Repeat workout" onClick={()=>{setExercise(w.exercise);setSets(String(w.sets));setReps(String(w.reps));setWeight(String(w.weight));setUnit(w.unit);setRoutine(w.routine || '');setDate(today())}}/><Button small kind="ghost" icon="trash" title="Remove workout" onClick={() => confirmAction({
+      title: 'Delete workout?',
+      message: 'Remove this ' + w.exercise + ' entry from the workout log?',
+      action: 'Delete workout',
+      confirm: () => updatePage(page.id, p => { p.workouts = p.workouts?.filter(x => x.id !== w.id) })
+    })}/></div>)}</section>
 }

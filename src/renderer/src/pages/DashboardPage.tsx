@@ -1,3 +1,5 @@
+import { confirmAction } from '../lib/confirmation'
+import { panelUsesNamedSource } from '../components/NamedSources'
 import { WidgetActionHost } from '../components/WidgetActionHost'
 import { PanelBody } from '../components/PanelBody'
 import { useEffect, useRef, useState } from 'react'
@@ -68,7 +70,9 @@ export function WidgetGallery({ onPick, extra }: { onPick: (type: WidgetType) =>
 export function initialConfig(type: WidgetType, d: import('../types').AppData, exclude?: string): Record<string, any> {
   const def = widgetDef(type)
   const config: Record<string, any> = { ...(def.config ?? {}) }
-  const live = Object.values(d.pages).filter((x) => !x.deletedAt && !x.rowOf && x.id !== exclude)
+  const live = Object.values(d.pages).filter((x) => !x.deletedAt && !x.rowOf && !x.template && x.id !== exclude)
+  if (type === 'tasks' || type === 'quickadd') config.pageId = live.find(p => p.type === 'tasks')?.id
+  if (type === 'tasks') config.filter = 'all'
   if (type === 'reading' || type === 'workout' || type === 'wishlist' || type === 'study' || type === 'list') config.pageId = live.find(p => p.type === type)?.id
   if (type === 'tracker') config.metricId = Object.values(d.metrics).find(m => live.some(p => p.id === m.pageId))?.id
   if (type === 'value' || type === 'progress') config.valueId = Object.values(d.values).sort((a, b) => a.order - b.order)[0]?.id ?? null
@@ -85,28 +89,46 @@ export function initialConfig(type: WidgetType, d: import('../types').AppData, e
 export const NEEDS_SETUP: WidgetType[] = ['reading','workout','list', 'study', 'tracker', 'wishlist', 'button', 'value', 'progress', 'database', 'countdown', 'page', 'text', 'image']
 
 function AddWidgetDialog({ pageId, onClose }: { pageId: string; onClose: () => void }): JSX.Element {
-  const cols = useData((d) => d.pages[pageId]?.view?.cols ?? 12)
-  const add = (type: WidgetType): void => {
+  const cols = useData(d => d.pages[pageId]?.view?.cols ?? 12)
+  const d = useData(data => data)
+  const [draft, setDraft] = useState<Widget | null>(null)
+  const makeDraft = (type: WidgetType): Widget => {
     const def = widgetDef(type)
-    const id = uid()
-    act((d) => {
-      const p = d.pages[pageId]
-      if (!p) return
-      p.widgets = p.widgets ?? []
-      const w = Math.min(def.w, cols)
-      const pos = freeSpot(p.widgets, w, def.h, cols)
-      p.widgets.push({ id, type, x: pos.x, y: pos.y, w, h: def.h, config: initialConfig(type, d, pageId), style: {} })
+    return {id:uid(),type,x:0,y:0,w:Math.min(def.w,cols),h:def.h,config:initialConfig(type,d,pageId),style:{}}
+  }
+  const add = (widget: Widget, configure = false): void => {
+    act(data => {
+      const page = data.pages[pageId]
+      if (!page || page.locked || page.deletedAt) return
+      const widgets = page.widgets ??= []
+      widgets.push({...widget,...freeSpot(widgets,widget.w,widget.h,cols)})
     })
     onClose()
-    if (NEEDS_SETUP.includes(type)) setTimeout(() => window.dispatchEvent(new CustomEvent('desk:panel-settings', { detail: id })), 50)
+    if (configure) setTimeout(() => window.dispatchEvent(new CustomEvent('desk:panel-settings', { detail: widget.id })), 50)
   }
+  const pick = (type: WidgetType): void => {
+    const widget = makeDraft(type)
+    if (panelUsesNamedSource(type)) setDraft(widget)
+    else add(widget, NEEDS_SETUP.includes(type))
+  }
+  const patch = (fn:(widget:AnyWidget)=>void):void => setDraft(current => {
+    if (!current) return null
+    const next = structuredClone(current)
+    fn(next)
+    return next
+  })
   return (
-    <Modal onClose={onClose} width={720}>
-      <div className="modal-head"><h3>Add a panel</h3></div>
-      <div className="modal-body"><WidgetGallery onPick={add} /></div>
+    <Modal onClose={onClose} width={720} title={draft ? widgetDef(draft.type).name : 'Add a panel'}>
+      <div className="modal-body">
+        {draft ? <WidgetConfigFields w={draft} selfPageId={pageId} set={(key,value) => patch(x => { x.config[key]=value })} patch={patch}/>
+          : <WidgetGallery onPick={pick}/>}
+      </div>
+      {draft && <div className="modal-foot"><Button onClick={() => setDraft(null)}>Back</Button><div className="spacer"/>
+        <Button kind="primary" onClick={() => add(draft)}>Add panel</Button></div>}
     </Modal>
   )
 }
+
 function WidgetSettings({ pageId, w, onClose }: { pageId: string; w: Widget; onClose: () => void }): JSX.Element {
   const [tab, setTab] = useState<'content' | 'style'>('content')
   const patch = (fn: (x: AnyWidget & { style?: Partial<WidgetStyle> }) => void, key?: string): void => patchWidget(pageId, w.id, fn as (x: Widget) => void, key)
@@ -126,7 +148,19 @@ function WidgetSettings({ pageId, w, onClose }: { pageId: string; w: Widget; onC
         )}
       </div>
       <div className="modal-foot">
-        <Button kind="ghost" icon="trash" onClick={() => { act((dd) => { const p = dd.pages[pageId]; if (p?.widgets) p.widgets = p.widgets.filter((x) => x.id !== w.id) }); toast('Panel removed', { undo: true }); onClose() }}>Remove</Button>
+        <Button kind="ghost" icon="trash" onClick={() => confirmAction({
+          title: 'Remove dashboard panel?',
+          message: 'This removes the panel and its custom settings from this dashboard.',
+          action: 'Remove panel',
+          confirm: () => {
+            act(d => {
+              const page = d.pages[pageId]
+              if (page?.widgets) page.widgets = page.widgets.filter(x => x.id !== w.id)
+            })
+            onClose()
+            toast('Panel removed', { undo: true })
+          }
+        })}>Remove</Button>
         {isDesktop && <Button kind="ghost" icon="monitor" onClick={() => { addDesktopWidget(w.type, { config: { ...w.config }, title: w.title, style: { ...(w.style ?? {}) } }); onClose() }}>Put on desktop</Button>}
         {tab === 'style' && Object.keys(w.style ?? {}).length > 0 && <Button kind="ghost" onClick={() => patch((x) => { x.style = {} })}>Reset style</Button>}
         <div className="spacer" />

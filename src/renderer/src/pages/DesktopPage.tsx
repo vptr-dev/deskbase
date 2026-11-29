@@ -1,10 +1,11 @@
+import { panelUsesNamedSource } from '../components/NamedSources'
 import { MIN_PANEL_WIDTH, MIN_PANEL_HEIGHT } from '../../../shared/panelBounds'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { PanelTemplates } from '../components/PanelTemplates'
 import { act, getData, useData } from '../store'
 import type { DeskWidget, PanelPlacement, WidgetStyle, WidgetType } from '../types'
 import { api, type DisplayInfo, isDesktop } from '../lib/api'
-import { activePanels, panelInWorkspace, addDeskSet, addDesktopWidget, addSpace, panelSize, patchDesk, runCommand, setDeskEditing, switchSpace, useDesk } from '../lib/desktop'
+import { activePanels, panelInWorkspace, DESK_SETS, addDeskSet, addDesktopWidget, addSpace, panelSize, patchDesk, runCommand, setDeskEditing, switchSpace, useDesk } from '../lib/desktop'
 import { fullStyle, surfaceMaterial, widgetClass, widgetVars } from '../lib/widgetStyle'
 import { WidgetBody, WIDGETS, widgetDef, widgetTitle } from '../components/Widgets'
 import { DeskLookPicker, StyleFields, TitleField, WidgetConfigFields, Field } from '../components/WidgetConfig'
@@ -335,7 +336,6 @@ function Inspector({ w, displays }: { w: DeskWidget; displays: DisplayInfo[] }):
 
 function removePanel(id: string): void {
   runCommand(id, 'remove')
-  if (useDesk.getState().selected === id) useDesk.setState({ selected: null })
 }
 
 function PanelRow({ w, open, displays }: { w: DeskWidget; open: boolean; displays: DisplayInfo[] }): JSX.Element {
@@ -392,6 +392,7 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
   const [tab, setTab] = useState<'content' | 'style'>('content')
   const [draft, setDraft] = useState<DeskWidget>(() => draftOf('tasks', 1))
   const [count, setCount] = useState(0)
+  const [addingSet, setAddingSet] = useState(false)
   const patch: Patch = (fn) => setDraft((d) => { const c: DeskWidget = JSON.parse(JSON.stringify(d)); fn(c); return c })
   const list = WIDGETS.filter((w) => w.type !== 'dashboard' && (cat === 'All' || w.group === cat) && (!q.trim() || (w.name + ' ' + w.desc).toLowerCase().includes(q.trim().toLowerCase())))
   const pick = (type: WidgetType): void => { setDraft(draftOf(type, scale)); setTab('content') }
@@ -411,19 +412,23 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
           {CATS.map((c) => (
             <button key={c.id} className={cat === c.id ? 'active' : ''} onClick={() => setCat(c.id)}>
               <Icon name={c.icon} size={14} /><span className="grow">{c.id}</span>
-              <span className="muted small">{c.id === 'Sets' ? 1 : WIDGETS.filter((w) => w.type !== 'dashboard' && (c.id === 'All' || w.group === c.id)).length}</span>
+              <span className="muted small">{c.id === 'Sets' ? DESK_SETS.length : WIDGETS.filter((w) => w.type !== 'dashboard' && (c.id === 'All' || w.group === c.id)).length}</span>
             </button>
           ))}
         </nav>
         <div className="add-panel-list">
-          {cat === 'Sets' ? (
-            <button className="widget-pick glass" onClick={() => { addDeskSet(); onClose() }}>
-              <span className="widget-pick-icon"><Icon name="layout" size={18} /></span>
-              <span className="strong">Desk set</span>
-              <span className="muted small">Clock, daylight, month, weather, system and four timers down the right side</span>
+          {cat === 'Sets' ? DESK_SETS.filter(set => (set.name + ' ' + set.description).toLowerCase().includes(q.trim().toLowerCase())).map(set => (
+            <button key={set.id} className="widget-pick glass" disabled={addingSet} onClick={async () => {
+              setAddingSet(true)
+              try { if (await addDeskSet(set.id, screen)) onClose() }
+              finally { setAddingSet(false) }
+            }}>
+              <span className="widget-pick-icon"><Icon name={set.icon} size={18} /></span>
+              <span className="strong">{set.name}</span>
+              <span className="muted small">{set.description}</span>
             </button>
-          ) : list.map((w) => (
-            <button key={w.type} className={`widget-pick glass ${draft.type === w.type ? 'active' : ''}`} onClick={() => pick(w.type)} onDoubleClick={() => { void add(draftOf(w.type, scale), true) }}>
+          )) : list.map((w) => (
+            <button key={w.type} className={`widget-pick glass ${draft.type === w.type ? 'active' : ''}`} onClick={() => pick(w.type)} onDoubleClick={panelUsesNamedSource(w.type) ? undefined : () => { void add(draftOf(w.type, scale), true) }}>
               <span className="widget-pick-icon"><Icon name={w.icon} size={18} /></span>
               <span className="strong">{w.name}</span>
               <span className="muted small">{w.desc}</span>
@@ -432,6 +437,13 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
           {cat !== 'Sets' && list.length === 0 && <div className="muted small add-panel-none">No panels match “{q}”.</div>}
         </div>
         <div className="add-panel-setup">
+          {cat === 'Sets' ? <div className="desk-set-details">
+            <h3>Desk sets</h3>
+            <p className="muted small">Choose a set to add its panels to the current workspace. Deskbase fits them around existing panels on the selected screen.</p>
+            {displays.length > 1 && <Field label="Screen"><Segmented small value={screen ?? -1} onChange={v => setScreen(v === -1 ? undefined : v)} options={[
+              { value: -1, label: 'Main' }, ...displays.filter(x => !x.primary).map(x => ({ value: x.id, label: String(displays.indexOf(x) + 1) }))
+            ]} /></Field>}
+          </div> : <>
           <Preview w={draft} st={fullStyle(base, draft.style, surfaceMaterial(look, true))} patch={patch} max={320} />
           <div className="row between gap-sm">
             <span className="strong">{def.name}</span>
@@ -454,6 +466,7 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
             <Button small kind="ghost" icon="plus" onClick={() => { void add(draft, false) }}>Add another</Button>
             <Button small kind="primary" icon="check" onClick={() => { void add(draft, true) }}>Add to desktop</Button>
           </div>
+          </>}
         </div>
       </div>
     </Modal>

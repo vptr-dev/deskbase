@@ -1,3 +1,4 @@
+import { availablePageTitle } from './pageNames'
 import type { AiAction, AssistantPanelEdit } from '../../../shared/ai-core'
 import { WIDGETS, widgetDef } from '../components/Widgets'
 import { initialConfig } from '../pages/DashboardPage'
@@ -228,7 +229,7 @@ export function insertAssistantTool(action:Extract<AiAction,{type:'add_tool'}>):
   const source=link || newPage(kind,typeof action.title==='string'?action.title.trim().slice(0,120)||undefined:undefined,doc.id)
   act(d=>{
     const page=d.pages[doc.id]
-    if(!link){d.pages[source.id]=source;page.children.push(source.id)}
+    if(!link){source.title=availablePageTitle(d.pages,source);d.pages[source.id]=source;page.children.push(source.id)}
     const last=page.blocks.at(-1)
     const block={id:uid(),type:kind==='database'?'database' as const:'tool' as const,ref:source.id,text:''}
     page.blocks.splice(last?.type==='p'&&!last.text?page.blocks.length-1:page.blocks.length,0,block)

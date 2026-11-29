@@ -1,3 +1,5 @@
+import { confirmAction } from '../lib/confirmation'
+import { PagePicker } from '../components/Blocks'
 import { useEffect, useState } from 'react'
 import { act, getData, openPage, toast, useData } from '../store'
 import type { Connection, ConnectionKind } from '../types'
@@ -7,8 +9,8 @@ import { MAIL_PRESETS, mailPreset, repoOf } from '../../../shared/feeds'
 import { api, isDesktop } from '../lib/api'
 import { CONN_COLORS, CONN_INFO, addConnection, loadFeed, notionPagesOf, useCalendarEvents, patchConnection, removeConnection, setSecret, useFeed, useFeeds } from '../lib/connections'
 import { refreshFromNotion, syncFromNotionApi } from '../lib/importer'
-import { timeAgo } from '../lib/util'
-import { Button, ColorDots, ConfirmButton, Toggle } from '../components/ui'
+import { timeAgo, uid } from '../lib/util'
+import { Button, ColorDots, Modal, Toggle } from '../components/ui'
 import { Glyph, Icon } from '../components/Icon'
 import { EventRow, FeedRow } from '../components/PanelKit5'
 
@@ -189,6 +191,25 @@ function MailFields({ c }: { c: Connection }): JSX.Element {
 }
 
 function ConnCard({ c, open, onToggle }: { c: Connection; open: boolean; onToggle: () => void }): JSX.Element {
+  const [choosingPage, setChoosingPage] = useState(false)
+  const insertInPage = (id: string): void => {
+    const page = getData().pages[id]
+    if (!page || page.deletedAt || page.locked) {
+      toast('Choose an unlocked page.', { kind: 'error' })
+      return
+    }
+    act(d => {
+      const target = d.pages[id]
+      const block = { id: uid(), type: 'connection' as const, text: '', connectionId: c.id }
+      const last = target.blocks.at(-1)
+      if (last?.type === 'p' && !last.text) target.blocks.splice(target.blocks.length - 1, 0, block)
+      else target.blocks.push(block, { id: uid(), type: 'p', text: '' })
+      target.updatedAt = Date.now()
+    })
+    setChoosingPage(false)
+    openPage(id)
+    toast('Connection added to page', { undo: true })
+  }
   const { result, busy } = useFeed(c.id)
   const notionCount = useData((d) => (c.kind === 'notion' ? notionPagesOf(d, c.id).length : 0))
   const [url, setUrl] = useState(c.url)
@@ -250,11 +271,22 @@ function ConnCard({ c, open, onToggle }: { c: Connection; open: boolean; onToggl
           {c.kind !== 'notion' && <Field label="Color"><ColorDots value={c.color} colors={CONN_COLORS} onChange={(v) => patchConnection(c.id, (x) => { x.color = v })} /></Field>}
           <Field label="On" sub={c.off ? 'Paused: not checked and not shown' : undefined}><Toggle checked={!c.off} onChange={(v) => patchConnection(c.id, (x) => { if (v) delete x.off; else x.off = true })} /></Field>
           {c.kind === 'notion' ? <NotionPages c={c} /> : !c.off && <Preview c={c} />}
-          <div className="row end mt-sm">{isService(c.kind) && <Button small icon="plus" onClick={async () => {
+          <div className="row end mt-sm wrap">
+            <Button small icon="plus" onClick={() => setChoosingPage(true)}>Add to a page</Button>
+            {isService(c.kind) && <Button small icon="plus" onClick={async () => {
             if (!isService(c.kind)) return
             try { await addDesktopWidget(c.kind, { config: { conn: c.id, count: 8, summary: true } }); toast('Desktop panel added') }
             catch { toast('Could not add this panel', { kind: 'error' }) }
-          }}>Add desktop panel</Button>}<ConfirmButton label="Remove connection" confirmLabel="Remove" onConfirm={() => removeConnection(c.id)} /></div>
+          }}>Add desktop panel</Button>}<Button small kind="ghost" icon="trash" onClick={() => confirmAction({
+              title: 'Remove connection?',
+              message: 'This removes "' + (c.name || info.name) + '". This clears its saved sign-in. Linked panels will stop receiving updates.',
+              action: 'Remove connection',
+              confirm: () => removeConnection(c.id)
+            })}>Remove connection</Button>
+          </div>
+          {choosingPage && <Modal title="Add connection to a page" width={420} onClose={() => setChoosingPage(false)}>
+            <PagePicker only="doc" onPick={insertInPage} />
+          </Modal>}
         </div>
       )}
     </div>

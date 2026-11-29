@@ -26,7 +26,7 @@ export function initUpdater(w: BrowserWindow): void {
     return
   }
   autoUpdater.autoDownload = true
-  autoUpdater.autoInstallOnAppQuit = true
+  autoUpdater.autoInstallOnAppQuit = false
   autoUpdater.on('checking-for-update', () => send({ state: 'checking' }))
   autoUpdater.on('update-not-available', () => send({ state: 'none' }))
   autoUpdater.on('update-available', (i) => send({ state: 'available', version: i.version }))
@@ -43,6 +43,7 @@ let timer: NodeJS.Timeout | null = null
 
 export async function checkForUpdates(): Promise<void> {
   if (!app.isPackaged) return send({ state: 'dev' })
+  if (['checking', 'available', 'downloading', 'ready'].includes(status.state)) return
   // keep checking while the app stays open, so a long-running window still gets new releases
   if (!timer) timer = setInterval(() => { if (status.state !== 'ready' && status.state !== 'downloading') checkForUpdates() }, 3 * 60 * 60 * 1000)
   try {

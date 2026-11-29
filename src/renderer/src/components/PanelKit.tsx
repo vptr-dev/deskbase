@@ -523,17 +523,27 @@ export function MonthWidget({ cfg }: { cfg: Cfg }): JSX.Element {
   const pages = useWidgetData((d) => d.pages)
   const use24h = useWidgetData((d) => d.settings.use24h)
   const t = today()
-  const ym = t.slice(0, 7)
+  const look: 'grid' | 'strip' | 'big' = cfg.look ?? 'grid'
+  const [selected, select] = useState<string | null>(null)
+  const [month, setMonth] = useState<string | null>(null)
+  const picked = look === 'big' ? t : selected ?? t
+  const ym = (look === 'grid' ? month ?? t : t).slice(0, 7)
   const start = weekStartOf(`${ym}-01`, weekStart)
   const days = Array.from({ length: 42 }, (_, i) => addDays(start, i))
   const open = Object.values(tasks).filter((x) => !x.done && !x.archived && x.due && pages[x.pageId] && !pages[x.pageId].deletedAt)
   const due = new Set(open.map((x) => x.due))
   const [y, m] = ym.split('-').map(Number)
-  const todays = open.filter((x) => x.due === t).sort((a, b) => (a.time ?? '99').localeCompare(b.time ?? '99'))
-  const events = useCalendarEvents()
+  const dueOnDay = open.filter((x) => x.due === picked).sort((a, b) => (a.time ?? '99').localeCompare(b.time ?? '99'))
+  const events = useCalendarEvents(cfg.calendarFeeds)
   const evDays = new Set(cfg.events === false ? [] : Object.keys(eventsByDay(events)))
-  const todayEvents = cfg.events === false ? [] : events.filter((e) => e.start <= t && (e.end ?? e.start) >= t)
-  const look: 'grid' | 'strip' | 'big' = cfg.look ?? 'grid'
+  const eventsOnDay = cfg.events === false ? [] : events.filter(e => e.start <= picked && (e.end ?? e.start) >= picked)
+  const shiftMonth = (by: number): void => {
+    const next = new Date(y, m - 1 + by, 1)
+    const day = next.getFullYear() + '-' + pad(next.getMonth() + 1) + '-01'
+    setMonth(day)
+    select(day)
+  }
+  const dateLabel = (date: string): string => parseDay(date).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
   const time = (s?: string | null): string => {
     if (!s) return ''
     if (use24h) return s
@@ -542,10 +552,10 @@ export function MonthWidget({ cfg }: { cfg: Cfg }): JSX.Element {
   }
   const list = cfg.list !== false && (
     <div className="pk-month-list">
-      <div className="pk-month-today">Today</div>
-      {todayEvents.slice(0, 4).map((e) => <div key={e.id + e.conn} className="pk-month-item ev"><span className="pk-month-time">{e.allDay ? '' : time(e.time)}</span><i style={{ background: e.color }} /><span className="ellipsis">{e.title}</span></div>)}
-      {todays.length || todayEvents.length
-        ? todays.slice(0, 8).map((x) => <button key={x.id} className="pk-month-item" onClick={() => openPage(x.pageId)}>{x.time && <span className="pk-month-time">{time(x.time)}</span>}<span className="ellipsis">{x.title}</span></button>)
+      <div className="pk-month-today">{picked === t ? "Today" : dateLabel(picked)}</div>
+      {eventsOnDay.slice(0, 4).map((e) => <div key={e.id + e.conn} className="pk-month-item ev"><span className="pk-month-time">{e.allDay ? '' : time(e.time)}</span><i style={{ background: e.color }} /><span className="ellipsis">{e.title}</span></div>)}
+      {dueOnDay.length || eventsOnDay.length
+        ? dueOnDay.slice(0, 8).map((x) => <button key={x.id} className="pk-month-item" onClick={() => openPage(x.pageId)}>{x.time && <span className="pk-month-time">{time(x.time)}</span>}<span className="ellipsis">{x.title}</span></button>)
         : <span className="pk-month-none">Nothing due</span>}
     </div>
   )
@@ -557,7 +567,7 @@ export function MonthWidget({ cfg }: { cfg: Cfg }): JSX.Element {
       <div className="pk pk-month look-strip">
         {cfg.title !== false && <div className="pk-month-name">{MONTHS_LONG[m - 1]} {cfg.year ? y : ''}</div>}
         <div className="pk-strip" style={{ gridTemplateColumns: `repeat(${n}, 1fr)` }}>
-          {strip.map((k) => { const d = parseDay(k); return <span key={k} className={`pk-strip-day ${mark(k)}`}><em>{DAYS_SHORT[d.getDay()].slice(0, 2)}</em><b>{d.getDate()}</b><i /></span> })}
+          {strip.map((k) => { const d = parseDay(k); return <button key={k} className={'pk-strip-day ' + mark(k)} aria-label={dateLabel(k)} aria-pressed={k === picked} onClick={() => select(k)}><em>{DAYS_SHORT[d.getDay()].slice(0, 2)}</em><b>{d.getDate()}</b><i /></button> })}
         </div>
         {list}
       </div>
@@ -585,10 +595,14 @@ export function MonthWidget({ cfg }: { cfg: Cfg }): JSX.Element {
     <div className={`pk pk-month ${cfg.list === false ? '' : 'with-list'}`}>
       {list}
       <div className="pk-month-cal">
-        {cfg.title !== false && <div className="pk-month-name">{MONTHS_LONG[m - 1]} {cfg.year ? y : ''}</div>}
+        {cfg.title !== false && <div className="pk-month-nav">
+          <button type="button" className="icon-btn" aria-label="Previous calendar month" onClick={() => shiftMonth(-1)}><Icon name="left" size={12} /></button>
+          <button type="button" className="pk-month-name" title="Back to today" onClick={() => { setMonth(null); select(null) }}>{MONTHS_LONG[m - 1]} {cfg.year || ym !== t.slice(0, 7) ? y : ''}</button>
+          <button type="button" className="icon-btn" aria-label="Next calendar month" onClick={() => shiftMonth(1)}><Icon name="right" size={12} /></button>
+        </div>}
         <div className="pk-month-grid">
           {Array.from({ length: 7 }, (_, i) => <span key={i} className="pk-month-dow">{DAYS_SHORT[(i + weekStart) % 7].slice(0, 1)}</span>)}
-          {days.map((k) => <span key={k} className={`pk-month-day ${k.slice(0, 7) !== ym ? 'other' : ''} ${mark(k)}`}>{parseDay(k).getDate()}</span>)}
+          {days.map(k => <button type="button" key={k} className={'pk-month-day ' + (k.slice(0, 7) === ym ? '' : 'other ') + mark(k)} aria-label={dateLabel(k)} aria-pressed={k === picked} onClick={() => select(k)}>{parseDay(k).getDate()}</button>)}
         </div>
       </div>
     </div>

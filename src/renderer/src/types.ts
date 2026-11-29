@@ -22,6 +22,8 @@ export type PageType =
   | 'dashboard'
 
 export type BlockType =
+  | 'panel'
+  | 'connection'
   | 'studio'
   | 'p'
   | 'h1'
@@ -63,6 +65,9 @@ export interface Block {
   id: string
   type: BlockType
   text: string
+  connectionId?: string
+  panelType?: WidgetType
+  panelConfig?: Record<string, any>
   widgetSource?: { page: string | null; id: string }
   checked?: boolean
   open?: boolean

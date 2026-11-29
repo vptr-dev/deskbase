@@ -1,3 +1,4 @@
+import { confirmAction } from '../lib/confirmation'
 import { useMemo, useRef, useState } from 'react'
 import { act, getData, openPage, useData } from '../store'
 import type { DbFilter, DbProp, DbSchema, DbView, Page, PropType } from '../types'
@@ -343,7 +344,10 @@ function TableView({ dbId, db, view, rows }: { dbId: string; db: DbSchema; view:
       {live.length > 0 && (
         <div className="bulk-bar glass-strong">
           <span className="bulk-count">{live.length} selected</span>
-          <Button small icon="trash" onClick={() => { deleteRows(live); setSel([]); if(useRoutineSelection.getState().item?.pageId===dbId)selectRoutineItem(null) }}>Delete</Button>
+          <Button small icon="trash" onClick={() => { deleteRows(live, () => {
+          setSel([])
+          if (useRoutineSelection.getState().item?.pageId === dbId) selectRoutineItem(null)
+        }) }}>Delete</Button>
           <button className="icon-btn" title="Clear selection" onClick={() => {setSel([]); if(useRoutineSelection.getState().item?.pageId===dbId)selectRoutineItem(null)}}><Icon name="x" size={14} /></button>
         </div>
       )}
@@ -696,7 +700,12 @@ export function DatabaseView({ dbId, viewId, embedded }: { dbId: string; viewId?
     }) })),
     { divider: true, label: '' },
     { label: 'Duplicate view', icon: 'copy', onClick: () => updateDb(dbId, (s) => { const i = s.views.findIndex((x) => x.id === v.id); s.views.splice(i + 1, 0, { ...structuredClone(v), id: uid(), name: v.name + ' copy' }) }) },
-    { label: 'Delete view', icon: 'trash', danger: true, disabled: db.views.length < 2, onClick: () => updateDb(dbId, (s) => { s.views = s.views.filter((x) => x.id !== v.id) }) }
+    { label: 'Delete view', icon: 'trash', danger: true, disabled: db.views.length < 2, onClick: () => confirmAction({
+        title: 'Delete database view?',
+        message: 'This removes the view and its saved layout and filters. The database rows stay in place.',
+        action: 'Delete view',
+        confirm: () => updateDb(dbId, s => { if (s.views.length > 1) s.views = s.views.filter(x => x.id !== v.id) })
+      }) }
   ]
   const groupable = db.props.filter((p) => p.type === 'select' || p.type === 'status')
   const dates = db.props.filter((p) => p.type === 'date')

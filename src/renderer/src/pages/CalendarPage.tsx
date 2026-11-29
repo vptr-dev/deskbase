@@ -1,3 +1,4 @@
+import { CalendarSources, isCalendarSource } from '../components/CalendarSources'
 import { conflictingEvents, freeRanges, locationTravel, minuteOf, sourceTime, timetableWeek, timeLabel } from '../lib/calendarPlanning'
 import { calendarOptions, CalendarPreferences, type CalendarOptions } from './CalendarPreferences'
 import { useEffect, useMemo, useState } from 'react'
@@ -6,7 +7,7 @@ import { addTask, useData, getData, updateTask, updatePage } from '../store'
 import type { Task } from '../types'
 import { DAYS_SHORT, MONTHS_LONG, addDays, dayKey, friendlyDay, longDate, parseDay, plural, today, weekStartOf } from '../lib/util'
 import { habitDoneOn } from '../lib/habits'
-import { Button, Empty, Segmented } from '../components/ui'
+import { Button, Empty, Segmented, SourceSelect } from '../components/ui'
 import { QuickAdd, TaskRow, useTaskDrawer } from '../components/TaskItems'
 import { MOODS } from './JournalPage'
 import { type CalEvent, eventsByDay, useCalendarEvents } from '../lib/connections'
@@ -46,14 +47,13 @@ function Agenda({ byDay, evBy, onOpen, days, onDays }: { days: number; onDays: (
 
 export function CalendarPage({ pageId }: { pageId: string }): JSX.Element {
   const pages=useData(d=>d.pages)
-  const connections=useData(d=>d.connections)
   const feeds:string[]|undefined=pages[pageId]?.view?.calendarFeeds
   const sources:string[]|undefined=pages[pageId]?.view?.sourceIds
   const [meetingLength,setMeetingLength]=useState(30)
   const [meetingPicked,setMeetingPicked]=useState<string[]>([])
   const [copied,setCopied]=useState(false)
   const [destination,setDestination]=useState('')
-  const planners = Object.values(pages).filter(p=>!p.deletedAt && ['calendar','tasks','board','project'].includes(p.type) && (!sources || sources.includes(p.id)))
+  const planners = Object.values(pages).filter(p => isCalendarSource(p) && (!sources || sources.includes(p.id)))
   const target = planners.some(p=>p.id===destination) ? destination : planners.find(p=>p.id===pageId)?.id || planners[0]?.id
 
   const tasks = useData((d) => d.tasks)
@@ -100,10 +100,10 @@ export function CalendarPage({ pageId }: { pageId: string }): JSX.Element {
   const byDay = useMemo(() => {
     const m: Record<string, Task[]> = {}
     for (const t of Object.values(tasks)) {
-      if ((!sources||sources.includes(t.pageId)) && t.due && !t.archived && (options.completed || !t.done) && options.weekdays.includes(parseDay(t.due).getDay())) (m[t.due] ??= []).push(t)
+      if (pages[t.pageId] && isCalendarSource(pages[t.pageId]) && (!sources || sources.includes(t.pageId)) && t.due && !t.archived && (options.completed || !t.done) && options.weekdays.includes(parseDay(t.due).getDay())) (m[t.due] ??= []).push(t)
     }
     return m
-  }, [tasks, options,sources])
+  }, [tasks, options, sources, pages])
   const window={start:minuteOf(options.dayStart) ?? 540,end:minuteOf(options.dayEnd) ?? 1020}
   const travel=locationTravel(options.travelByLocation)
   function capacity(day:string):boolean {
@@ -160,15 +160,9 @@ export function CalendarPage({ pageId }: { pageId: string }): JSX.Element {
           </div>
         })}
       </details>}
-      <details><summary>Calendars and planners</summary>{Object.values(pages).filter(p=>!p.deletedAt&&['calendar','tasks','board','project'].includes(p.type)).map(p=><label key={p.id} className="row gap-sm"><input type="checkbox" checked={!sources||sources.includes(p.id)} onChange={e=>{const current=sources??Object.values(pages).filter(x=>!x.deletedAt&&['calendar','tasks','board','project'].includes(x.type)).map(x=>x.id);updatePage(pageId,x=>{x.view={...x.view,sourceIds:e.target.checked?[...current,p.id]:current.filter(id=>id!==p.id)}})}}/>{p.title}</label>)}</details>
-      {connections.some(c=>c.kind==='calendar'&&!c.off) && <details><summary>Connected calendars</summary>
-        {connections.filter(c=>c.kind==='calendar'&&!c.off).map(c=><label key={c.id} className="row gap-xs">
-          <input type="checkbox" checked={!feeds || feeds.includes(c.id)} onChange={e=>{
-            const ids=feeds ?? connections.filter(x=>x.kind==='calendar'&&!x.off).map(x=>x.id)
-            updatePage(pageId,p=>{p.view={...p.view,calendarFeeds:e.target.checked?[...ids,c.id]:ids.filter(id=>id!==c.id)}})
-          }}/>{c.name || 'Calendar'}
-        </label>)}
-      </details>}
+      <CalendarSources local={sources} feeds={feeds}
+        setLocal={ids => updatePage(pageId, p => { p.view = { ...p.view, sourceIds: ids } })}
+        setFeeds={ids => updatePage(pageId, p => { p.view = { ...p.view, calendarFeeds: ids } })} />
       {timetableWeek(cursor,options.timetableStart,options.timetablePattern) && <div className="calendar-week-cycle">
         {timetableWeek(cursor,options.timetableStart,options.timetablePattern)}
       </div>}
@@ -229,9 +223,11 @@ export function CalendarPage({ pageId }: { pageId: string }): JSX.Element {
             return <div key={e.conn+e.id} className="small muted">Travel before {e.title} · {duration} min</div>
           })}
           {!!evBy[selected]?.length && <CalendarEvents events={evBy[selected]} day={selected}/>}
-          {planners.length>1 && <label>Save new task in <select className="input input-sm" aria-label="Calendar task destination" value={target || ''} onChange={e=>setDestination(e.target.value)}>
-            {planners.map(p=><option key={p.id} value={p.id}>{p.title || 'Untitled'}</option>)}
-          </select></label>}
+          {planners.length > 1 && <div className="row gap-sm">
+            <span className="muted small">Save new task in</span>
+            <SourceSelect label="Calendar task destination" value={target || ''} onChange={setDestination}
+              options={planners.map(planner => ({ value: planner.id, label: planner.title || 'Untitled' }))} />
+          </div>}
           {target && <QuickAdd key={target+selected} pageId={target} defaults={{due:selected}} placeholder="Add task on this day" />}
           <details><summary>Unscheduled tasks</summary><div className="task-list">
             {Object.values(tasks).filter(t=>!t.done && !t.archived && !t.due && planners.some(p=>p.id===t.pageId)).map(t=><TaskRow key={t.id} task={t} showPage draggable onOpen={openTask}/>)}

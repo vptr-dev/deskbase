@@ -1,3 +1,4 @@
+import { confirmAction } from '../lib/confirmation'
 import { type ReactNode, useEffect, useState } from 'react'
 import { create } from 'zustand'
 import { act, openView, setSettings, toast, useData } from '../store'
@@ -6,7 +7,7 @@ import { ACCENTS, BACKDROPS, DEFAULT_LOOK, DEFAULT_WIDGET_STYLE, normalizeStyle,
 import { FONT_CHOICES, PRESETS, TEXT_TONES, exportTheme, parseTheme, type ThemePreset } from '../lib/look'
 import { api, isDesktop } from '../lib/api'
 import { pickImageData } from '../lib/image'
-import { Button, Checkbox, Menu, OptionalColor, Segmented, SideIndex, Toggle, useSectionIndex } from '../components/ui'
+import { Button, Checkbox, Menu, OptionalColor, PreferenceGroup, Segmented, SideIndex, Toggle, useSectionIndex } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { DeskLookPicker, Field, StyleFields } from '../components/WidgetConfig'
 import { fullStyle, widgetClass, widgetVars } from '../lib/widgetStyle'
@@ -123,8 +124,8 @@ export function openLook(place: 'app' | 'desktop', section?: string): void {
 
 const APP_INDEX = [
   { id: 'themes', label: 'Themes', icon: 'palette' }, { id: 'color', label: 'Color', icon: 'droplet' }, { id: 'surface', label: 'Surface', icon: 'layers' },
-  { id: 'background', label: 'Background', icon: 'image' }, { id: 'glass', label: 'Glass', icon: 'sliders-horizontal' }, { id: 'shape', label: 'Shape', icon: 'shapes' },
-  { id: 'text', label: 'Text', icon: 'type' }, { id: 'motion', label: 'Motion', icon: 'activity' }, { id: 'preview', label: 'Preview', icon: 'eye' }, { id: 'css', label: 'Custom CSS', icon: 'code' }
+  { id: 'background', label: 'Background', icon: 'image' }, { id: 'shape', label: 'Shape', icon: 'shapes' },
+  { id: 'text', label: 'Text', icon: 'type' }, { id: 'motion', label: 'Motion', icon: 'activity' }, { id: 'advanced', label: 'Advanced', icon: 'sliders-horizontal' }
 ]
 const DESK_INDEX = [
   { id: 'd-looks', label: 'Looks', icon: 'wand-sparkles' }, { id: 'd-background', label: 'Background', icon: 'layers' }, { id: 'd-edges', label: 'Edges', icon: 'shapes' },
@@ -181,9 +182,9 @@ function DesktopPlace(): JSX.Element {
       </div>
     </Section>
     <Section id="d-reset" title="Reset" icon="restore">
-      <Row label="Panel style" sub="Back to the default look"><Button small kind="ghost" icon="restore" onClick={() => act((d) => { d.desktop.style = { ...DEFAULT_WIDGET_STYLE } })}>Reset</Button></Row>
+      <Row label="Panel style" sub="Back to the default look"><Button small kind="ghost" icon="restore" onClick={() => confirmAction({ title: 'Reset the desktop panel style?', message: 'This restores the default shared look for your panels.', action: 'Reset style', confirm: () => act(d => { d.desktop.style = { ...DEFAULT_WIDGET_STYLE } }) })}>Reset</Button></Row>
       <Row label="Panels with their own style" sub={own ? `${own} panel${own === 1 ? '' : 's'} look different from the rest` : 'None'}>
-        <Button small kind="ghost" icon="layers" disabled={!own} onClick={() => act((d) => { for (const w of d.desktop.widgets) w.style = {} })}>Use this style for all</Button>
+        <Button small kind="ghost" icon="layers" disabled={!own} onClick={() => confirmAction({ title: 'Use the shared style for all panels?', message: 'This clears individual appearance overrides on all desktop panels.', action: 'Clear overrides', confirm: () => act(d => { for (const w of d.desktop.widgets) w.style = {} }) })}>Use this style for all</Button>
       </Row>
     </Section>
   </>
@@ -222,7 +223,7 @@ export function AppearancePage(): JSX.Element {
   }
 
   return (
-    <div className="page page-appearance">
+    <div className="page page-appearance preferences-page">
       <div className="page-header row between">
         <h1 className="page-title static">Appearance</h1>
         <Segmented value={place} onChange={(v) => useLookPlace.setState({ place: v, section: undefined })} options={[{ value: 'app', label: 'App' }, { value: 'desktop', label: 'Desktop panels' }]} />
@@ -244,7 +245,7 @@ export function AppearancePage(): JSX.Element {
               <section><strong>Library</strong><div className="preview-panel" style={{borderRadius:panelStyle.radius}}><small>Reading</small><span>Chapter notes</span></div>
                 <div className="preview-menu"><span>Open page</span><b>Pin to sidebar</b></div></section>
             </div><div className="row wrap gap-sm">
-              <label>Accent <input type="color" value={s.accent} onChange={e=>set(x=>{x.accent=e.target.value},'theme-accent')}/></label>
+              <label>Accent <input type="color" value={s.accent === 'windows' ? '#0a84ff' : s.accent} onChange={e=>set(x=>{x.accent=e.target.value},'theme-accent')}/></label>
               <label>Corners <input type="range" min="0" max="28" value={l.radius} onChange={e=>set(x=>{x.look.radius=Number(e.target.value)},'theme-radius')}/></label>
               <label>Spacing <select className="input input-sm" value={s.density} onChange={e=>set(x=>{x.density=e.target.value==='compact'?'compact':'comfortable'})}><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label>
               <label>Font <FontInput value={l.fontFamily} placeholder="Body font" onChange={v=>set(x=>{x.look.fontFamily=v},'theme-font')}/></label>
@@ -252,7 +253,12 @@ export function AppearancePage(): JSX.Element {
               <label>Blur <input type="range" min="0" max="60" value={l.blur} onChange={e=>set(x=>{x.look.blur=Number(e.target.value)},'theme-blur')}/></label>
             </div>            <form className="row wrap gap-sm" onSubmit={e=>{e.preventDefault();const name=themeName.trim();if(!name)return;const json=exportTheme(s);setSettings(x=>{x.savedThemes=[...(x.savedThemes??[]).filter(t=>t.name!==name),{name,json,...(includePanels?{panels:{...panelStyle}}:{})}]});setThemeName('')}}><label className="row gap-xs"><input type="checkbox" checked={includePanels} onChange={e=>setIncludePanels(e.target.checked)}/>Include desktop panel style</label><input className="input input-sm" aria-label="Custom theme name" placeholder="Theme name" value={themeName} onChange={e=>setThemeName(e.target.value)}/><button className="btn btn-sm" disabled={!themeName.trim()}>{s.savedThemes?.some(t=>t.name===themeName.trim())?'Update theme':'Save theme'}</button></form>
             </div>}
-            <div className="row wrap gap-sm">{(s.savedThemes??[]).map(t=><span key={t.name}><button className="btn btn-sm" onClick={()=>{const settings=parseTheme(t.json);if(settings){setThemeName(t.name);setIncludePanels(!!t.panels);act(d=>{Object.assign(d.settings,settings);d.settings.look=normalizeLook(settings.look);d.settings.look.preset='custom';if(t.panels)d.desktop.style=normalizeStyle(t.panels)})}}}>{t.name}</button><button className="icon-btn" aria-label={'Remove theme '+t.name} onClick={()=>setSettings(x=>{x.savedThemes=x.savedThemes?.filter(theme=>theme.name!==t.name)})}>×</button></span>)}</div>
+            <div className="row wrap gap-sm">{(s.savedThemes??[]).map(t=><span key={t.name}><button className="btn btn-sm" onClick={()=>{const settings=parseTheme(t.json);if(settings){setThemeName(t.name);setIncludePanels(!!t.panels);act(d=>{Object.assign(d.settings,settings);d.settings.look=normalizeLook(settings.look);d.settings.look.preset='custom';if(t.panels)d.desktop.style=normalizeStyle(t.panels)})}}}>{t.name}</button><button className="icon-btn" aria-label={'Remove theme '+t.name} onClick={() => confirmAction({
+                title: 'Delete saved theme?',
+                message: 'Remove "' + t.name + '" from your theme presets?',
+                action: 'Delete theme',
+                confirm: () => setSettings(x => { x.savedThemes = x.savedThemes?.filter(theme => theme.name !== t.name) })
+              })}>×</button></span>)}</div>
           </Section>
 
           <Section id="color" title="Color" icon="droplet">
@@ -260,18 +266,30 @@ export function AppearancePage(): JSX.Element {
             <Row label="Accent">
               <div className="color-dots">
                 {ACCENTS.map((a) => <button key={a.value} title={a.name} className={`color-dot ${s.accent === a.value ? 'active' : ''}`} style={{ background: a.value }} onClick={() => set((x) => { x.accent = a.value })} />)}
-                <label className="color-dot custom" title="Custom accent" style={!ACCENTS.some((a) => a.value === s.accent) ? { background: s.accent } : undefined}>
+                <label className="color-dot custom" title="Custom accent" style={s.accent !== 'windows' && !ACCENTS.some((a) => a.value === s.accent) ? { background: s.accent } : undefined}>
                   <Icon name="palette" size={12} />
-                  <input type="color" value={s.accent} onChange={(e) => { const v = e.target.value; set((x) => { x.accent = v }, 'accent') }} />
+                  <input type="color" value={s.accent === 'windows' ? '#0a84ff' : s.accent} onChange={(e) => { const v = e.target.value; set((x) => { x.accent = v }, 'accent') }} />
                 </label>
               </div>
+              <button className={'btn btn-sm windows-accent' + (s.accent === 'windows' ? ' active' : '')} aria-pressed={s.accent === 'windows'} onClick={() => set(x => { x.accent = 'windows' })}><span className="windows-accent-swatch" />Windows accent</button>
             </Row>
           </Section>
 
           <Section id="surface" title="Surface" icon="layers">
             <SurfacePick value={l.surface} onChange={(v) => setLook({ surface: v, ...((v==='blur'||v==='frosted')&&!l.blur?{blur:28}:{}) })} />
+            <PreferenceGroup label="Borders">
             <Row label="Borders" sub="Edges of the app window and its cards"><Slider value={l.border} min={0} max={100} unit="%" onChange={(v) => setLook({ border: v }, 'border')} /></Row>
             <Row label="Border width"><Segmented small value={l.borderWidth} onChange={(v) => setLook({ borderWidth: v })} options={[{ value: 0, label: 'None' }, { value: 1, label: 'Thin' }, { value: 1.5, label: 'Medium' }, { value: 2, label: 'Thick' }]} /></Row>
+            </PreferenceGroup>
+          <PreferenceGroup label="Glass effects" description="Opacity, blur, highlights and shadow">
+            <Row label="Opacity"><Slider value={s.glassStrength} min={10} max={100} unit="%" onChange={(v) => set((x) => { x.glassStrength = v }, 'glass')} /></Row>
+            {blurs && <>
+              <Row label="Blur"><Slider value={l.blur} min={0} max={80} unit="px" onChange={(v) => setLook({ blur: v }, 'blur')} /></Row>
+              <Row label="Color through glass"><Slider value={l.saturation} min={100} max={220} unit="%" onChange={(v) => setLook({ saturation: v }, 'sat')} /></Row>
+            </>}
+            <Row label="Top highlight"><Slider value={l.shine} min={0} max={100} unit="%" onChange={(v) => setLook({ shine: v }, 'shine')} /></Row>
+            <Row label="Shadow depth"><Slider value={l.shadow} min={0} max={100} unit="%" onChange={(v) => setLook({ shadow: v }, 'shadow')} /></Row>
+          </PreferenceGroup>
           </Section>
 
           <Section id="background" title="Background" icon="image">
@@ -320,15 +338,7 @@ export function AppearancePage(): JSX.Element {
             </>}
           </Section>
 
-          <Section id="glass" title="Glass" icon="sliders-horizontal">
-            <Row label="Opacity"><Slider value={s.glassStrength} min={10} max={100} unit="%" onChange={(v) => set((x) => { x.glassStrength = v }, 'glass')} /></Row>
-            {blurs && <>
-              <Row label="Blur"><Slider value={l.blur} min={0} max={80} unit="px" onChange={(v) => setLook({ blur: v }, 'blur')} /></Row>
-              <Row label="Color through glass"><Slider value={l.saturation} min={100} max={220} unit="%" onChange={(v) => setLook({ saturation: v }, 'sat')} /></Row>
-            </>}
-            <Row label="Top highlight"><Slider value={l.shine} min={0} max={100} unit="%" onChange={(v) => setLook({ shine: v }, 'shine')} /></Row>
-            <Row label="Shadow depth"><Slider value={l.shadow} min={0} max={100} unit="%" onChange={(v) => setLook({ shadow: v }, 'shadow')} /></Row>
-          </Section>
+
 
           <Section id="shape" title="Shape" icon="shapes">
             <Row label="Corner roundness"><Slider value={l.radius} min={0} max={32} unit="px" onChange={(v) => setLook({ radius: v }, 'radius')} /></Row>
@@ -338,12 +348,14 @@ export function AppearancePage(): JSX.Element {
 
           <Section id="text" title="Text" icon="type">
             <Row label="Font"><Segmented small value={s.font} onChange={(v) => set((x) => { x.font = v })} options={[{ value: 'system', label: 'Default' }, { value: 'serif', label: 'Serif' }, { value: 'mono', label: 'Mono' }]} /></Row>
+            <Row label="Text size"><Slider value={s.fontSize} min={12} max={18} unit="px" onChange={(v) => set((x) => { x.fontSize = v }, 'fs')} /></Row>
+            <PreferenceGroup label="Typography">
             <Row label="Custom font" sub="Any font installed on this PC"><FontInput value={l.fontFamily} placeholder="Body font" onChange={(v) => setLook({ fontFamily: v }, 'ff')} /></Row>
             <Row label="Heading font"><FontInput value={l.headingFamily} placeholder="Heading font" onChange={(v) => setLook({ headingFamily: v }, 'hf')} /></Row>
             <Row label="Heading weight"><Slider value={l.headingWeight} min={400} max={900} step={50} onChange={(v) => setLook({ headingWeight: v }, 'hw')} /></Row>
-            <Row label="Text size"><Slider value={s.fontSize} min={12} max={18} unit="px" onChange={(v) => set((x) => { x.fontSize = v }, 'fs')} /></Row>
             <Row label="Line height"><Slider value={l.lineHeight} min={1.2} max={2} step={0.05} onChange={(v) => setLook({ lineHeight: v }, 'lh')} /></Row>
             <Row label="Letter spacing"><Slider value={l.letterSpacing} min={-4} max={8} onChange={(v) => setLook({ letterSpacing: v }, 'ls')} /></Row>
+            </PreferenceGroup>
             <Row label="Text color">
               <div className="tone-row">
                 {TONE_NAMES.map(([id, name]) => {
@@ -364,11 +376,13 @@ export function AppearancePage(): JSX.Element {
                 </div>
               </Row>
             )}
+            <PreferenceGroup label="Sidebar colors and labels">
             <Row label="Sidebar icons"><OptionalColor label="Sidebar icon color" value={l.sidebarIconColor} onChange={sidebarIconColor => setLook({ sidebarIconColor }, 'sidebar-icons')} /></Row>
             <Row label="Pages subtitle"><input className="input input-sm" aria-label="Pages subtitle" maxLength={60}
               value={l.pagesSubtitle ?? ''} placeholder="Pages" onChange={e => setLook({ pagesSubtitle: e.target.value || undefined }, 'pages-subtitle')} /></Row>
-            <Row label="Sidebar subtitles" sub="Pages and Favorites"><OptionalColor label="Sidebar subtitle color" value={l.sidebarSubtitleColor} onChange={sidebarSubtitleColor => setLook({ sidebarSubtitleColor }, 'sidebar-subtitles')} /></Row>
+            <Row label="Sidebar subtitles" sub="Pages and Pinned"><OptionalColor label="Sidebar subtitle color" value={l.sidebarSubtitleColor} onChange={sidebarSubtitleColor => setLook({ sidebarSubtitleColor }, 'sidebar-subtitles')} /></Row>
             <Row label="Soft edges" sub="Softens the edges of letters"><Slider value={l.textSoft} min={0} max={100} unit="%" onChange={(v) => setLook({ textSoft: v }, 'tsoft')} /></Row>
+            </PreferenceGroup>
           </Section>
 
           <Section id="motion" title="Motion" icon="activity">
@@ -377,7 +391,8 @@ export function AppearancePage(): JSX.Element {
             <Row label="Reduce motion" sub="Overrides everything above"><Toggle checked={s.reduceMotion} onChange={(v) => set((x) => { x.reduceMotion = v })} /></Row>
           </Section>
 
-          <Section id="preview" title="Preview" icon="eye">
+          <Section id="advanced" title="Advanced" icon="sliders-horizontal">
+            <PreferenceGroup label="Appearance preview">
             <MenuContrastPreview/>
             <div className="look-specimen">
               <div className="specimen-card glass">
@@ -396,20 +411,26 @@ export function AppearancePage(): JSX.Element {
                 <div className="muted small">tasks done</div>
               </div>
             </div>
-          </Section>
-
-          <Section id="css" title="Custom CSS" icon="code" aside={<Button small kind="ghost" onClick={() => setLook({ customCss: '' })}>Clear</Button>}>
+            </PreferenceGroup>
+            <PreferenceGroup label="Custom CSS">
             <p className="muted small">For anything the settings don't cover. Applies to the app and the desktop panels (panels use the class <code>.dw</code>).</p>
             <textarea className="input input-area css-editor" spellCheck={false} rows={8} placeholder={'.sidebar { border-radius: 28px; }\n.dw .widget-title { letter-spacing: .1em; }'}
               value={cssDraft ?? l.customCss} onChange={(e) => setCssDraft(e.target.value)} />
             <div className="row gap-sm">
+              <Button small kind="ghost" disabled={!l.customCss} onClick={() => confirmAction({
+                title: 'Clear custom CSS?',
+                message: 'This removes the saved style overrides for the app and desktop panels.',
+                action: 'Clear CSS',
+                confirm: () => { setLook({ customCss: '' }); setCssDraft(null) }
+              })}>Clear</Button>
               <Button small kind="primary" disabled={cssDraft === null || cssDraft === l.customCss} onClick={() => { setLook({ customCss: cssDraft ?? '' }); setCssDraft(null) }}>Apply</Button>
               {cssDraft !== null && cssDraft !== l.customCss && <Button small kind="ghost" onClick={() => setCssDraft(null)}>Discard</Button>}
             </div>
+            </PreferenceGroup>
           </Section>
 
           <div className="row gap-sm look-foot">
-            <Button kind="ghost" icon="restore" onClick={() => applyPreset(PRESETS[0])}>Reset the app to the default look</Button>
+            <Button kind="ghost" icon="restore" onClick={() => confirmAction({ title: 'Reset app appearance?', message: 'This applies the default theme and replaces your current appearance settings.', action: 'Reset appearance', confirm: () => applyPreset(PRESETS[0]) })}>Reset the app to the default look</Button>
           </div>
           </>}
         </div>

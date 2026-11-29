@@ -13,7 +13,7 @@ const setFahrenheit = (f: boolean): void => setSettings((s) => { s.fahrenheit = 
 import type { DeskMaterial, Page, WidgetStyle } from '../types'
 import { STATS, type AnyWidget, flatBlocks, sectionNames, widgetTitle } from './Widgets'
 import { createValue } from './Values'
-import { Button, Segmented, Toggle } from './ui'
+import { Button, Segmented, SourceSelect, Toggle } from './ui'
 import { Icon } from './Icon'
 import { chartGroupable } from './DbChart'
 import { pickImageData } from '../lib/image'
@@ -31,20 +31,17 @@ export function Field({ label, children, sub }: { label: string; children: React
   )
 }
 
-function PagePicker({ value, onChange, pages, empty = 'Choose…' }: { value: string; onChange: (v: string | null) => void; pages: Page[]; empty?: string }): JSX.Element {
-  const d = useData((x) => x)
-  const label = (p: Page): string => {
-    const parts: string[] = []
-    let cur: Page | undefined = p
-    while (cur) { parts.unshift(cur.title || 'Untitled'); cur = cur.parentId ? d.pages[cur.parentId] : undefined }
-    return parts.join(' / ') + (p.source?.kind === 'notion' ? '  (Notion)' : '')
-  }
-  return (
-    <select className="input input-sm grow" value={value} onChange={(e) => onChange(e.target.value || null)}>
-      <option value="">{empty}</option>
-      {pages.map((p) => <option key={p.id} value={p.id}>{label(p)}</option>)}
-    </select>
-  )
+function PagePicker({ value, onChange, pages, empty = 'Choose a page', label = 'Page source' }: {
+  value: string; onChange: (v: string | null) => void; pages: Page[]; empty?: string; label?: string
+}): JSX.Element {
+  const all = useData(d => d.pages)
+  return <SourceSelect label={label} value={value} onChange={id => onChange(id || null)} options={[
+    {value:'',label:empty},
+    ...pages.filter(page => !page.template).sort((a,b) => a.title.localeCompare(b.title)).map(page => ({
+      value:page.id, label:page.title || 'Untitled',
+      detail:page.source?.kind === 'notion' ? 'Notion' : page.parentId && all[page.parentId]?.title !== page.title ? all[page.parentId]?.title : undefined
+    }))
+  ]}/>
 }
 
 /** Settings for what a widget shows. `patch` changes the widget, `set` one config key. */
@@ -110,10 +107,8 @@ export function WidgetConfigFields({ w, set, patch, selfPageId }: {
 
   const valuePicker = (
     <Field label="Value">
-      <select className="input input-sm" value={c.valueId ?? ''} onChange={(e) => set('valueId', e.target.value || null)}>
-        <option value="">Choose…</option>
-        {values.map((v) => <option key={v.id} value={v.id}>{v.name || 'Untitled'}</option>)}
-      </select>
+      <SourceSelect label="Value" value={c.valueId ?? ''} onChange={id => set('valueId', id || null)}
+        options={[{value:'',label:'Choose a value'},...values.map(v => ({value:v.id,label:v.name || 'Untitled'}))]}/>
       <Button small kind="ghost" icon="plus" onClick={() => { const id = createValue('New value'); set('valueId', id) }}>New value</Button>
     </Field>
   )
@@ -165,8 +160,12 @@ export function WidgetConfigFields({ w, set, patch, selfPageId }: {
       {w.type === 'button' && editButton(c, changes => patch(widget => { Object.assign(widget.config, changes) }))}
       {w.type === 'wishlist' && <Field label="Wishlist"><PagePicker value={c.pageId ?? ''} pages={live.filter(p => p.type === 'wishlist')} empty="First wishlist" onChange={v => set('pageId', v)} /></Field>}
       {w.type === 'tracker' && <>
-        <Field label="Tracker"><select className="input input-sm" value={c.metricId ?? ''} onChange={e => set('metricId', e.target.value)}>
-          <option value="">First tracker</option>{Object.values(d.metrics).filter(m => live.some(p => p.id === m.pageId)).map(m => <option value={m.id} key={m.id}>{m.name} ({d.pages[m.pageId].title})</option>)}</select></Field>
+        <Field label="Tracker"><SourceSelect label="Tracker" value={c.metricId ?? ''} onChange={id => set('metricId',id)} options={[
+          {value:'',label:'First tracker'},
+          ...Object.values(d.metrics).filter(m => live.some(p => p.id === m.pageId && !p.template)).map(m => ({
+            value:m.id,label:m.name,detail:d.pages[m.pageId]?.title !== m.name ? d.pages[m.pageId]?.title : undefined
+          }))
+        ]}/></Field>
         <Field label="Quick log amount"><input className="input input-sm" type="number" step="any" min="0.01" value={c.step ?? 1} onChange={e => { if (e.target.valueAsNumber > 0) set('step', e.target.valueAsNumber) }} /></Field>
       </>}
       {w.type === 'value' && <>{valuePicker}
@@ -186,10 +185,8 @@ export function WidgetConfigFields({ w, set, patch, selfPageId }: {
         {c.source === 'value' && <>{valuePicker}<Field label="Running total"><Toggle checked={!!c.cumulative} onChange={(v) => set('cumulative', v)} /></Field></>}
         {c.source === 'metric' && (
           <Field label="Tracker">
-            <select className="input input-sm" value={c.metricId ?? ''} onChange={(e) => set('metricId', e.target.value || null)}>
-              <option value="">Choose…</option>
-              {Object.values(d.metrics).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-            </select>
+            <SourceSelect label="Tracker" value={c.metricId ?? ''} onChange={id => set('metricId',id || null)}
+              options={[{value:'',label:'Choose a tracker'},...Object.values(d.metrics).filter(m => !d.pages[m.pageId]?.deletedAt).map(m => ({value:m.id,label:m.name}))]}/>
           </Field>
         )}
         <Field label="Days"><Segmented small value={c.days ?? 14} onChange={(v) => set('days', v)} options={[7, 14, 30, 90].map((n) => ({ value: n, label: String(n) }))} /></Field>
@@ -210,8 +207,6 @@ export function WidgetConfigFields({ w, set, patch, selfPageId }: {
       </>}
       {w.type === 'tasks' && <>
         <Field label="Show"><Segmented small value={c.filter ?? 'today'} onChange={(v) => set('filter', v)} options={[{ value: 'today', label: 'Today' }, { value: 'overdue', label: 'Overdue' }, { value: 'upcoming', label: 'Next 7 days' }, { value: 'all', label: 'All open' }]} /></Field>
-        <Field label="From"><PagePicker value={c.pageId ?? ''} pages={lists} empty="All lists" onChange={(v) => set('pageId', v)} /></Field>
-        {page?.view?.taskViews?.length > 0 && <Field label="Saved view"><select aria-label="Saved task view" className="input input-sm" value={c.taskViewId ?? ''} onChange={e => set('taskViewId', e.target.value)}><option value="">Use panel filter</option>{page?.view?.taskViews.map((v: {id: string; name: string}) => <option value={v.id} key={v.id}>{v.name}</option>)}</select></Field>}
         <Field label="Quick add"><Toggle checked={c.quickAdd !== false} onChange={(v) => set('quickAdd', v)} /></Field>
       </>}
       {w.type === 'agenda' && <><Field label="Days"><Segmented small value={c.days ?? 5} onChange={(v) => set('days', v)} options={[3, 5, 7, 14].map((n) => ({ value: n, label: String(n) }))} /></Field>
@@ -499,7 +494,7 @@ export function WidgetConfigFields({ w, set, patch, selfPageId }: {
       </>}
       {w.type !== 'button' && <><Field label="Custom button"><Toggle checked={!!c.footerButton} onChange={on => set('footerButton', on ? { label: 'Button' } : null)} /></Field>
         {c.footerButton && editButton(c.footerButton, changes => set('footerButton', { ...c.footerButton, ...changes }))}</>}
-      {w.type === 'quickadd' && <Field label="Add to"><PagePicker value={c.pageId ?? ''} pages={lists} empty="First to-do list" onChange={(v) => set('pageId', v)} /></Field>}
+      {w.type === 'quickadd' && <Field label="Add to"><PagePicker value={c.pageId ?? ''} pages={lists} empty="First planner" label="Planner" onChange={(v) => set('pageId', v)} /></Field>}
       {w.type === 'page' && <Field label="Page"><PagePicker value={c.pageId ?? ''} pages={docs} onChange={(v) => set('pageId', v)} /></Field>}
       {w.type === 'text' && <>
         <Field label="Text"><textarea className="input input-area grow" rows={2} value={c.text ?? ''} placeholder="Stay curious" onChange={(e) => set('text', e.target.value)} /></Field>
@@ -592,10 +587,7 @@ function DbChartFields({ c, set }: { c: Record<string, any>; set: (k: string, v:
   const nums = (db?.props ?? []).filter((p) => p.type === 'number' || p.type === 'progress' || p.type === 'formula' || p.type === 'rollup')
   return <>
     <Field label="Database">
-      <select className="input input-sm grow" value={c.dbId ?? ''} onChange={(e) => { set('dbId', e.target.value || null); set('by', null); set('viewId', null) }}>
-        <option value="">Pick a database…</option>
-        {dbs.map((p) => <option key={p.id} value={p.id}>{p.title || 'Untitled'}</option>)}
-      </select>
+      <PagePicker label="Database" pages={dbs} value={c.dbId ?? ''} onChange={id => { set('dbId',id); set('by',null); set('viewId',null) }}/>
     </Field>
     {db && <>
       <Field label="Rows"><select className="input input-sm grow" value={c.viewId ?? ''} onChange={(e) => set('viewId', e.target.value || null)}>
@@ -711,7 +703,7 @@ export function StyleFields({ style, set, desktop, inherit, part }: { style: Wid
   )
 }
 
-function ConnFields({ type, c, set }: { type: ServiceId | 'events' | 'feed' | 'github' | 'mail' | 'todoist'; c: Record<string, any>; set: (k: string, v: any) => void }): JSX.Element {
+export function ConnFields({ type, c, set, bound }: { type: ServiceId | 'events' | 'feed' | 'github' | 'mail' | 'todoist'; c: Record<string, any>; set: (k: string, v: any) => void; bound?: string }): JSX.Element {
   const kind = type === 'events' ? 'calendar' : type === 'feed' ? 'rss' : type
   const conns = useData((d) => d.connections.filter((x) => x.kind === kind))
   const name = (x: { name: string; url: string; repos: string[]; account?: { user: string } }): string => x.name || x.account?.user || x.repos.join(', ') || x.url.replace(/^https?:\/\//, '').slice(0, 40) || 'Untitled'
@@ -722,12 +714,10 @@ function ConnFields({ type, c, set }: { type: ServiceId | 'events' | 'feed' | 'g
         {conns.map((x) => { const on = !c.conns?.length || c.conns.includes(x.id); return <Chip key={x.id} on={on} label={name(x)} onChange={(v) => { const all = c.conns?.length ? c.conns : conns.map((y) => y.id); const next = v ? [...all, x.id] : all.filter((id: string) => id !== x.id); set('conns', next.length === conns.length ? [] : next) }} /> })}
       </Field>
     )}
-    {type !== 'events' && conns.length > 1 && (
+    {!bound && type !== 'events' && conns.length > 1 && (
       <Field label={type === 'feed' ? 'Feed' : type === 'mail' ? 'Inbox' : 'Account'}>
-        <select className="input input-sm" value={c.conn ?? ''} onChange={(e) => set('conn', e.target.value || undefined)}>
-          <option value="">{name(conns[0])}</option>
-          {conns.map((x) => <option key={x.id} value={x.id}>{name(x)}</option>)}
-        </select>
+        <SourceSelect label="Connection" value={c.conn === 'first' ? '' : c.conn ?? ''} onChange={id => set('conn',id || undefined)}
+          options={[{value:'',label:'First available' },...conns.map(x => ({value:x.id,label:name(x)}))]}/>
       </Field>
     )}
     {type === 'events' && <Field label="Looking ahead"><Segmented small value={String(c.days ?? 14)} onChange={(v) => set('days', Number(v))} options={[{ value: '1', label: 'Today' }, { value: '7', label: 'Week' }, { value: '14', label: '2 weeks' }, { value: '31', label: 'Month' }]} /></Field>}
@@ -779,7 +769,6 @@ function ConnFields({ type, c, set }: { type: ServiceId | 'events' | 'feed' | 'g
 
 function QueuePicker({value,set}:{value:string;set:(value:string)=>void}) {
   const pages=useData(d=>d.pages)
-  return <select className="input" aria-label="Saved media queue" value={value} onChange={e=>set(e.target.value)}>
-    <option value="">First queue</option>{Object.values(pages).filter(p=>p.type==='mediaqueue'&&!p.deletedAt).map(p=><option key={p.id} value={p.id}>{p.title || 'Untitled'}</option>)}
-  </select>
+  return <PagePicker label="Saved media queue" pages={Object.values(pages).filter(p=>p.type==='mediaqueue'&&!p.deletedAt)}
+    value={value} empty="First queue" onChange={id=>set(id || '')}/>
 }

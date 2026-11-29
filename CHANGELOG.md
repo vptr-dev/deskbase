@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.31.0 - 2026-11-29
+
+- Made Trash a searchable page and organized Settings, Appearance, and New page around common actions and expandable controls.
+- Added standalone panels and configurable connection views to regular pages. Calendars can combine selected planners and connected feeds on a page or the desktop.
+- Added compact sidebar controls, pinned pages, steadier menus, smoother page navigation, and keyboard editing for selected blocks.
+- Added Windows accent, three desktop panel sets, a dedicated Updates section, and confirmations before destructive actions.
+
 ## 0.30.0 - 2026-11-28
 
 - Added a local money ledger with statement reconciliation, shared expenses, subscriptions, bills, reserves and month-end summaries.

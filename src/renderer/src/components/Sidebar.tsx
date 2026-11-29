@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { act, createPage, duplicatePage, movePage, openPage, openView, openSettings, setOverlay, setSettings, trashPage, updatePage, useApp, useData } from '../store'
+import { act, duplicatePage, movePage, openPage, openView, openSettings, renamePageTitle, setOverlay, setSettings, trashPage, updatePage, useApp, useData } from '../store'
 import { newTab, openFromClick } from '../lib/tabs'
 import { typeInfo } from '../lib/defaults'
 import { addSpace, removeSpace, switchSpace } from '../lib/desktop'
@@ -13,7 +13,7 @@ import { pagePath } from './MovePage'
 type DropPos = 'before' | 'after' | 'inside'
 let dragId: string | null = null
 
-function PageRow({ id, depth }: { id: string; depth: number }): JSX.Element | null {
+function PageRow({ id, depth, pinned = false }: { id: string; depth: number; pinned?: boolean }): JSX.Element | null {
   const page = useData((d) => d.pages[id])
   const current = useApp((s) => s.current)
   const childIds = useData((d) => (d.pages[id]?.children ?? []).filter((c) => d.pages[c] && !d.pages[c].deletedAt).join(','))
@@ -23,12 +23,12 @@ function PageRow({ id, depth }: { id: string; depth: number }): JSX.Element | nu
   const inputRef = useRef<HTMLInputElement>(null)
   useEffect(() => { if (renaming) inputRef.current?.select() }, [renaming])
   if (!page || page.deletedAt) return null
-  const children = childIds ? childIds.split(',') : []
+  const children = !pinned && childIds ? childIds.split(',') : []
   const title = page.title || 'Untitled'
   const icon = page.icon || typeInfo(page.type).icon
 
   const onDragOver = (e: React.DragEvent): void => {
-    if (!dragId || dragId === id) return
+    if (pinned || !dragId || dragId === id) return
     e.preventDefault()
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
     const y = (e.clientY - r.top) / r.height
@@ -38,7 +38,7 @@ function PageRow({ id, depth }: { id: string; depth: number }): JSX.Element | nu
     e.preventDefault()
     const pos = drop
     setDrop(null)
-    if (!dragId || dragId === id || !pos) return
+    if (pinned || !dragId || dragId === id || !pos) return
     const d = useApp.getState().data
     if (pos === 'inside') movePage(dragId, id, d.pages[id].children.length)
     else {
@@ -54,7 +54,7 @@ function PageRow({ id, depth }: { id: string; depth: number }): JSX.Element | nu
     { label: 'Open in new tab', icon: 'app-window', hint: 'Ctrl click', onClick: () => newTab(id) },
     { label: 'Add subpage', icon: 'plus', onClick: () => setOverlay('newPage', { parentId: id }) },
     { label: 'Rename', icon: 'edit', onClick: () => setRenaming(true), hint: 'F2' },
-    { label: page.favorite ? 'Remove from favorites' : 'Add to favorites', icon: 'star', onClick: () => updatePage(id, (p) => { p.favorite = !p.favorite }) },
+    { label: page.favorite ? 'Unpin page' : 'Pin page', icon: 'star', onClick: () => updatePage(id, (p) => { p.favorite = !p.favorite }) },
     { label: 'Duplicate', icon: 'copy', onClick: () => duplicatePage(id) },
     { label: 'Export as Markdown', icon: 'download', onClick: () => exportPageMarkdown(id) },
     { label: 'Move to…', icon: 'folder', onClick: () => setOverlay('movePage', { pageId: id }) },
@@ -66,9 +66,9 @@ function PageRow({ id, depth }: { id: string; depth: number }): JSX.Element | nu
   return (
     <>
       <div
-        className={`tree-row ${current === id ? 'active' : ''} ${drop ? 'drop-' + drop : ''}`}
+        className={`tree-row ${pinned ? 'fav' : ''} ${current === id ? 'active' : ''} ${drop ? 'drop-' + drop : ''}`}
         style={{ paddingLeft: 8 + depth * 14 }}
-        draggable={!renaming}
+        draggable={!renaming && !pinned}
         onDragStart={(e) => { dragId = id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id) }}
         onDragEnd={() => { dragId = null; setDrop(null) }}
         onDragOver={onDragOver}
@@ -99,10 +99,10 @@ function PageRow({ id, depth }: { id: string; depth: number }): JSX.Element | nu
             className="tree-rename"
             defaultValue={page.title}
             onClick={(e) => e.stopPropagation()}
-            onBlur={(e) => { updatePage(id, (p) => { p.title = e.target.value }); setRenaming(false) }}
+            onBlur={(e) => { renamePageTitle(id, e.target.value); setRenaming(false) }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
-              if (e.key === 'Escape') setRenaming(false)
+              if (e.key === 'Escape') { e.currentTarget.value = page.title; setRenaming(false) }
             }}
           />
         ) : (
@@ -113,7 +113,7 @@ function PageRow({ id, depth }: { id: string; depth: number }): JSX.Element | nu
           <button title="Add subpage" onClick={(e) => { e.stopPropagation(); setOverlay('newPage', { parentId: id }) }}><Icon name="plus" size={14} stroke={2} /></button>
         </span>
       </div>
-      {menu && <Popover anchor={menu} onClose={() => setMenu(null)}><Menu items={items} onClose={() => setMenu(null)} /></Popover>}
+      {menu && <Popover anchor={menu} className="sidebar-popover" onClose={() => setMenu(null)}><Menu items={items} onClose={() => setMenu(null)} /></Popover>}
       {page.expanded && children.map((c) => <PageRow key={c} id={c} depth={depth + 1} />)}
     </>
   )
@@ -137,7 +137,7 @@ function UpdatePill(): JSX.Element | null {
     api.updater.status().then(setS)
     return api.updater.onStatus(setS)
   }, [])
-  if (s.state === 'ready') return <button className="update-pill" onClick={() => api.updater.install()}><Icon name="download" size={14} /> Restart to update to {s.version}</button>
+  if (s.state === 'ready') return <button className="update-pill" onClick={() => openSettings('updates')}><Icon name="download" size={14} /> Update to {s.version} ready</button>
   if (s.state === 'downloading') return <div className="update-pill passive">Downloading update… {s.percent}%</div>
   return null
 }
@@ -154,6 +154,39 @@ export function Sidebar(): JSX.Element {
   const [filter, setFilter] = useState<string | null>(null)
   const fq = (filter ?? '').trim().toLowerCase()
   const data = useData((d) => d)
+  const [peeking, setPeeking] = useState(false)
+  const visible = !collapsed || peeking
+  useEffect(() => {
+    if (!collapsed) { setPeeking(false); return }
+    let timer = 0
+    const hide = (): void => {
+      const focus = document.activeElement as HTMLElement | null
+      if (focus?.closest('.sidebar, .sidebar-popover')) focus.blur()
+      setPeeking(false)
+    }
+    const move = (event: PointerEvent): void => {
+      if (event.pointerType === 'touch') return
+      const target = event.target as Element | null
+      clearTimeout(timer)
+      if (target?.closest('.sidebar, .sidebar-edge, .sidebar-popover')) setPeeking(true)
+      else timer = window.setTimeout(hide, 150)
+    }
+    const close = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape' && !document.querySelector('.sidebar-popover')) hide()
+    }
+    const leave = (event: PointerEvent): void => {
+      if (!event.relatedTarget) { clearTimeout(timer); timer = window.setTimeout(hide, 150) }
+    }
+    document.addEventListener('pointerover', move)
+    document.addEventListener('pointerout', leave)
+    document.addEventListener('keydown', close)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('pointerover', move)
+      document.removeEventListener('pointerout', leave)
+      document.removeEventListener('keydown', close)
+    }
+  }, [collapsed])
   const matches = fq ? Object.values(pages).filter((p) => !p.deletedAt && !p.rowOf && (p.title || 'Untitled').toLowerCase().includes(fq)).sort((a, b) => (a.title || '').localeCompare(b.title || '')) : []
 
   const startResize = (e: React.MouseEvent): void => {
@@ -175,41 +208,32 @@ export function Sidebar(): JSX.Element {
   }
 
   return (
-    <aside className={`sidebar ${collapsed ? 'collapsed' : ''}`} aria-hidden={collapsed}>
+    <>
+    {collapsed && <button type="button" className="sidebar-edge" aria-label="Show sidebar temporarily"
+      onFocus={() => setPeeking(true)} onClick={() => setPeeking(true)} />}
+    <aside id="workspace-sidebar" className={'sidebar' + (collapsed ? ' floating' : '') + (!visible ? ' collapsed' : '')} aria-hidden={!visible}>
       <div className="sidebar-top drag">
         {!collapsed && <AppMenu />}
-        <SpaceSwitcher />
-        <button className="icon-btn no-drag" title="Collapse sidebar (Ctrl+\)" onClick={() => setSettings((s) => { s.sidebarCollapsed = true })}>
-          <Icon name="left" size={15} stroke={2} />
-        </button>
+        {visible && <SpaceSwitcher />}
       </div>
 
 
       <nav className="sidebar-nav">
         <button className="nav-item" onClick={() => setOverlay('search')}><Icon name="search" size={15} /> <span>Search</span><kbd>Ctrl K</kbd></button>
-        <button className="nav-item" onClick={() => setOverlay('newPage', { parentId: null })}><Icon name="plus" size={15} /> <span>New page</span><kbd>Ctrl N</kbd></button>
-        <button className={`nav-item ${current && pages[current]?.type === 'tasks' ? 'active' : ''}`} onClick={e => {
-          const list = [...data.recent, ...data.rootOrder, ...Object.keys(pages)].map(id => pages[id]).find(p => p?.type === 'tasks' && !p.deletedAt && !p.template)
-          if (list) openFromClick(list.id, e)
-          else createPage('tasks')
-        }}><Icon name="square-check-big" size={15} /><span>To-do</span></button>
-        <button className={`nav-item ${current === '@desktop' ? 'active' : ''}`} onClick={() => openView('@desktop')}><Icon name="monitor" size={15} /> <span>Desktop</span></button>
-        <button className={`nav-item ${current === '@assistant' ? 'active' : ''}`} onClick={() => openView('@assistant')}><Icon name="sparkle" size={15} /> <span>Assistant</span></button>
-        <button className={`nav-item ${current === '@connections' ? 'active' : ''}`} onClick={() => openView('@connections')}><Icon name="plug" size={15} /> <span>Connections</span></button>
-        <button className="nav-item" onClick={() => setOverlay('values')}><Icon name="diamond" size={15} /> <span>Values</span></button>
+        <div className="sidebar-tools" role="group" aria-label="Workspace tools">
+          <button className="icon-btn" title="New page" aria-label="New page" onClick={() => setOverlay('newPage', { parentId: null })}><Icon name="plus" size={16} /></button>
+          <button className={'icon-btn' + (current === '@desktop' ? ' active' : '')} aria-current={current === '@desktop' ? 'page' : undefined} title="Desktop" aria-label="Desktop" onClick={() => openView('@desktop')}><Icon name="monitor" size={15} /></button>
+          <button className={'icon-btn' + (current === '@assistant' ? ' active' : '')} aria-current={current === '@assistant' ? 'page' : undefined} title="Assistant" aria-label="Assistant" onClick={() => openView('@assistant')}><Icon name="sparkle" size={15} /></button>
+          <button className={'icon-btn' + (current === '@connections' ? ' active' : '')} aria-current={current === '@connections' ? 'page' : undefined} title="Connections" aria-label="Connections" onClick={() => openView('@connections')}><Icon name="plug" size={15} /></button>
+          <button className="icon-btn" title="Values" aria-label="Values" onClick={() => setOverlay('values')}><Icon name="diamond" size={15} /></button>
+        </div>
       </nav>
 
       <div className="sidebar-scroll" role="tree">
         {favs.length > 0 && (
           <>
-            <div className="sidebar-section drag">Favorites</div>
-            {favs.map((id) => (
-              <button key={id} className={`tree-row fav ${current === id ? 'active' : ''}`} style={{ paddingLeft: 8 }} onClick={(e) => openFromClick(id, e)} onMouseDown={(e) => { if (e.button === 1) e.preventDefault() }} onAuxClick={(e) => { if (e.button === 1) openFromClick(id, e) }}>
-                <span className="tree-chevron invisible" />
-                <span className="tree-icon"><Glyph value={pages[id].icon || typeInfo(pages[id].type).icon} size={15} color={pages[id].iconColor || undefined} /></span>
-                <span className="tree-title">{pages[id].title || 'Untitled'}</span>
-              </button>
-            ))}
+            <div className="sidebar-section drag">Pinned</div>
+            {favs.map(id => <PageRow key={id} id={id} depth={0} pinned />)}
           </>
         )}
         <div className="sidebar-section row between drag">
@@ -234,24 +258,22 @@ export function Sidebar(): JSX.Element {
             </button>
           )) : <div className="muted small pad">No pages match</div>
         ) : roots.map((id) => <PageRow key={id} id={id} depth={0} />)}
-        <button className="tree-row add-row" style={{ paddingLeft: 8 }} onClick={() => setOverlay('newPage', { parentId: null })}>
-          <span className="tree-chevron invisible" />
-          <span className="tree-icon"><Icon name="plus" size={14} /></span>
-          <span className="tree-title">Add a page</span>
-        </button>
+
         <RootDrop />
-        <details className="side-calendar"><summary>Calendar</summary><MiniCalendar/></details>
         <div className="sidebar-fill drag" />
       </div>
 
       <div className="sidebar-bottom">
         <UpdatePill />
-        <button className={`nav-item ${current === '@appearance' ? 'active' : ''}`} onClick={() => openView('@appearance')}><Icon name="palette" size={15} /> <span>Appearance</span></button>
-        <button className="nav-item" onClick={() => setOverlay('trash')}><Icon name="trash" size={15} /> <span>Trash</span></button>
-        <button className={`nav-item ${current === '@settings' ? 'active' : ''}`} aria-current={current === '@settings' ? 'page' : undefined} onClick={() => openSettings()}><Icon name="settings" size={15} /> <span>Settings</span><kbd>Ctrl ,</kbd></button>
+        <div className="sidebar-footer-icons">
+          <button className={'icon-btn' + (current === '@appearance' ? ' active' : '')} title="Appearance" aria-label="Appearance" onClick={() => openView('@appearance')}><Icon name="palette" size={15} /></button>
+          <button className={'icon-btn' + (current === '@trash' ? ' active' : '')} title="Trash" aria-label="Trash" aria-current={current === '@trash' ? 'page' : undefined} onClick={() => openView('@trash')}><Icon name="trash" size={15} /></button>
+          <button className={'icon-btn' + (current === '@settings' ? ' active' : '')} title="Settings" aria-label="Settings" aria-current={current === '@settings' ? 'page' : undefined} onClick={() => openSettings()}><Icon name="settings" size={15} /></button>
+        </div>
       </div>
       <div className="sidebar-resizer" onMouseDown={startResize} onDoubleClick={() => setSettings((s) => { s.sidebarWidth = 248 })} />
     </aside>
+    </>
   )
 }
 
@@ -266,16 +288,16 @@ function SpaceSwitcher(): JSX.Element {
   const reicon = (icon: string): void => act((d) => { const s = d.desktop.spaces.find((x) => x.id === activeId); if (s) s.icon = icon })
   return (
     <>
-      <button className="space-chip no-drag" onClick={(e) => setEl(e.currentTarget)} title="Switch workspace">
+      <button className="space-chip no-drag" onClick={(e) => setEl(el ? null : e.currentTarget)} title="Switch workspace" aria-expanded={!!el}>
         {active?.icon && <span className="space-icon"><Glyph value={active.icon} size={14} color={active.iconColor} /></span>}
         <span className="space-name">{active?.name || 'Workspace'}</span>
         <Icon name="down" size={13} className="space-caret" />
       </button>
       {el && (
-        <Popover anchor={el} onClose={() => setEl(null)} width={250}>
+        <Popover anchor={el} onClose={reason => { if (reason === 'escape') el.focus(); setEl(null) }} width={250} className="sidebar-popover workspace-popover" stayBelow>
           <div className="space-menu">
             {spaces.filter(s=>!s.archived).map((s) => (
-              <button key={s.id} className={`space-item ${s.id === activeId ? 'active' : ''}`} onClick={() => switchSpace(s.id)}>
+              <button key={s.id} className={`space-item ${s.id === activeId ? 'active' : ''}`} onClick={() => { switchSpace(s.id); setEl(null) }}>
                 {s.icon && <span className="space-icon"><Glyph value={s.icon} color={s.iconColor} size={14} /></span>}
                 <span className="grow ellipsis">{s.name}</span>
                 <span className="muted small">{counts[s.id] ?? 0}</span>
@@ -295,17 +317,4 @@ function SpaceSwitcher(): JSX.Element {
       )}
     </>
   )
-}
-
-function MiniCalendar():JSX.Element {
- const [month,setMonth]=useState(()=>new Date(new Date().getFullYear(),new Date().getMonth(),1))
- const start=useData(d=>d.settings.weekStart),pages=useData(d=>d.pages)
- const offset=(month.getDay()-start+7)%7, count=new Date(month.getFullYear(),month.getMonth()+1,0).getDate()
- const move=(n:number):void=>setMonth(new Date(month.getFullYear(),month.getMonth()+n,1))
- return <><div className="row between"><button className="icon-btn" aria-label="Previous month" onClick={()=>move(-1)}>‹</button>{month.toLocaleDateString(undefined,{month:'short',year:'numeric'})}<button className="icon-btn" aria-label="Next month" onClick={()=>move(1)}>›</button></div>
- <div className="mini-days">{Array.from({length:7},(_,i)=><small key={'w'+i}>{['S','M','T','W','T','F','S'][(i+start)%7]}</small>)}{Array.from({length:offset},(_,i)=><span key={'s'+i}/>)}{Array.from({length:count},(_,i)=><button key={i} onClick={()=>{
- const date=[month.getFullYear(),String(month.getMonth()+1).padStart(2,'0'),String(i+1).padStart(2,'0')].join('-')
- const id=Object.values(pages).find(p=>p.type==='calendar'&&!p.deletedAt)?.id??createPage('calendar')
- updatePage(id,p=>{p.view={...p.view,calendarDay:date,mode:'month'}});openPage(id)
- }}>{i+1}</button>)}</div></>
 }

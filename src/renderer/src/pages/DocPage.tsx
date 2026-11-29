@@ -1,3 +1,9 @@
+import { InlinePanel } from '../components/InlinePanel'
+import { InlineConnection } from '../components/InlineConnection'
+import { confirmAction } from '../lib/confirmation'
+import { creativeBlock } from '../lib/creativeProjects'
+import { creativeOptions, pageGroup } from '../lib/pageCatalog'
+import { availablePageTitle } from '../lib/pageNames'
 import { CreativeStudio } from '../components/CreativeStudio'
 import { DocumentTools, type EditorRequest } from '../components/DocumentTools'
 import { splitAtHeading } from '../lib/documentTools'
@@ -6,8 +12,8 @@ import { blockTextColor } from '../lib/look'
 import { memo, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { act, getData, toast, updatePage, useApp, useData } from '../store'
-import { blocksToText, clearSelection, useSelection } from '../lib/selection'
-import type { Block, BlockType, Page, PageType } from '../types'
+import { blocksToText, clearSelection, useSelection, type ColumnRef } from '../lib/selection'
+import type { Block, BlockType, Page, PageType, WidgetType } from '../types'
 import { uid } from '../lib/util'
 import { newPage, PAGE_TYPES, typeInfo } from '../lib/defaults'
 import { openFromClick } from '../lib/tabs'
@@ -21,7 +27,16 @@ import {
   blockLink, findBlock, imageFromFile, mentionOptions, parseBlockLink, type MentionState
 } from '../components/Blocks'
 
-interface SlashItem { type: BlockType; label: string; icon: string; hint: string; cols?: number; tool?: PageType; keywords?: string }
+interface SlashItem { type: BlockType; label: string; icon: string; hint: string; cols?: number; tool?: PageType; creative?: string; category?: string; keywords?: string; panel?: WidgetType }
+
+function groupedBlockItems(items: SlashItem[], choose: (item: SlashItem) => void): MenuItem[] {
+  const categories = [...new Set(items.map(item => item.category || 'Basic blocks'))]
+  return categories.flatMap(category => [
+    {label:category, heading:true},
+    ...items.filter(item => (item.category || 'Basic blocks') === category)
+      .map(item => ({label:item.label,icon:item.icon,hint:item.hint,onClick:() => choose(item)}))
+  ])
+}
 
 const SLASH: SlashItem[] = [
   { type: 'p', label: 'Text', icon: 'type', hint: '' },
@@ -44,17 +59,21 @@ const SLASH: SlashItem[] = [
   { type: 'columns', label: '3 columns', icon: 'columns', hint: '', cols: 3 },
   ...[4, 5, 6, 8, 12].map(cols => ({ type: 'columns' as const, label: cols + ' columns', icon: 'columns', hint: '', cols })),
   { type: 'tabs', label: 'Tabs', icon: 'tabs', hint: '' },
-  { type: 'database', label: 'Database', icon: 'database', hint: '' },
+  { type: 'database', label: 'Database', icon: 'database', hint: '', category: 'Databases' },
   ...PAGE_TYPES.filter(p => p.type !== 'doc' && p.type !== 'database').map(p => ({
     type: 'tool' as const, tool: p.type, icon: p.icon, label: p.type === 'calendar' ? 'Planner calendar' : p.name,
-    hint: 'Inline', keywords: p.type + (p.type === 'calendar' ? ' schedule' : '')
+    hint: 'Inline', category: pageGroup(p.type), keywords: p.type + (p.type === 'calendar' ? ' schedule' : '')
   })),
-  { type: 'tool', label: 'Existing tool', icon: 'pageLink', hint: 'Linked view' },
+  ...creativeOptions.map(item => ({ type: 'studio' as const, creative: item.name, label: item.name, icon:item.icon, hint:'Inline',category:item.group,keywords:'creative project' })),
+  { type: 'tool', label: 'Existing tool', icon: 'pageLink', hint: 'Linked view', category: 'Utilities' },
   { type: 'toc', label: 'Table of contents', icon: 'toc', hint: '' },
   { type: 'link', label: 'Link to page', icon: 'pageLink', hint: '' },
   { type: 'bookmark', label: 'Bookmark', icon: 'bookmark', hint: '' },
   { type: 'image', label: 'Image', icon: 'image', hint: '' },
   { type: 'widget', label: 'Linked widget', icon: 'layout', hint: 'Embed a desktop or dashboard widget', keywords: 'panel embed widget' },
+  { type: 'panel', label: 'Panel', icon: 'layout', hint: 'Tasks, lists, and more', category: 'Utilities', keywords: 'widget timer tracker' },
+  { type: 'panel', panel: 'calendar', label: 'Calendar panel', icon: 'calendar', hint: 'Compact calendar', category: 'Planning', keywords: 'month widget' },
+  { type: 'connection', label: 'Connection', icon: 'plug', hint: 'Live feed', category: 'Utilities', keywords: 'calendar rss github mail trello slack youtube account' },
   { type: 'embed', label: 'Embed', icon: 'embed', hint: '' },
   { type: 'equation', label: 'Equation', icon: 'sigma', hint: '$$' },
   { type: 'button', label: 'Button', icon: 'pointer', hint: '' }
@@ -70,7 +89,7 @@ const SHORTCUTS: [RegExp, BlockType][] = [
 const TEXT_TYPES = new Set<BlockType>(['p', 'h1', 'h2', 'h3', 'todo', 'bullet', 'number', 'quote', 'callout', 'code', 'toggle', 'toggle-h1', 'toggle-h2', 'toggle-h3'])
 const TOGGLES = new Set<BlockType>(['toggle', 'toggle-h1', 'toggle-h2', 'toggle-h3'])
 /** Blocks with no text line of their own: a new empty line follows them when they are added. */
-const OBJECT_TYPES = new Set<BlockType>(['divider', 'table', 'columns', 'tabs', 'database', 'toc', 'link', 'bookmark', 'image', 'embed'])
+const OBJECT_TYPES = new Set<BlockType>(['divider', 'table', 'columns', 'tabs', 'database', 'toc', 'link', 'bookmark', 'image', 'embed', 'connection', 'panel'])
 
 const DIVIDERS = [['line', 'Line'], ['dashed', 'Dashed'], ['dotted', 'Dotted'], ['thick', 'Thick'], ['fade', 'Fade'], ['space', 'Space only']] as const
 
@@ -107,9 +126,33 @@ function cloneBlock(b: Block): Block {
 }
 
 /** Where a block list lives: the page itself, or one column (or tab) of a block, at any depth. */
-export interface ColumnRef { block: string; index: number }
 const listOf = (p: Page | undefined, col?: ColumnRef): Block[] | undefined =>
   !p ? undefined : col ? findBlock(p.blocks, col.block)?.cols?.[col.index] : p.blocks
+
+function deleteBlocks(pageId: string, ids: string[], column?: ColumnRef): void {
+  const list = listOf(getData().pages[pageId], column)
+  const selected = list?.filter(b => ids.includes(b.id)) ?? []
+  if (!selected.length) return
+  const remove = (): void => {
+    updatePage(pageId, p => {
+      const blocks = listOf(p, column)
+      if (p.locked || !blocks) return
+      for (let i = blocks.length - 1; i >= 0; i--) {
+        if (ids.includes(blocks[i].id)) blocks.splice(i, 1)
+      }
+      if (!blocks.length) blocks.push({ id: uid(), type: 'p', text: '' })
+    })
+    clearSelection()
+  }
+  if (selected.length > 1 || selected.some(b => !TEXT_TYPES.has(b.type) && b.type !== 'divider')) {
+    confirmAction({
+      title: selected.length === 1 ? 'Delete this block?' : 'Delete selected blocks?',
+      message: 'This removes the selected content from this page. You can use Undo to restore it.',
+      action: 'Delete',
+      confirm: remove
+    })
+  } else remove()
+}
 
 let movingBlocks: { pageId: string; ids: string[]; source?: ColumnRef } | null = null
 
@@ -159,7 +202,13 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
   const [dragOver, setDragOver] = useState<string | null>(null)
   const selectionAnchor = useRef<string | null>(null)
   const [insertMenu, setInsertMenu] = useState<{ x: number; y: number } | null>(null)
-  const selIds = useSelection((s) => (s.page === pageId && !col ? s.ids : NONE))
+  const columnBlock = col?.block
+  const columnIndex = col?.index
+  useEffect(() => () => {
+    const selection = useSelection.getState()
+    if (columnBlock && selection.page === pageId && selection.column?.block === columnBlock && selection.column.index === columnIndex) clearSelection()
+  }, [pageId, columnBlock, columnIndex])
+  const selIds = useSelection((s) => (s.page === pageId && s.column?.block === col?.block && s.column?.index === col?.index ? s.ids : NONE))
   /** A menu on a selected block acts on every selected block. */
   const targetsOf = (id: string): string[] => (selIds.length > 1 && selIds.includes(id) ? selIds : [id])
   /** The formatting bar over selected text. */
@@ -275,8 +324,9 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
   }
 
   const applySlash = (id: string, s: SlashItem): void => {
-    if (s.type === 'tool') {
-      const tool = s.tool ? newPage(s.tool, undefined, pageId) : null
+    if (s.type === 'tool' || s.creative) {
+      const creative = s.creative ? creativeBlock(s.creative, pageId) : undefined
+      const tool = creative?.source ?? (s.tool ? newPage(s.tool, undefined, pageId) : undefined)
       let nextId = ''
       act(d => {
         const page = d.pages[pageId]
@@ -285,11 +335,11 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
         if (!page || !list || at < 0) return
         const line = list[at]
         const before = line.text.replace(/\/[^/]*$/, '')
-        const block: Block = { id: uid(), type: 'tool', text: '', ref: tool?.id }
+        const block: Block = creative?.block ?? { id: uid(), type: 'tool', text: '', ref: tool?.id }
         const index = before ? at + 1 : at
         if (before) line.text = before
         list.splice(index, before ? 0 : 1, block)
-        if (tool) { d.pages[tool.id] = tool; page.children.push(tool.id) }
+        if (tool) { tool.title = availablePageTitle(d.pages, tool); d.pages[tool.id] = tool; page.children.push(tool.id) }
         let next = list[index + 1]
         if (!next || next.type !== 'p' || next.text) {
           next = { id: uid(), type: 'p', text: '' }
@@ -298,10 +348,13 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
         page.updatedAt = Date.now()
         nextId = next.id
       })
-      if (tool && nextId) focusBlock(nextId, 'start')
+      if ((tool || creative) && nextId) focusBlock(nextId, 'start')
       return
     }
-    setBlock(id, (x) => { x.text = x.text.replace(/\/[^/]*$/, '') })
+    setBlock(id, (x) => {
+      x.text = x.text.replace(/\/[^/]*$/, '')
+      if (s.panel) x.panelType = s.panel
+    })
     changeType(id, s.type, s.cols)
   }
 
@@ -493,7 +546,7 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
     if (!b) return []
     const items: MenuItem[] = [
       ...(targetsOf(id).length > 1 ? [{ label: `${targetsOf(id).length} blocks`, disabled: true }] : []),
-      { label: 'Delete', icon: 'trash', danger: true, hint: 'Del', onClick: () => { const ts = new Set(targetsOf(id)); edit((bs) => { for (let i = bs.length - 1; i >= 0; i--) if (ts.has(bs[i].id)) bs.splice(i, 1); if (!bs.length) bs.push({ id: uid(), type: 'p', text: '' }) }); clearSelection() } },
+      { label: 'Delete', icon: 'trash', danger: true, hint: 'Del', onClick: () => deleteBlocks(pageId, targetsOf(id), col) },
       { label: 'Duplicate', icon: 'copy', hint: 'Ctrl D', onClick: () => { const ts = targetsOf(id); edit((bs) => { const picked = bs.filter((x) => ts.includes(x.id)); const last = Math.max(...picked.map((x) => bs.indexOf(x))); bs.splice(last + 1, 0, ...picked.map(cloneBlock)) }) } },
       { label: 'Insert above', icon: 'plus', onClick: () => addNear(id, true) },
       { label: 'Insert below', icon: 'plus', onClick: () => addNear(id, false) }
@@ -583,13 +636,11 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
         if(index>=0)bs.splice(index+1,0,...copies)
       })} replace={replacement=>{edit(bs=>{const i=bs.findIndex(x=>x.id===request.id);if(i>=0)bs.splice(i,1,replacement)});lineAfter(replacement.id)}}/>}
         {insertMenu && <Popover anchor={insertMenu} onClose={() => setInsertMenu(null)} width={242}>
-          <Menu onClose={() => setInsertMenu(null)} items={SLASH.map(item => ({
-            label: item.label, icon: item.icon, onClick: () => {
+          <Menu onClose={() => setInsertMenu(null)} items={groupedBlockItems(SLASH, item => {
               const tail = current().at(-1)
               const id = tail?.type === 'p' && !tail.text ? tail.id : insertAfter(tail?.id ?? '')
               applySlash(id, item)
-            }
-          }))} />
+            })} />
         </Popover>}
       {blocks.map((b, idx) => {
         if (hidden.has(b.id)) return null
@@ -619,6 +670,8 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
           case 'bookmark': content = <BookmarkBlock block={b} locked={locked} set={set} />; break
           case 'image': content = <ImageBlock block={b} locked={locked} set={set} />; break
           case 'studio': content = <CreativeStudio block={b} locked={locked} set={set}/>; break
+          case 'connection': content = <InlineConnection block={b} locked={locked} patch={set} />; break
+          case 'panel': content = <InlinePanel block={b} pageId={pageId} locked={locked} patch={set} />; break
           case 'widget': content = <EmbeddedWidget block={b} locked={locked} select={source => set(x => { x.widgetSource = source })} />; break
           case 'embed': content = <EmbedBlock block={b} locked={locked} set={set} />; break
           case 'equation': content = <EquationBlock block={b} locked={locked} set={set} />; break
@@ -698,16 +751,26 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
                   e.dataTransfer.effectAllowed = 'move'
                   e.dataTransfer.setData('application/x-deskbase-block', b.id)
                 }} onDragEnd={() => { movingBlocks = null; setDragOver(null) }} onClick={e => {
-                  if (!col && (e.shiftKey || e.ctrlKey || e.metaKey)) {
-                    const ids = current().map(x => x.id)
-                    const anchor = ids.indexOf(selectionAnchor.current ?? b.id)
-                    const at = ids.indexOf(b.id)
-                    const old = live.current.selIds
-                    const next = e.shiftKey ? ids.slice(Math.max(0, Math.min(at, anchor)), Math.max(at, anchor) + 1) : old.includes(b.id) ? old.filter(x => x !== b.id) : [...old, b.id]
-                    useSelection.setState({ page: pageId, ids: next })
-                    if (!e.shiftKey) selectionAnchor.current = b.id
-                  } else { selectionAnchor.current = b.id; setHandleMenu({ id: b.id, el: e.currentTarget }) }
-                }} title="Block options · drag to move · Shift or Ctrl to select">
+                  e.currentTarget.focus({ preventScroll: true })
+                  setHandleMenu(null)
+                  const ids = current().map(x => x.id)
+                  const at = ids.indexOf(b.id)
+                  const anchor = Math.max(0, ids.indexOf(selectionAnchor.current ?? b.id))
+                  const old = live.current.selIds
+                  const next = e.shiftKey ? ids.slice(Math.min(at, anchor), Math.max(at, anchor) + 1)
+                    : e.ctrlKey || e.metaKey ? old.includes(b.id) ? old.filter(id => id !== b.id) : [...old, b.id] : [b.id]
+                  useSelection.setState({ page: pageId, ids: next, column: col })
+                  if (!e.shiftKey) selectionAnchor.current = b.id
+                }} onContextMenu={e => {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  setHandleMenu({ id: b.id, el: e.currentTarget })
+                }} onKeyDown={e => {
+                  if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+                    e.preventDefault()
+                    setHandleMenu({ id: b.id, el: e.currentTarget })
+                  }
+                }} title="Select block. Right-click for options. Drag to move." aria-label="Select block" aria-pressed={selIds.includes(b.id)}>
                   <Icon name="grip" size={15} stroke={2.4} />
                 </button>
               </div>
@@ -731,7 +794,7 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
           <div className="slash-menu">
             <Menu
               onClose={() => setSlash(null)}
-              items={slashMatches(slash.q).map((s) => ({ label: s.label, icon: s.icon, hint: s.hint, onClick: () => applySlash(slash.id, s) }))}
+              items={groupedBlockItems(slashMatches(slash.q), item => applySlash(slash.id, item))}
             />
           </div>
         </Popover>
@@ -819,7 +882,7 @@ function InlineDatabase({ block, pageId, locked, set }: { block: Block; pageId: 
     if (locked) return <div />
     const make = (): void => {
       const db = newPage('database', 'Untitled database', pageId)
-      act((d) => { d.pages[db.id] = db; d.pages[pageId]?.children.push(db.id) })
+      act((d) => { db.title = availablePageTitle(d.pages, db); d.pages[db.id] = db; d.pages[pageId]?.children.push(db.id) })
       set((b) => { b.ref = db.id })
     }
     return (
@@ -862,6 +925,7 @@ function TabsBlock({ block, pageId, locked, set }: { block: Block; pageId: strin
       ;[ls[i], ls[to]] = [ls[to], ls[i]]
       x.labels = ls
     })
+    clearSelection()
     setActive(to)
   }
   return (
@@ -902,7 +966,20 @@ function TabsBlock({ block, pageId, locked, set }: { block: Block; pageId: strin
             { label: 'Move left', icon: 'left', disabled: menu.i === 0, onClick: () => move(menu.i, menu.i - 1) },
             { label: 'Move right', icon: 'right', disabled: menu.i >= n - 1, onClick: () => move(menu.i, menu.i + 1) },
             { divider: true, label: '' },
-            { label: 'Delete tab', icon: 'trash', danger: true, disabled: n <= 1, onClick: () => { set((x) => { x.cols?.splice(menu.i, 1); x.labels?.splice(menu.i, 1) }); setActive(Math.max(0, menu.i - 1)) } }
+            { label: 'Delete tab', icon: 'trash', danger: true, disabled: n <= 1, onClick: () => confirmAction({
+              title: 'Delete page tab?',
+              message: 'This removes the tab and all of its blocks. You can use Undo to restore them.',
+              action: 'Delete tab',
+              confirm: () => {
+                set(x => {
+                  if ((x.cols?.length ?? 0) <= 1) return
+                  x.cols?.splice(menu.i, 1)
+                  x.labels?.splice(menu.i, 1)
+                })
+                clearSelection()
+                setActive(Math.max(0, menu.i - 1))
+              }
+            }) }
           ]} />
         </Popover>
       )}
@@ -955,7 +1032,7 @@ function TableBlock({ block, locked, onEdit }: { block: Block; locked?: boolean;
 }
 
 /** Elements a selection box never starts on: text, controls and embedded content. */
-const NO_BOX = 'textarea, input, select, button, a, iframe, img, label, [role="link"], .rich, .page-top, .page-cover, .subpages, .tbl-wrap, .embed, .img-block, .bookmark, .equation-out, .block-gutter, .inline-tool, .inline-db, .backlinks, .synced-from, .page-link, .check, .page-picker, .popover, .modal, .row-props'
+const NO_BOX = 'textarea, input, select, button, a, iframe, img, label, [role="link"], .rich, .page-top, .page-cover, .subpages, .tbl-wrap, .embed, .img-block, .bookmark, .equation-out, .block-gutter, .inline-tool, .inline-db, .inline-connection, .inline-panel, .backlinks, .synced-from, .page-link, .check, .page-picker, .popover, .modal, .row-props'
 
 /** Hold the mouse on an empty part of the page and drag: a box selects the blocks it touches. */
 function useBlockSelection(pageId: string, root: React.RefObject<HTMLDivElement>, locked?: boolean): { x: number; y: number; w: number; h: number } | null {
@@ -969,10 +1046,11 @@ function useBlockSelection(pageId: string, root: React.RefObject<HTMLDivElement>
     let last = { x: 0, y: 0 }
     let raf = 0
     let eatClick = false
-    const edit = (fn: (bs: Block[]) => void): void => updatePage(pageId, (p) => fn(p.blocks))
-    const select = (ids: string[]): void => {
+    const select = (ids: string[], column?: ColumnRef): void => {
       const cur = useSelection.getState()
-      if (cur.page !== pageId || cur.ids.join() !== ids.join()) useSelection.setState({ page: pageId, ids })
+      if (cur.page !== pageId || cur.column !== column || cur.ids.join() !== ids.join()) {
+        useSelection.setState({ page: pageId, ids, column })
+      }
     }
     const update = (): void => {
       if (!start) return
@@ -1023,17 +1101,26 @@ function useBlockSelection(pageId: string, root: React.RefObject<HTMLDivElement>
     }
     const click = (e: MouseEvent): void => { if (eatClick) { eatClick = false; e.stopPropagation(); e.preventDefault() } }
     const key = (e: KeyboardEvent): void => {
-      if (useApp.getState().overlay || (e.target as HTMLElement)?.closest?.('.inline-tool, .popover, .modal')) return
+      const target = e.target as HTMLElement | null
+      if (e.defaultPrevented || useApp.getState().overlay || document.querySelector('[aria-modal="true"]') ||
+          target?.closest?.('.inline-tool, .inline-connection, .inline-panel, .popover, .modal') ||
+          (target && target !== document.body && !doc.contains(target))) return
       const typing = !!(e.target as HTMLElement)?.closest?.('input, textarea, select, [contenteditable]')
       const mod = e.ctrlKey || e.metaKey
       const k = e.key.toLowerCase()
-      const blocks = getData().pages[pageId]?.blocks ?? []
-      if (mod && k === 'a' && !typing) { e.preventDefault(); select(blocks.map((b) => b.id)); return }
       const sel = useSelection.getState()
+      const column = sel.page === pageId && sel.ids.length ? sel.column : undefined
+      const blocks = listOf(getData().pages[pageId], column) ?? []
+      if (mod && k === 'a' && !typing) { e.preventDefault(); select(blocks.map(b => b.id), column); return }
       if (sel.page !== pageId || !sel.ids.length || typing) return
       const ids = new Set(sel.ids)
-      const picked = blocks.filter((b) => ids.has(b.id))
-      const remove = (): void => { edit((bs) => { for (let i = bs.length - 1; i >= 0; i--) if (ids.has(bs[i].id)) bs.splice(i, 1); if (!bs.length) bs.push({ id: uid(), type: 'p', text: '' }) }); clearSelection() }
+      const picked = blocks.filter(b => ids.has(b.id))
+      if (!picked.length) { clearSelection(); return }
+      const edit = (fn: (bs: Block[]) => void): void => updatePage(pageId, p => {
+        const list = listOf(p, column)
+        if (!p.locked && list) fn(list)
+      })
+      const remove = (): void => deleteBlocks(pageId, sel.ids, column)
       if (e.altKey && !locked && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
         e.preventDefault()
         edit(bs => {
@@ -1049,8 +1136,9 @@ function useBlockSelection(pageId: string, root: React.RefObject<HTMLDivElement>
       else if ((e.key === 'Backspace' || e.key === 'Delete') && !locked) { e.preventDefault(); remove() }
       else if (mod && (k === 'c' || k === 'x')) {
         e.preventDefault()
-        navigator.clipboard.writeText(blocksToText(picked)).catch(() => {})
-        if (k === 'x' && !locked) remove()
+        void navigator.clipboard.writeText(blocksToText(picked)).then(() => {
+          if (k === 'x' && !locked) remove()
+        }).catch(() => toast('Clipboard unavailable.', { kind: 'error' }))
       } else if (mod && k === 'd' && !locked) {
         e.preventDefault()
         const copies = picked.map(cloneBlock)
@@ -1068,8 +1156,8 @@ function useBlockSelection(pageId: string, root: React.RefObject<HTMLDivElement>
         const idx = blocks.map((b) => b.id)
         const ends = picked.map((p) => idx.indexOf(p.id))
         const at = e.key === 'ArrowUp' ? Math.max(0, Math.min(...ends) - 1) : Math.min(idx.length - 1, Math.max(...ends) + 1)
-        if (e.shiftKey) select(idx.slice(Math.min(at, ...ends), Math.max(at, ...ends) + 1))
-        else select([idx[at]])
+        if (e.shiftKey) select(idx.slice(Math.min(at, ...ends), Math.max(at, ...ends) + 1), column)
+        else select([idx[at]], column)
       }
     }
     window.addEventListener('mousedown', down)

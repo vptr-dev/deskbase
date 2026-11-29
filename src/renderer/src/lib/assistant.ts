@@ -1,3 +1,4 @@
+import { availablePageTitle, sourceNameTaken } from './pageNames'
 import { assistantPageDetails, editAssistantBlock, editAssistantLayout, editAssistantRoutine, editAssistantView, insertAssistantTool } from './assistantLayout'
 // The assistant: chats, what the model is told, the lookups it can ask for, and the changes it can make.
 // Lookups use a provider-neutral text protocol (```tool blocks) so local models work too; changes are
@@ -6,7 +7,7 @@ import { create } from 'zustand'
 import { emojiToIcon } from '../../../shared/emoji-icons'
 import { type AiAction, type AiToolCall, type ChatMessage, extractActions, extractToolCalls } from '../../../shared/ai-core'
 import { markdownToBlocks } from '../../../shared/markdown'
-import { act, addTask, batchButtonEdits, getData, openPage, setTaskDone, toast, upsert, useApp } from '../store'
+import { act, addTask, batchButtonEdits, getData, openPage, renamePageTitle, setTaskDone, toast, upsert, useApp } from '../store'
 import type { AppData, AssistantChat, AssistantMessage, AssistantSettings, Page, PageType } from '../types'
 import { api } from './api'
 import { useFeeds, useMedia } from './connections'
@@ -322,7 +323,9 @@ export function applyAction(a: AiAction): boolean {
     }
     case 'create_page': {
       const type = types.includes(a.pageType as PageType) ? (a.pageType as PageType) : 'doc'
+      if (typeof a.title === 'string' && sourceNameTaken(d.pages, type, a.title)) return false
       const p = newPage(type, a.title || 'Untitled')
+      p.title = availablePageTitle(d.pages, p)
       if (a.icon) p.icon = emojiToIcon(a.icon, 'file-text')
       if (a.markdown) p.blocks = markdownToBlocks(a.markdown)
       act((dr) => { dr.pages[p.id] = p; dr.rootOrder.push(p.id) })
@@ -346,8 +349,7 @@ export function applyAction(a: AiAction): boolean {
     case 'rename_page': {
       const p = findPage(d, a.page)
       if (!p || p.locked || !a.title) return false
-      act((dr) => { dr.pages[p.id].title = a.title; dr.pages[p.id].updatedAt = Date.now() })
-      return true
+      return typeof a.title === 'string' && renamePageTitle(p.id, a.title)
     }
     case 'add_row': {
       const db = findPage(d, a.database, 'database')

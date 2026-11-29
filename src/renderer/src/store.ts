@@ -1,3 +1,6 @@
+import { confirmAction } from './lib/confirmation'
+import { availablePageTitle, sourceNameTaken, titledSource } from './lib/pageNames'
+import { renameLinks } from './lib/links'
 import { creativeProject } from './lib/creativeProjects'
 import { nextTaskDate, normalizeRepeat, shiftTaskReminder, validDay } from './lib/recurrence'
 import { create } from 'zustand'
@@ -10,7 +13,7 @@ import { addDays, dayKey, friendlyDay, parseDay, today, uid } from './lib/util'
 
 enablePatches()
 
-export type Overlay = null | 'search' | 'trash' | 'newPage' | 'shortcuts' | 'notionImport' | 'movePage' | 'quickAdd' | 'values' | 'history'
+export type Overlay = null | 'search' | 'newPage' | 'shortcuts' | 'notionImport' | 'movePage' | 'quickAdd' | 'values' | 'history'
 
 export interface Toast { id: string; text: string; icon?: string; kind?: 'xp' | 'info' | 'level' | 'achievement' | 'error'; undo?: boolean }
 
@@ -18,7 +21,7 @@ interface Store {
   ready: boolean
   data: AppData
   current: string | null
-  settingsTarget: 'top' | 'assistant' | null
+  settingsTarget: 'top' | 'assistant' | 'updates' | null
   overlay: Overlay
   overlayArg: any
   toasts: Toast[]
@@ -135,11 +138,19 @@ export function act(recipe: (d: AppData) => void, opts: { key?: string; history?
   fx.forEach((f) => f())
 }
 
+function historyPage(data: AppData, id: string | null): string | null {
+  if (!id || isView(id) || (data.pages[id] && !data.pages[id].deletedAt)) return id
+  return [...data.recent, ...data.rootOrder].find(key => data.pages[key] && !data.pages[key].deletedAt) ?? null
+}
+
 export function undo(): void {
   const e = undoStack.pop()
   if (!e) return
   redoStack.push(e)
-  useApp.setState((s) => ({ data: applyPatches(s.data, e.inverse) as AppData, canUndo: undoStack.length > 0, canRedo: true }))
+  useApp.setState(s => {
+    const data = applyPatches(s.data, e.inverse) as AppData
+    return { data, current: historyPage(data, s.current), canUndo: undoStack.length > 0, canRedo: true }
+  })
   scheduleSave()
 }
 
@@ -147,7 +158,10 @@ export function redo(): void {
   const e = redoStack.pop()
   if (!e) return
   undoStack.push(e)
-  useApp.setState((s) => ({ data: applyPatches(s.data, e.patches) as AppData, canUndo: true, canRedo: redoStack.length > 0 }))
+  useApp.setState(s => {
+    const data = applyPatches(s.data, e.patches) as AppData
+    return { data, current: historyPage(data, s.current), canUndo: true, canRedo: redoStack.length > 0 }
+  })
   scheduleSave()
 }
 
@@ -166,8 +180,16 @@ export const fireConfetti = (): void => { if (!getData().settings.reduceMotion) 
 
 // ---------- navigation ----------
 /** Views that aren't pages. */
-export type View = '@desktop' | '@appearance' | '@assistant' | '@connections' | '@settings'
-export const isView = (id: string | null): id is View => id === '@desktop' || id === '@appearance' || id === '@assistant' || id === '@connections' || id === '@settings'
+export const APP_VIEWS = {
+  '@desktop': { title: 'Desktop', icon: 'monitor' },
+  '@appearance': { title: 'Appearance', icon: 'palette' },
+  '@assistant': { title: 'Assistant', icon: 'sparkle' },
+  '@connections': { title: 'Connections', icon: 'plug' },
+  '@settings': { title: 'Settings', icon: 'settings' },
+  '@trash': { title: 'Trash', icon: 'trash' }
+} as const
+export type View = keyof typeof APP_VIEWS
+export const isView = (id: string | null): id is View => !!id && Object.hasOwn(APP_VIEWS, id)
 
 /** Bring the main window forward when something is opened from a desktop widget. */
 function reveal(): void {
@@ -179,7 +201,7 @@ export function openView(view: View): void {
   useApp.setState({ current: view, overlay: null })
 }
 
-export function openSettings(target: 'top' | 'assistant' = 'top'): void {
+export function openSettings(target: 'top' | 'assistant' | 'updates' = 'top'): void {
   reveal()
   useApp.setState({ current: '@settings', overlay: null, settingsTarget: target })
 }
@@ -245,6 +267,11 @@ export function createCreativePage(kind: string, parentId: string | null, title:
 function insertPage(page: Page, index?: number, source?: Page): string {
   const parentId = page.parentId
   act((d) => {
+    if (source) {
+      const matchingTitle = source.title === page.title
+      source.title = availablePageTitle(d.pages, source)
+      if (matchingTitle) page.title = source.title
+    } else page.title = availablePageTitle(d.pages, page)
     d.pages[page.id] = page
     if (source) d.pages[source.id] = source
     const list = parentId ? d.pages[parentId].children : d.rootOrder
@@ -265,6 +292,30 @@ export function updatePage(id: string, fn: (p: Page) => void, key?: string): voi
   }, { key })
 }
 
+export function renamePageTitle(id: string, text: string): boolean {
+  const d = getData()
+  const page = d.pages[id]
+  if (!page || page.locked || page.deletedAt) return false
+  const source = titledSource(d.pages, page)
+  const title = source ? text.trim() : text
+  if (title === page.title) return true
+  if (source && (!title || sourceNameTaken(d.pages, source.type, title, source.id))) {
+    toast(title ? 'That source name is already in use.' : 'Enter a name for this source.', { kind: 'error' })
+    return false
+  }
+  const parent = page.parentId ? d.pages[page.parentId] : undefined
+  const ownedByParent = parent && !parent.locked && titledSource(d.pages, parent)?.id === id
+  act(draft => {
+    const changed = [id, ...(source && source.id !== id ? [source.id] : []), ...(ownedByParent ? [parent.id] : [])]
+    for (const pageId of changed) {
+      draft.pages[pageId].title = title
+      draft.pages[pageId].updatedAt = Date.now()
+    }
+  }, { key: 'title:' + id })
+  renameLinks(page.title, title)
+  return true
+}
+
 /** Rows of a database page (pages that live inside it rather than in the sidebar). */
 export const dbRows = (d: AppData, dbId: string): Page[] =>
   Object.values(d.pages).filter((p) => p.rowOf === dbId && !p.deletedAt).sort((a, b) => (a.rowOrder ?? a.createdAt) - (b.rowOrder ?? b.createdAt))
@@ -281,6 +332,17 @@ export function descendants(d: AppData, id: string): string[] {
 }
 
 export function trashPage(id: string): void {
+  const page = getData().pages[id]
+  if (!page || page.deletedAt) return
+  confirmAction({
+    title: 'Move page to Trash?',
+    message: 'Move "' + (page.title || 'Untitled') + '" and any subpages to Trash? You can restore them from Trash.',
+    action: 'Move to Trash',
+    confirm: () => movePageToTrash(id)
+  })
+}
+
+function movePageToTrash(id: string): void {
   const title = getData().pages[id]?.title || 'Untitled'
   act((d) => {
     const now = Date.now()
@@ -296,9 +358,21 @@ export function trashPage(id: string): void {
 
 export function restorePage(id: string): void {
   act((d) => {
-    for (const pid of [id, ...descendants(d, id)]) if (d.pages[pid]) d.pages[pid].deletedAt = null
     const p = d.pages[id]
-    if (p.rowOf && d.pages[p.rowOf]?.deletedAt) d.pages[p.rowOf].deletedAt = null
+    if (!p) return
+    const restore = (page: Page): void => {
+      if (!page.deletedAt) return
+      const oldTitle = page.title
+      page.deletedAt = null
+      const parent = page.parentId ? d.pages[page.parentId] : undefined
+      const ownsSource = parent && !parent.deletedAt && parent.title === oldTitle && titledSource(d.pages, parent)?.id === page.id
+      page.title = availablePageTitle(d.pages, page)
+      if (parent && ownsSource) parent.title = page.title
+    }
+    for (const pid of [id, ...descendants(d, id)]) {
+      if (d.pages[pid]) restore(d.pages[pid])
+    }
+    if (p.rowOf && d.pages[p.rowOf]) restore(d.pages[p.rowOf])
     if (!p.rowOf && p.parentId && d.pages[p.parentId]?.deletedAt) {
       // Parent is still in trash: move to root.
       d.pages[p.parentId].children = d.pages[p.parentId].children.filter((c) => c !== id)
@@ -308,20 +382,34 @@ export function restorePage(id: string): void {
   })
 }
 
-export function purgePage(id: string): void {
-  act((d) => {
-    const ids = [id, ...descendants(d, id)]
-    const p = d.pages[id]
-    if (p?.parentId && d.pages[p.parentId]) d.pages[p.parentId].children = d.pages[p.parentId].children.filter((c) => c !== id)
-    d.rootOrder = d.rootOrder.filter((r) => r !== id)
-    for (const pid of ids) {
-      delete d.pages[pid]
-      for (const coll of ['tasks', 'habits', 'journal', 'goals', 'metrics'] as const) {
-        const c = d[coll] as Record<string, { pageId: string }>
-        for (const [k, v] of Object.entries(c)) if (v.pageId === pid) delete c[k]
+export function purgePages(roots: string[]): void {
+  act(d => {
+    const ids = new Set<string>()
+    for (const id of roots) {
+      if (!d.pages[id]?.deletedAt) continue
+      for (const child of [id, ...descendants(d, id)]) if (d.pages[child]?.deletedAt) ids.add(child)
+    }
+    if (!ids.size) return
+    for (const id of ids) {
+      const parent = d.pages[id]?.parentId
+      if (parent && !ids.has(parent) && d.pages[parent]) {
+        d.pages[parent].children = d.pages[parent].children.filter(child => !ids.has(child))
+      }
+      delete d.pages[id]
+    }
+    for (const coll of ['tasks', 'habits', 'journal', 'goals', 'metrics'] as const) {
+      const items = d[coll]
+      for (const [key, item] of Object.entries(items)) if (ids.has(item.pageId)) delete items[key]
+    }
+    for (const page of Object.values(d.pages)) {
+      if ((page.parentId && ids.has(page.parentId)) || (page.rowOf && ids.has(page.rowOf))) {
+        page.parentId = null
+        delete page.rowOf
+        if (!d.rootOrder.includes(page.id)) d.rootOrder.push(page.id)
       }
     }
-    d.recent = d.recent.filter((r) => !ids.includes(r))
+    d.rootOrder = d.rootOrder.filter(id => !ids.has(id))
+    d.recent = d.recent.filter(id => !ids.has(id))
   })
 }
 
@@ -336,6 +424,10 @@ export function duplicatePage(id: string): void {
       const o = snapshot.pages[pid]
       const nid = uid()
       const copy: Page = { ...structuredClone(o), id: nid, parentId: parent, children: [], createdAt: Date.now(), updatedAt: Date.now(), favorite: false }
+      if (copy.type !== 'doc') {
+        if (pid === id) copy.title = (o.title || 'Untitled') + ' (copy)'
+        copy.title = availablePageTitle(d.pages, copy)
+      }
       copies.set(pid, nid)
       const renew = (blocks: Page['blocks']): void => {
         for (const b of blocks) { b.id = uid(); b.cols?.forEach(renew) }
@@ -367,7 +459,11 @@ export function duplicatePage(id: string): void {
       }
     }
     for (const copied of copies.values()) relink(d.pages[copied].blocks)
-    d.pages[newId].title = (src.title || 'Untitled') + ' (copy)'
+    if (src.type === 'doc') {
+      const oldSource = titledSource(snapshot.pages, src)
+      const newSource = oldSource && copies.get(oldSource.id)
+      d.pages[newId].title = newSource ? d.pages[newSource].title : (src.title || 'Untitled') + ' (copy)'
+    }
     const list = src.parentId ? d.pages[src.parentId].children : d.rootOrder
     list.splice(list.indexOf(id) + 1, 0, newId)
   })
@@ -515,9 +611,17 @@ export function snoozeTask(id: string, due: string): void {
 }
 
 export function deleteTask(id: string): void {
-  const title = getData().tasks[id]?.title
-  act((d) => { delete d.tasks[id] })
-  toast(`Deleted “${title || 'task'}”`, { undo: true })
+  const task = getData().tasks[id]
+  if (!task) return
+  confirmAction({
+    title: 'Delete task?',
+    message: 'Delete "' + (task.title || 'Untitled') + '" from its planner?',
+    action: 'Delete task',
+    confirm: () => {
+      act(d => { delete d.tasks[id] })
+      toast('Task deleted', { undo: true })
+    }
+  })
 }
 
 // ---------- generic collections ----------
@@ -529,8 +633,16 @@ export function patch<K extends Coll>(coll: K, id: string, fn: (x: AppData[K][st
   act((d) => { const x = (d[coll] as any)[id]; if (x) fn(x) }, { key })
 }
 export function removeItem(coll: Coll, id: string, label = 'item'): void {
-  act((d) => { delete (d[coll] as any)[id] })
-  toast(`Deleted ${label}`, { undo: true })
+  if (!getData()[coll][id]) return
+  confirmAction({
+    title: 'Delete ' + label + '?',
+    message: 'This removes the ' + label + ' and its saved history. You can use Undo to restore it.',
+    action: 'Delete ' + label,
+    confirm: () => {
+      act(d => { delete d[coll][id] })
+      toast('Deleted ' + label, { undo: true })
+    }
+  })
 }
 
 export function setSettings(fn: (s: AppData['settings']) => void, _key?: string): void {

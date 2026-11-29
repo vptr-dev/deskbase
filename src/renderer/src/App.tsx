@@ -1,7 +1,9 @@
+import { TrashPage } from './pages/TrashPage'
 import { applyActions } from './lib/assistant'
 import { RoutinePromptDialog, useTimerRoutines } from './components/ButtonActions'
 import { useEffect, useRef, useState } from 'react'
-import { act, boot, createPage, duplicatePage, flushSave, toast, getData, isView, onConfetti, openPage, openView, openSettings, redo, reopenOverlay, setOverlay, setSettings, trashPage, undo, updatePage, useApp, useData } from './store'
+import { ConfirmationDialog } from './components/ConfirmationDialog'
+import { APP_VIEWS, act, boot, createPage, duplicatePage, flushSave, toast, getData, isView, onConfetti, openPage, openView, openSettings, redo, renamePageTitle, reopenOverlay, setOverlay, setSettings, trashPage, undo, updatePage, useApp, useData } from './store'
 import { api } from './lib/api'
 import { COVERS, coverStyle, typeInfo } from './lib/defaults'
 import { pickImageData } from './lib/image'
@@ -14,7 +16,7 @@ import { uid } from './lib/util'
 import { Sidebar } from './components/Sidebar'
 import { Glyph, Icon } from './components/Icon'
 import { IconPicker, IconPickerButton, MenuButton, Modal, Popover, Button } from './components/ui'
-import { CommandPalette, NewPageDialog, QuickAddDialog, ShortcutsDialog, TrashDialog } from './components/Overlays'
+import { CommandPalette, NewPageDialog, QuickAddDialog, ShortcutsDialog } from './components/Overlays'
 import { AppMenu } from './components/AppMenu'
 import { ToolBody } from './pages/ToolBody'
 import { DocPage, BlockEditor } from './pages/DocPage'
@@ -38,6 +40,7 @@ import { applyCustomCss, applyLook } from './lib/look'
 import { addDeskSet, addDesktopWidget, addSpace, runCommand, startDesktop, switchSpace } from './lib/desktop'
 import { watchHistory } from './lib/history'
 import { WindowControls } from './components/WindowControls'
+import { titledSource } from './lib/pageNames'
 import { renameLinks } from './lib/links'
 import { PagePicker, Backlinks } from './components/Blocks'
 import { TabStrip, StartView } from './components/Tabs'
@@ -63,9 +66,10 @@ function Breadcrumbs({ page }: { page: Page }): JSX.Element {
   )
 }
 
-function SaveIndicator(): JSX.Element {
+function SaveIndicator(): JSX.Element | null {
   const saving = useApp((s) => s.saving)
-  return <span className={`save-dot ${saving}`} title={saving === 'saved' ? 'All changes saved' : saving === 'saving' ? 'Saving…' : 'Could not save'} />
+  if (saving === 'saved') return null
+  return <span className={'save-status small ' + (saving === 'error' ? 'danger' : 'muted')} role={saving === 'error' ? 'alert' : 'status'}>{saving === 'error' ? 'Save failed' : 'Saving...'}</span>
 }
 
 function SubpageList({ page }: { page: Page }): JSX.Element | null {
@@ -155,6 +159,8 @@ function PageAdds({ page }: { page: Page }): JSX.Element | null {
 
 function PageView({ id }: { id: string }): JSX.Element | null {
   const page = useData((d) => d.pages[id])
+  const named = useData(d => !!d.pages[id] && !!titledSource(d.pages, d.pages[id]))
+  const [draftTitle, setDraftTitle] = useState<string | null>(null)
   const titleRef = useRef<HTMLInputElement>(null)
   const titleWas = useRef<string | null>(null)
   useEffect(() => {
@@ -175,15 +181,21 @@ function PageView({ id }: { id: string }): JSX.Element | null {
           id={`title-${id}`}
           className="page-title"
           placeholder="Untitled"
-          value={page.title}
+          value={draftTitle ?? page.title}
           readOnly={page.locked}
-          onChange={(e) => updatePage(id, (p) => { p.title = e.target.value }, 'title:' + id)}
+          onChange={e => { if (named) setDraftTitle(e.target.value); else updatePage(id, p => { p.title = e.target.value }, 'title:' + id) }}
           onFocus={(e) => { titleWas.current = e.currentTarget.value }}
-          onBlur={(e) => { const was = titleWas.current; titleWas.current = null; if (was !== null && was !== e.currentTarget.value) renameLinks(was || 'Untitled', e.currentTarget.value || 'Untitled') }}
+          onBlur={e => {
+            const was = titleWas.current
+            titleWas.current = null
+            if (named) { renamePageTitle(id, e.currentTarget.value); setDraftTitle(null) }
+            else if (was !== null && was !== e.currentTarget.value) renameLinks(was || 'Untitled', e.currentTarget.value || 'Untitled')
+          }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && page.type === 'doc') {
+            if (e.key === 'Enter' && (named || page.type === 'doc')) {
               e.preventDefault()
-              document.querySelector<HTMLTextAreaElement>('.blocks textarea')?.focus()
+              e.currentTarget.blur()
+              if (page.type === 'doc') document.querySelector<HTMLTextAreaElement>('.blocks textarea')?.focus()
             }
           }}
         />
@@ -259,7 +271,20 @@ function useAppearance(): void {
   useEffect(() => { let active=true;api.info().then(i=>{if(active&&i.micaSupported&&i.material!==s.material)void api.setMaterial(s.material)});return ()=>{active=false} }, [s.material])
   useEffect(() => api.onOpenPage((id) => openPage(id)), [])
   const dark = s.theme === 'dark' || (s.theme === 'system' && systemDark)
-  useEffect(() => { applyLook(document.documentElement, s, dark) }, [dark, s])
+  const [windowsAccent, setWindowsAccent] = useState<string | null>(null)
+  useEffect(() => {
+    let active = true
+    let received = false
+    const stop = api.onWindowsAccent(color => {
+      received = true
+      if (active) setWindowsAccent(color)
+    })
+    void api.windowsAccent().then(color => {
+      if (active && !received) setWindowsAccent(color)
+    }).catch(() => {})
+    return () => { active = false; stop() }
+  }, [])
+  useEffect(() => { applyLook(document.documentElement, s, dark, windowsAccent) }, [dark, s, windowsAccent])
   useEffect(() => { applyCustomCss(document, s.look.customCss) }, [s.look.customCss])
   useEffect(() => {
     api.info().then((i) => document.documentElement.classList.toggle('mica', i.micaSupported && s.material !== 'none' && s.backdrop === 'mica'))
@@ -305,7 +330,7 @@ function useShortcuts(): void {
       const mod = e.ctrlKey || e.metaKey
       const typing = (e.target as HTMLElement)?.closest?.('input, textarea, [contenteditable]')
       const k = e.key.toLowerCase()
-      if(e.defaultPrevented)return
+      if (e.defaultPrevented || document.querySelector('.confirm-action')) return
       if(e.key==='F6' && !useApp.getState().overlay && !document.querySelector('[role=dialog]')){
         const focused=document.activeElement
         const sidebar=document.querySelector<HTMLElement>('.sidebar:not([aria-hidden=true])')
@@ -434,10 +459,9 @@ function MainApp(): JSX.Element {
         {tabCount > 1 && <TabStrip captionSpace={!assistantVisible} />}
         <header className={`topbar drag ${tabCount > 1 ? 'under-tabs' : ''}`}>
           {collapsed && <AppMenu />}
-          {collapsed && <button className="icon-btn no-drag" title="Show sidebar (Ctrl+\)" onClick={() => setSettings((s) => { s.sidebarCollapsed = false })}><Icon name="sidebar" size={16} /></button>}
           <button className="icon-btn no-drag" title="Back (Ctrl+[)" onClick={goBack}><Icon name="left" size={15} stroke={2} /></button>
           <button className="icon-btn no-drag" title="Forward (Ctrl+])" onClick={goForward}><Icon name="right" size={15} stroke={2} /></button>
-          {view ? <div className="crumbs"><span className="crumb"><Icon name={view === '@settings' ? 'settings' : view === '@desktop' ? 'monitor' : view === '@assistant' ? 'sparkle' : view === '@connections' ? 'plug' : 'palette'} size={14} /> {view === '@settings' ? 'Settings' : view === '@desktop' ? 'Desktop' : view === '@assistant' ? 'Assistant' : view === '@connections' ? 'Connections' : 'Appearance'}</span></div> : page && <Breadcrumbs page={page} />}
+          {view ? <div className="crumbs"><span className="crumb"><Icon name={APP_VIEWS[view].icon} size={14} /> {APP_VIEWS[view].title}</span></div> : page && <Breadcrumbs page={page} />}
           <div className="spacer" />
           <FocusMini />
           <SaveIndicator />
@@ -447,7 +471,7 @@ function MainApp(): JSX.Element {
           {page && !view && (
             <span className="no-drag">
               <MenuButton items={[
-                { label: page.favorite ? 'Remove from favorites' : 'Add to favorites', icon: 'star', onClick: () => updatePage(page.id, (p) => { p.favorite = !p.favorite }) },
+                { label: page.favorite ? 'Unpin page' : 'Pin page', icon: 'star', onClick: () => updatePage(page.id, (p) => { p.favorite = !p.favorite }) },
                 { label: page.cover ? 'Remove cover' : 'Add cover', icon: 'grid', onClick: () => updatePage(page.id, (p) => { p.cover = p.cover ? null : randomCover() }) },
                 { label: 'Full width', checked: !!page.fullWidth, onClick: () => updatePage(page.id, (p) => { p.fullWidth = !p.fullWidth }) },
                 { label: 'Lock page', checked: !!page.locked, onClick: () => updatePage(page.id, (p) => { p.locked = !p.locked }) },
@@ -473,10 +497,13 @@ function MainApp(): JSX.Element {
               ]} />
             </span>
           )}
+          <button type="button" className="icon-btn no-drag sidebar-toggle" title={collapsed ? 'Pin sidebar' : 'Auto-hide sidebar'}
+            aria-label={collapsed ? 'Pin sidebar' : 'Auto-hide sidebar'} aria-controls="workspace-sidebar" aria-pressed={!collapsed}
+            onClick={() => setSettings(s => { s.sidebarCollapsed = !s.sidebarCollapsed })}><Icon name="sidebar" size={16} /></button>
           {!assistantVisible && tabCount < 2 && <div className="caption-space" />}
         </header>
         <div className="scroll" tabIndex={view === '@settings' ? 0 : undefined} key={view === '@settings' ? 'settings' : 'workspace'}>
-          {view === '@settings' ? <SettingsPage /> : view === '@desktop' ? <DesktopPage key="desktop" /> : view === '@appearance' ? <AppearancePage key="appearance" /> : view === '@assistant' ? <AssistantPage key="assistant" /> : view === '@connections' ? <ConnectionsPage key="connections" /> : page && !page.deletedAt ? <PageView key={page.id} id={page.id} /> : (
+          {view === '@settings' ? <SettingsPage /> : view === '@desktop' ? <DesktopPage key="desktop" /> : view === '@appearance' ? <AppearancePage key="appearance" /> : view === '@assistant' ? <AssistantPage key="assistant" /> : view === '@connections' ? <ConnectionsPage key="connections" /> : view === '@trash' ? <TrashPage /> : page && !page.deletedAt ? <PageView key={page.id} id={page.id} /> : (
             <StartView />
           )}
         </div>
@@ -489,12 +516,12 @@ function MainApp(): JSX.Element {
       {overlay === 'search' && <CommandPalette />}
       {overlay === 'notionImport' && <NotionImportDialog />}
       {overlay === 'newPage' && <NewPageDialog />}
-      {overlay === 'trash' && <TrashDialog />}
       {overlay === 'shortcuts' && <ShortcutsDialog />}
       {overlay === 'movePage' && <MovePageDialog />}
       {overlay === 'quickAdd' && <QuickAddDialog />}
       {overlay === 'values' && <ValuesDialog />}
       {overlay === 'history' && <HistoryDialog />}
+      <ConfirmationDialog />
       <Toasts />
       <Confetti />
     </div>

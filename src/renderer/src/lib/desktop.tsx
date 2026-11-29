@@ -1,3 +1,4 @@
+import { confirmAction } from './confirmation'
 import { rememberWorkspaceNavigation, showWorkspaceNavigation } from './tabs'
 import { WidgetActionHost } from '../components/WidgetActionHost'
 import { PanelBody } from '../components/PanelBody'
@@ -124,6 +125,18 @@ export function addSpace(copyCurrent = false, landingPage?: string): string {
 }
 
 export function removeSpace(id: string): void {
+  const desk = getData().desktop
+  const space = desk.spaces.find(s => s.id === id)
+  if (!space || !desk.spaces.some(s => s.id !== id && !s.archived)) return
+  confirmAction({
+    title: 'Delete desktop workspace?',
+    message: 'This removes "' + space.name + '" and its workspace-only panels.',
+    action: 'Delete workspace',
+    confirm: () => deleteSpace(id)
+  })
+}
+
+function deleteSpace(id: string): void {
   const d = getData().desktop
   if (!d.spaces.some(s => s.id !== id && !s.archived)) return
   const name = d.spaces.find((s) => s.id === id)?.name ?? 'Workspace'
@@ -159,48 +172,69 @@ export function patchDesk(id: string, fn: (w: DeskWidget) => void, key?: string)
  * A ready-made column of panels at the right edge of the main screen: clock and daylight, the month,
  * the weather, system use and four quick timers. Every piece is its own panel.
  */
-export async function addDeskSet(): Promise<void> {
+export const DESK_SETS = [
+  { id: 'planning', name: 'Daily planning', icon: 'calendar', description: 'Tasks, agenda and quick add', panels: ['tasks', 'agenda', 'quickadd'] },
+  { id: 'focus', name: 'Focus desk', icon: 'timer', description: 'Focus timer, stopwatch and notes', panels: ['focus', 'stopwatch', 'note'] },
+  { id: 'overview', name: 'At a glance', icon: 'clock', description: 'Clock, weather and system activity', panels: ['clock', 'weather', 'system'] }
+] satisfies { id: string; name: string; icon: string; description: string; panels: WidgetType[] }[]
+
+async function desktopWorkArea(display?: number): Promise<{ x: number; y: number; width: number; height: number }> {
   const displays = await api.displays().catch(() => [])
-  const main = displays.find((d) => d.primary) ?? displays[0]
-  const area = main?.workArea ?? { x: 0, y: 0, width: window.screen.width, height: window.screen.height }
-  const gap = 12
-  const tile = Math.max(170, Math.min(260, Math.floor((area.height - 48 - gap * 3) / 4.2)))
-  const wide = tile * 2 + gap
-  const low = Math.round(tile * 0.92)
-  const x0 = area.x + area.width - 24 - wide
-  let y = area.y + 24
-  const t = Math.floor((tile - gap) / 2)
-  const items: { type: WidgetType; x: number; y: number; w: number; h: number; config?: Record<string, any> }[] = []
-  items.push({ type: 'clock', x: x0, y, w: tile, h: tile, config: { style: 'ring' } })
-  items.push({ type: 'daylight', x: x0 + tile + gap, y, w: tile, h: tile })
-  y += tile + gap
-  items.push({ type: 'calendar', x: x0, y, w: wide, h: low, config: { list: true } })
-  y += low + gap
-  items.push({ type: 'weather', x: x0, y, w: wide, h: low, config: { days: 4 } })
-  y += low + gap
-  items.push({ type: 'system', x: x0, y, w: tile, h: tile })
-  ;[1, 5, 15, 30].forEach((m, i) => items.push({ type: 'timer', x: x0 + tile + gap + (i % 2) * (t + gap), y: y + Math.floor(i / 2) * (t + gap), w: t, h: t, config: { minutes: m } }))
-  act((d) => {
-    d.desktop.enabled = true
-    for (const it of items) {
-      const def = widgetDef(it.type)
-      d.desktop.widgets.push({ id: uid(), type: it.type, config: { ...(def.config ?? {}), ...(it.config ?? {}) }, style: {}, layer: 'desktop', space: d.desktop.active, createdAt: Date.now(), x: it.x, y: it.y, w: it.w, h: it.h })
-    }
-  })
-  toast('Panels added to your desktop')
+  const main = displays.find(d => d.id === display) ?? displays.find(d => d.primary) ?? displays[0]
+  return main?.workArea ?? { x: 0, y: 0, width: window.screen.width, height: window.screen.height }
 }
 
-/** Where a new widget goes: next to the others on the main screen, without overlapping. */
-async function freePlace(w: number, h: number, display?: number): Promise<{ x: number; y: number }> {
-  const displays = await api.displays().catch(() => [])
-  const main = displays.find((d) => d.id === display) ?? displays.find((d) => d.primary) ?? displays[0]
-  const area = main?.workArea ?? { x: 0, y: 0, width: window.screen.width, height: window.screen.height }
-  const taken = activePanels().filter((x) => !x.hidden && x.w > 0)
-  const hit = (x: number, y: number): boolean => taken.some((o) => x < o.x + o.w + 12 && o.x < x + w + 12 && y < o.y + o.h + 12 && o.y < y + h + 12)
+function freePanelPosition(
+  area: { x: number; y: number; width: number; height: number },
+  taken: Pick<DeskWidget, 'x' | 'y' | 'w' | 'h'>[], w: number, h: number
+): { x: number; y: number } | null {
+  const hit = (x: number, y: number): boolean => taken.some(o =>
+    x < o.x + o.w + 12 && o.x < x + w + 12 && y < o.y + o.h + 12 && o.y < y + h + 12)
   for (let y = area.y + 24; y + h <= area.y + area.height - 24; y += 24) {
-    for (let x = area.x + area.width - w - 24; x >= area.x + 24; x -= 24) if (!hit(x, y)) return { x, y }
+    for (let x = area.x + area.width - w - 24; x >= area.x + 24; x -= 24) {
+      if (!hit(x, y)) return { x, y }
+    }
   }
-  return { x: Math.round(area.x + (area.width - w) / 2), y: Math.round(area.y + (area.height - h) / 2) }
+  return null
+}
+
+export async function addDeskSet(id = DESK_SETS[0].id, display?: number): Promise<boolean> {
+  const set = DESK_SETS.find(item => item.id === id)
+  if (!set) return false
+  const area = await desktopWorkArea(display)
+  let added = false
+  act(d => {
+    const busy = activePanels(d.desktop).filter(w => !w.hidden && w.w > 0)
+    const sizes = [...set.panels].map(type => ({ type, size: panelSize(type) }))
+      .sort((a, b) => b.size[0] * b.size[1] - a.size[0] * a.size[1])
+    for (const scale of [1, 0.85, 0.72]) {
+      const panels: DeskWidget[] = []
+      for (const { type, size: [width, height] } of sizes) {
+        const w = Math.round(width * scale)
+        const h = Math.round(height * scale)
+        const pos = freePanelPosition(area, [...busy, ...panels], w, h)
+        if (!pos) break
+        panels.push({
+          id: uid(), type, config: { ...(widgetDef(type).config ?? {}) }, style: {}, layer: 'desktop',
+          space: d.desktop.active, createdAt: Date.now(), ...pos, w, h
+        })
+      }
+      if (panels.length !== sizes.length) continue
+      d.desktop.enabled = true
+      d.desktop.widgets.push(...panels)
+      added = true
+      return
+    }
+  })
+  if (added) toast(set.name + ' added to your desktop', { undo: true })
+  else toast('There is not enough free space for this set on the selected screen.', { kind: 'error' })
+  return added
+}
+
+async function freePlace(w: number, h: number, display?: number): Promise<{ x: number; y: number }> {
+  const area = await desktopWorkArea(display)
+  return freePanelPosition(area, activePanels().filter(x => !x.hidden && x.w > 0), w, h) ??
+    { x: Math.round(area.x + (area.width - w) / 2), y: Math.round(area.y + (area.height - h) / 2) }
 }
 
 const SIZE: Partial<Record<WidgetType, [number, number]>> = {
@@ -287,7 +321,18 @@ export function runCommand(id: string, cmd: string): void {
       break
     }
     case 'hide': patchDesk(id, (x) => { x.hidden = true }); toast('Panel hidden. Show it again from the Desktop page.', { undo: true }); break
-    case 'remove': act((d) => { d.desktop.widgets = d.desktop.widgets.filter((x) => x.id !== id) }); toast('Panel removed', { undo: true }); break
+    case 'remove':
+      confirmAction({
+        title: 'Remove desktop panel?',
+        message: 'This removes the panel and its custom settings from the desktop.',
+        action: 'Remove panel',
+        confirm: () => {
+          act(d => { d.desktop.widgets = d.desktop.widgets.filter(x => x.id !== id) })
+          if (useDesk.getState().selected === id) useDesk.setState({ selected: null })
+          toast('Panel removed', { undo: true })
+        }
+      })
+      break
     default:
       if (cmd.startsWith('look:')) { const l = DESK_LOOKS.find((x) => 'look:' + x.id === cmd); if (l) patchDesk(id, (x) => { x.style = { ...x.style, ...l.style } }) } else if (cmd.startsWith('timer:')) patchDesk(id, (x) => { x.config.minutes = Number(cmd.slice(6)) || 5; x.config.endsAt = null; x.config.left = null })
   }

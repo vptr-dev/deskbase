@@ -1,3 +1,4 @@
+import { confirmAction } from './confirmation'
 import { act, emit, getData, toast, unemit } from '../store'
 import type { AppData, Block, DbFilter, DbProp, DbSchema, DbView, Page, PropType, RollupFn, ViewType } from '../types'
 import { evalFormula, formulaText, type FVal } from './formula'
@@ -128,9 +129,26 @@ export function addTemplate(dbId: string): string {
   return id
 }
 
-export function deleteRows(ids: string[]): void {
-  act((d) => { const now = Date.now(); for (const id of ids) if (d.pages[id]) d.pages[id].deletedAt = now })
-  toast(`Deleted ${ids.length === 1 ? 'row' : `${ids.length} rows`}`, { undo: true })
+export function deleteRows(ids: string[], onDelete?: () => void): void {
+  const rows = ids.filter(id => {
+    const row = getData().pages[id]
+    return row?.rowOf && !row.deletedAt
+  })
+  if (!rows.length) return
+  const label = rows.length === 1 ? 'row' : rows.length + ' rows'
+  confirmAction({
+    title: 'Delete ' + label + '?',
+    message: 'This moves the selected data to Trash.',
+    action: 'Move to Trash',
+    confirm: () => {
+      act(d => {
+        const now = Date.now()
+        for (const id of rows) if (d.pages[id]) d.pages[id].deletedAt = now
+      })
+      onDelete?.()
+      toast('Deleted ' + label, { undo: true })
+    }
+  })
 }
 
 /** Set a row property and run value rules for status/select/checkbox changes. */
@@ -196,6 +214,17 @@ export function formulaResult(d: AppData, row: Page, prop: DbProp, src: string):
 }
 
 export function deleteProp(dbId: string, propId: string): void {
+  const prop = getData().pages[dbId]?.db?.props.find(p => p.id === propId)
+  if (!prop) return
+  confirmAction({
+    title: 'Delete database property?',
+    message: 'This removes "' + prop.name + '" and its values from all rows. You can use Undo to restore it.',
+    action: 'Delete property',
+    confirm: () => removeProperty(dbId, propId)
+  })
+}
+
+function removeProperty(dbId: string, propId: string): void {
   act((d) => {
     const db = d.pages[dbId]?.db
     if (!db) return

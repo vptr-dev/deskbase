@@ -2,7 +2,7 @@ import { registerLauncherFiles } from './launcher-files'
 import { pathToFileURL } from 'node:url'
 import { registerMedia } from './media'
 import { registerConnections } from './connections'
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, screen, shell, Tray } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, screen, shell, systemPreferences, Tray } from 'electron'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -273,6 +273,16 @@ async function applyTray(): Promise<void> {
 
 // ---------- IPC ----------
 function registerIpc(): void {
+  const windowsAccent = (): string | null => {
+    if (process.platform !== 'win32') return null
+    const color = systemPreferences.getAccentColor()
+    return /^[\da-f]{6}([\da-f]{2})?$/i.test(color) ? '#' + color.slice(0, 6) : null
+  }
+  ipcMain.handle('app:windowsAccent', windowsAccent)
+  if (process.platform === 'win32') systemPreferences.on('accent-color-changed', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('app:windowsAccent', windowsAccent())
+  })
+
   ipcMain.handle('app:info', () => ({
     version: app.getVersion(),
     platform: process.platform,

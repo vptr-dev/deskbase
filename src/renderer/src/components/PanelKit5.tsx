@@ -42,7 +42,7 @@ export function EventRow({ e, showDay }: { e: CalEvent; showDay?: boolean }): JS
 
 export function EventsWidget({ cfg }: { cfg: Cfg }): JSX.Element {
   const has = useData((d) => d.connections.some((c) => c.kind === 'calendar' && !c.off))
-  const events = useCalendarEvents(cfg.conns)
+  const events = useCalendarEvents(cfg.conns?.length ? cfg.conns : undefined)
   if (!has) return <NoConnection kind="calendar" />
   const t = today()
   const until = addDays(t, Number(cfg.days) || 14)

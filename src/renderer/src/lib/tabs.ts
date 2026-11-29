@@ -14,7 +14,6 @@ export const useTabs = create<TabState>(() => ({ tabs: [first], active: first.id
 let switching = false
 /** Pages of recently closed tabs, for Ctrl+Shift+T. */
 const closed: (string | null)[] = []
-let instantTimer = 0
 
 const activeTab = (): Tab => {
   const s = useTabs.getState()
@@ -30,11 +29,8 @@ const exists = (id: string | null): boolean => {
   return !!p && !p.deletedAt
 }
 
-/** Shows a page at once, without the entrance animation (back, forward and tab switches). */
+/** Commit the destination so its own entrance transition can play. */
 function show(id: string | null): void {
-  document.documentElement.dataset.nav = 'instant'
-  clearTimeout(instantTimer)
-  instantTimer = window.setTimeout(() => { delete document.documentElement.dataset.nav }, 500)
   switching = true
   if (!id || !exists(id)) useApp.setState({ current: null, overlay: null })
   else if (isView(id)) openView(id as View)

@@ -187,7 +187,10 @@ if (!process.versions.electron) {
     })()`)
     await evaluate(main, '__desk.openView("@settings")')
     await waitFor('manual backup listed', () => evaluate(main, `(() => {
-      const row = [...document.querySelectorAll('.backup-list .trash-row')].find(el => el.innerText.includes('manual'))
+      const group = [...document.querySelectorAll('.preferences-group')].find(el => el.querySelector('summary')?.textContent.trim().startsWith('Backups'))
+      if (!group) return false
+      if (!group.open) group.querySelector('summary').click()
+      const row = [...group.querySelectorAll('.backup-list .trash-row')].find(el => el.innerText.includes('manual'))
       if (!row) return false
       row.querySelector('button').click()
       return true

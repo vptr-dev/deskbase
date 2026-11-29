@@ -1,3 +1,4 @@
+import { availablePageTitle, unusedName } from './pageNames'
 import type { AppData, Block, ButtonAction, DeskWidget, Page } from '../types'
 import { act, getData } from '../store'
 import { newPage } from './defaults'
@@ -31,6 +32,7 @@ function layoutCopier(snapshot: AppData, d: AppData, mode: TemplateMode) {
       else {
         if (!defaults.has(kind)) {
           const p = newPage(kind, undefined, parent)
+          p.title = availablePageTitle(d.pages, p)
           d.pages[p.id] = p; (parent ? d.pages[parent].children : d.rootOrder).push(p.id); defaults.set(kind, p.id)
         }
         c.pageId = defaults.get(kind)
@@ -51,6 +53,7 @@ function layoutCopier(snapshot: AppData, d: AppData, mode: TemplateMode) {
     const now = Date.now()
     const p: Page = { ...structuredClone(old), id: newId, title: title || old.title, parentId: parent, children: [],
       template: undefined, createdAt: now, updatedAt: now, source: null, favorite: false, rowOf: null, props: undefined }
+    if (mode === 'fresh') p.title = availablePageTitle(d.pages, p)
     d.pages[newId] = p
     if(mode==="fresh"&&Array.isArray(p.view?.sourceIds))p.view.sourceIds=p.view.sourceIds.map((id:string)=>source(id,parent))
     if (parent && d.pages[parent]) d.pages[parent].children.push(newId)
@@ -71,7 +74,7 @@ function layoutCopier(snapshot: AppData, d: AppData, mode: TemplateMode) {
         routine:p.household.routine?{...p.household.routine,checkins:[]}:undefined}
       for (const m of Object.values(snapshot.metrics).filter(m => m.pageId === id)) {
         const mid = uid(); metrics.set(m.id, mid)
-        d.metrics[mid] = { ...structuredClone(m), id: mid, pageId: newId, entries: [] }
+        d.metrics[mid] = { ...structuredClone(m), id: mid, pageId: newId, entries: [], name: unusedName(m.name,Object.values(d.metrics).map(metric=>metric.name)) }
       }
       for (const h of Object.values(snapshot.habits).filter(h => h.pageId === id)) {
         const hid = uid(); d.habits[hid] = { ...structuredClone(h), id: hid, pageId: newId, log: {} }

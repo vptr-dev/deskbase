@@ -6,7 +6,13 @@
 
 ## Install
 
-Download `Deskbase-Setup-0.30.0.exe` from the [latest release](https://github.com/vptr-dev/deskbase/releases/latest), run it and follow the steps. If SmartScreen appears, choose **More info → Run anyway**. Deskbase updates itself.
+Download **`Deskbase-Setup-0.31.0.exe`** from the [latest release](https://github.com/vptr-dev/deskbase/releases/latest), then run the installer and follow the prompts. If Deskbase is already installed, check for the update from Settings and choose **Restart to install** when it is ready.
+
+## Pages and panels
+
+Use **New page** to start blank or browse tools by category. In a regular page, type `/panel` to add a panel, `/calendar panel` for a compact calendar, or `/connection` for a live connection. Add separate blocks to show different views of the same service, such as GitHub issues and pull requests. Calendar pages and panels can display one, several, or all planners and connected feeds.
+
+**Trash** has its own page with search and restore. **Settings** and **Appearance** group advanced options under expandable sections. Choose **Windows accent** in Appearance to use the system color.
 
 ## Money, people and trips
 
@@ -18,7 +24,7 @@ Choose **People & trips** for private contact and gift details, birthday prepara
 
 Use **Home** for school, work and days off. Set up a private scratchpad, photo rotation, evening checklist and a quiet reading scene. The assistant can add panels from named sources, edit views, or prepare routines you can review and undo.
 
-Save videos and articles to a **Media queue** for timestamps, notes and watch status. Panels can show public playlists, selected channels, or individual mailbox folders. Open **Settings → Keyboard shortcuts** to change the search key and check for conflicts.
+Save videos and articles to a **Media queue** for timestamps, notes and watch status. Panels can show public playlists, selected channels, or individual mailbox folders. Open **Window and shortcuts** in Settings to edit the search key and check for conflicts.
 
 ## Household planning and routines
 
@@ -40,7 +46,7 @@ Collections have field presets for films, games and books, and can also use your
 
 ## Planning and schedules
 
-The repeat editor previews up to ten dates and supports excluded dates, rotations and intervals measured from completion. Move a task once to adjust its due date while keeping the series cadence. Task views can filter by energy, and subtasks can run independent timers.
+The repeat editor previews up to ten dates and supports excluded dates, rotations and intervals measured from completion. Move a task once to adjust its due date while keeping the series cadence. Subtasks can run independent timers.
 
 Combine planners and connected calendars in one view. Use **View options** to set planning hours, travel durations and a rotating timetable. **Find shared free time** lists openings and copies selected meeting options. Cancelled feed events can become follow-up reminders with their notes intact.
 
@@ -54,7 +60,7 @@ Launchers can open shortcuts in sequence, open an alternate target, browse a loc
 
 Choose a tool under **New page** to start a document with that tool and a place to write. Use the block handle or right-click a block to insert above or below, save a snippet, compare paragraph revisions, or move the block by keyboard. Right-click the blank area at the end to append another tool.
 
-Expand **Creative projects** in New page for shot lists, scene boards, asset registers, mood boards, reference sheets, sketch pairs, draft comparisons, experiments and voice ideas. Mood boards can sample colours from an imported image. A reference image accepts a rating from 0 to 5 while it has keyboard focus. Voice notes record up to one minute and support a typed summary.
+Browse the New page categories for shot lists, scene boards, asset registers, mood boards, reference sheets, sketch pairs, draft comparisons, experiments and voice ideas. Mood boards can sample colours from an imported image. A reference image accepts a rating from 0 to 5 while it has keyboard focus. Voice notes record up to one minute and support a typed summary.
 
 ## Named schedules and panel views
 
@@ -93,7 +99,7 @@ Under Settings → Data & backups you can import Markdown files, rename tags and
 - **Workspaces**, each with its own panel layout.
 - **Appearance**: glass, blur, frosted or solid, light and dark, borders, fonts, text tone and colors, with its own section for the desktop panels.
 - **Application menu** in the upper-left corner for files, editing, views, history, windows and keyboard shortcuts.
-- **Inline tools** on normal pages. Use **Insert block** for a tool, tabs or up to 12 columns. Drag blocks between sections or use **Add to a normal page** on an existing tool. Type `/planner` for a calendar, `/tasks` for a to-do list, or `/existing tool` to work with a tool you already use. Place notes, headings and tools together inside pages, columns or tabs.
+- **Inline tools** on normal pages. Use the slash menu or right-click to insert tools, tabs or columns. Choose **Add to a normal page** to reuse an existing tool.
 - **Projects** with local tasks and linked Trello boards. Create cards and move them between lists. Tasks and habits support custom repeat intervals and weekdays.
 - **Pages** in tabs, with a formatting bar (colors and highlight), reminders from dates in the text, columns, tabs blocks, inline databases, toggle headings, links between pages, backlinks, bookmarks, images, embeds, equations, buttons and synced blocks.
 - **Page history and templates** for pages and database rows.

@@ -23,6 +23,8 @@ export type UpdateStatus =
   | { state: 'error'; message: string }
 
 export interface Bridge {
+  windowsAccent(): Promise<string | null>
+  onWindowsAccent(fn: (color: string | null) => void): () => void
   info(): Promise<AppInfo>
   load(): Promise<{ data: any; migratedFrom: number | null; path: string; error?: string }>
   save(data: unknown): Promise<boolean>
@@ -237,6 +239,8 @@ const webAi = (() => {
 
 /** Fallback used when the UI runs in a plain browser (development preview). */
 const browserBridge: Bridge = {
+  windowsAccent: async () => null,
+  onWindowsAccent: () => () => {},
   info: async () => ({ version: 'dev', platform: 'web', micaSupported: false, material: 'none', dataPath: 'localStorage', packaged: false }),
   load: async () => {
     try {

@@ -6,7 +6,7 @@ import type { Habit } from '../types'
 import { habitNeedsCatchUp, habitBestStreak, habitDayTarget, habitDoneOn, habitDueToday, habitRate, habitScheduled, habitStreak, habitWeekCount, isWeekly } from '../lib/habits'
 import { COLORS } from '../lib/defaults'
 import { DAYS_SHORT, MONTHS_LONG, addDays, friendlyDay, parseDay, today, uid } from '../lib/util'
-import { Button, ColorDots, ConfirmButton, Empty, IconPickerButton, MenuButton, Modal, Ring, Segmented } from '../components/ui'
+import { Button, ColorDots, Empty, IconPickerButton, MenuButton, Modal, Ring, Segmented } from '../components/ui'
 import { Glyph, Icon } from '../components/Icon'
 
 export function logHabit(id: string, day: string, delta: number): void {
@@ -82,7 +82,7 @@ function HabitEditor({ habit, onClose }: { habit: Habit; onClose: () => void }):
         <textarea id="habit-notes" className="input" rows={2} value={h.notes ?? ''} onChange={(e) => set({ notes: e.target.value })} />
       </div>
       <div className="modal-foot">
-        {habit.name && <ConfirmButton onConfirm={() => { removeItem('habits', h.id, 'habit'); onClose() }} />}
+        {habit.name && <Button kind="ghost" small icon="trash" onClick={() => removeItem('habits', h.id, 'habit')}>Delete</Button>}
         <div className="spacer" />
         <Button onClick={onClose}>Cancel</Button>
         <Button kind="primary" disabled={!h.name.trim() || (!!h.schedule && !firstScheduledDate(h.schedule))} onClick={() => { upsert('habits', { ...h, days: h.days.length ? h.days : [0, 1, 2, 3, 4, 5, 6] }); onClose() }}>Save</Button>

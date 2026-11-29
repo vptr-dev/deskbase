@@ -9,7 +9,7 @@ import { wouldCycle, act, addTask, deleteTask, setTaskDone, snoozeTask, updateTa
 import { ScheduleFields, firstScheduledDate } from './ScheduleFields'
 import type { CustomRepeat, Subtask, Task } from '../types'
 import { formatTime, friendlyDay, snoozeOptions, today, uid } from '../lib/util'
-import { AutoText, Button, Checkbox, OptionalColor, ConfirmButton, Menu, type MenuItem, Popover, Segmented, useDoc } from './ui'
+import { AutoText, Button, Checkbox, OptionalColor, Menu, type MenuItem, Popover, Segmented, useDoc } from './ui'
 import { Icon } from './Icon'
 
 export const PRIORITY = [
@@ -185,10 +185,6 @@ export function TaskDetail({ id, onClose }: { id: string; onClose: () => void })
           <label htmlFor={'blocked-'+id}>Blocked by</label>
           <select id={'blocked-'+id} className="input input-sm" value={task.blockedBy??''} onChange={e=>set(t=>{t.blockedBy=e.target.value||undefined})}>
             <option value="">None</option>{Object.values(tasks).filter(t=>!pages[t.pageId]?.deletedAt&&!t.archived&&(!t.done||t.id===task.blockedBy)&&!wouldCycle(tasks,id,t.id)).map(t=><option key={t.id} value={t.id}>{t.title}</option>)}</select>
-          <label htmlFor={'energy-'+id}>Energy needed</label>
-          <select id={'energy-'+id} className="input input-sm" value={task.energy || 2} onChange={e=>set(t=>{t.energy=Number(e.target.value) as Task['energy']})}>
-            <option value="1">Low</option><option value="2">Moderate</option><option value="3">High</option>
-          </select>
           <label htmlFor={'assignee-'+id}>Assigned to</label><input id={'assignee-'+id} className="input input-sm" maxLength={80} value={task.assignee || ''} onChange={e=>set(t=>{t.assignee=e.target.value})}/>
           {!task.done && Object.values(pages).some(p=>p.type==='project'&&!p.deletedAt) && <>
             <label htmlFor={'defer-'+id}>Defer until project opens</label>
@@ -251,7 +247,7 @@ export function TaskDetail({ id, onClose }: { id: string; onClose: () => void })
         <span className="muted small">Created {new Date(task.createdAt).toLocaleDateString()}{task.doneAt ? ` · Done ${new Date(task.doneAt).toLocaleDateString()}` : ''}</span>
         <div className="row gap-sm">
           <Button small kind="ghost" icon="copy" onClick={() => { const { id: _i, ...rest } = task; addTask(task.pageId, { ...structuredClone(rest), done: false, status: 'todo', doneAt: null, title: task.title + ' (copy)' }) }}>Duplicate</Button>
-          <ConfirmButton onConfirm={() => { onClose(); deleteTask(id) }} />
+          <Button kind="ghost" small icon="trash" onClick={() => deleteTask(id)}>Delete</Button>
         </div>
       </div>
     </div>

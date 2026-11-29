@@ -8,7 +8,7 @@ import { normalizeRepeat, validDay } from './recurrence'
 import { uid } from './util'
 
 /** Matches CURRENT_SCHEMA in src/main/migrations.ts (saving stamps that value anyway). */
-export const SCHEMA = 32
+export const SCHEMA = 34
 
 export const PAGE_TYPES: { type: PageType; name: string; icon: string; desc: string }[] = [
   { type: 'doc', name: 'Page', icon: 'file-text', desc: 'Notes and documents' },
@@ -258,6 +258,9 @@ function normBlocks(list: any[]): Block[] {
     if (out.iconColor !== undefined && !optionalColor(out.iconColor)) delete out.iconColor
     if (out.type === 'studio') out.entries = Array.isArray(b.entries) ? b.entries.filter((item:any)=>item && typeof item.id==='string').map((item:any)=>({...item,title:typeof item.title==='string'?item.title:'',notes:typeof item.notes==='string'?item.notes:''})) : []
     if (out.type === 'tool' && typeof out.ref !== 'string') delete out.ref
+    if (out.type === 'connection' && typeof out.connectionId !== 'string') delete out.connectionId
+    if (out.type === 'panel' && typeof out.panelType !== 'string') delete out.panelType
+    if ((out.type === 'connection' || out.type === 'panel') && out.panelConfig !== undefined) out.panelConfig = obj(out.panelConfig)
     if (out.type === 'widget' && (!out.widgetSource || typeof out.widgetSource.id !== 'string' || (out.widgetSource.page !== null && typeof out.widgetSource.page !== 'string'))) delete out.widgetSource
     if (out.type === 'columns' || out.type === 'tabs') {
       const min = out.type === 'columns' ? 2 : 1
@@ -653,6 +656,7 @@ export function normalizeLook(raw: any): Look {
 function normalizeSettings(raw: any): Settings {
   const s = { ...DEFAULT_SETTINGS, ...obj(raw) } as Settings & { widget?: unknown }
   delete s.widget
+  if (s.accent !== 'windows' && (typeof s.accent !== 'string' || !/^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i.test(s.accent))) s.accent = DEFAULT_SETTINGS.accent
   s.submenuSide=s.submenuSide==='left'?'left':'right'
   const menuLabels=(list:unknown):string[]=>Array.isArray(list)?[...new Set(list.filter((v):v is string=>typeof v==='string' && v.length>0 && v.length<=140))]:[]
   s.panelMenus=Object.fromEntries(Object.entries(obj(raw?.panelMenus)).map(([type,value])=>{

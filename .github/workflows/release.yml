@@ -59,11 +59,32 @@ jobs:
           newest=$( { cat release-tags.txt; echo "$tag"; } | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
           [[ "$newest" == "$tag" ]]
           sed "s/{version}/$VERSION/g" .github/release-notes.md > notes.md
+          verified_dir=dist
           if ! grep -Fxq "$tag" release-tags.txt; then
             gh release create "$tag" "dist/$installer" "dist/$installer.blockmap" dist/latest.yml --target "$GITHUB_SHA" --title "Deskbase $VERSION" --notes-file notes.md --latest
+          else
+            verified_dir=$(mktemp -d)
+            gh release download "$tag" --pattern "$installer" --pattern "$installer.blockmap" --pattern latest.yml --dir "$verified_dir"
           fi
-          gh release view "$tag" --json isDraft,isPrerelease,assets --jq 'select(.isDraft == false and .isPrerelease == false) | .assets[] | select(.size > 0) | .name' > assets.txt
-          for file in "$installer" "$installer.blockmap" latest.yml; do grep -Fxq "$file" assets.txt; done
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > published.json
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          grep -Fq "$installer" "$verified_dir/latest.yml"
+          node --input-type=module - "$verified_dir" "$installer" <<'JS'
+          import { createHash } from 'node:crypto'
+          import { createReadStream, readFileSync } from 'node:fs'
+          import { join } from 'node:path'
+          const [dir, installer] = process.argv.slice(2)
+          const release = JSON.parse(readFileSync('published.json', 'utf8'))
+          if (release.draft || release.prerelease) throw new Error('Release must be public and stable')
+          for (const name of [installer, installer + '.blockmap', 'latest.yml']) {
+            const hash = createHash('sha256')
+            for await (const chunk of createReadStream(join(dir, name))) hash.update(chunk)
+            const digest = 'sha256:' + hash.digest('hex')
+            if (!release.assets.some(asset => asset.name === name && asset.size > 0 && asset.state === 'uploaded' && asset.digest === digest)) {
+              throw new Error('Published asset did not verify: ' + name)
+            }
+          }
+          JS
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" == "$tag" ]]
           while IFS= read -r old; do
             [[ -n "$old" && "$old" != "$tag" ]] || continue
@@ -71,12 +92,10 @@ jobs:
           done < release-tags.txt
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name' > remaining.txt
           [[ "$(cat remaining.txt)" == "$tag" ]]
-          if [[ "$tag" == "v0.30.0" ]]; then
-            git ls-remote --refs --tags origin 'refs/tags/v*' > version-refs.txt
-            while IFS= read -r ref; do
-              old="${ref#refs/tags/}"
-              [[ "$old" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$old" != "$tag" ]] || continue
-              [[ "$(printf '%s\n' "$old" "$tag" | sort -V | tail -1)" == "$tag" ]] || continue
-              gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$old"
-            done < <(cut -f2 version-refs.txt)
-          fi
+          git ls-remote --refs --tags origin > tag-refs.txt
+          while IFS=$'\t' read -r sha ref; do
+            [[ "$ref" == refs/tags/* && "$ref" != "refs/tags/$tag" ]] || continue
+            old=$(node -p 'encodeURIComponent(process.argv[1])' -- "${ref#refs/tags/}")
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$old"
+          done < tag-refs.txt
+          [[ "$(git ls-remote --refs --tags origin | cut -f2)" == "refs/tags/$tag" ]]

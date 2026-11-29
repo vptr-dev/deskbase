@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { isView, setOverlay, useData } from '../store'
+import { APP_VIEWS, isView, setOverlay, useData } from '../store'
 import { typeInfo } from '../lib/defaults'
 import { closeOtherTabs, closeTab, moveTab, newTab, openFromClick, switchTab, useTabs } from '../lib/tabs'
 import { Glyph, Icon } from './Icon'
@@ -7,12 +7,8 @@ import { Menu, Popover } from './ui'
 import type { Page } from '../types'
 
 function tabLook(page: string | null, pages: Record<string, Page>): { title: string; icon: string; color?: string } {
-  if (page === '@desktop') return { title: 'Desktop', icon: 'monitor' }
-  if (page === '@settings') return { title: 'Settings', icon: 'settings' }
-  if (page === '@appearance') return { title: 'Appearance', icon: 'palette' }
-  if (page === '@assistant') return { title: 'Assistant', icon: 'sparkle' }
-  if (page === '@connections') return { title: 'Connections', icon: 'plug' }
-  const p = page && !isView(page) ? pages[page] : undefined
+  if (isView(page)) return APP_VIEWS[page]
+  const p = page ? pages[page] : undefined
   if (!p || p.deletedAt) return { title: 'New tab', icon: 'grid' }
   return { title: p.title || 'Untitled', icon: p.icon || typeInfo(p.type).icon, color: p.iconColor || undefined }
 }

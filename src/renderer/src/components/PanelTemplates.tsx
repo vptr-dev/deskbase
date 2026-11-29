@@ -1,3 +1,4 @@
+import { confirmAction } from '../lib/confirmation'
 import { useState } from 'react'
 import { act, toast, useData } from '../store'
 import { savePanelLayout, createFromPanelLayout, type TemplateMode } from '../lib/layoutTemplates'
@@ -19,6 +20,16 @@ export function PanelTemplates(): JSX.Element {
         <option value="">Save current layout</option>{templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
         <label>{id ? 'New workspace name' : 'Template name'}<input autoFocus className="input" value={name} onChange={e => setName(e.target.value)} /></label>
         {id && <label>Lists<select className="input" value={mode} onChange={e => setMode(e.target.value as TemplateMode)}><option value="linked">Link to existing lists</option><option value="fresh">Start with fresh lists</option></select></label>}</div>
-        <div className="modal-foot">{id && <button type="button" className="btn" onClick={() => {act(d => {d.desktop.templates = d.desktop.templates?.filter(t => t.id !== id)}); setId(''); setName(''); toast('Template removed', {undo:true})}}>Remove template</button>}
+        <div className="modal-foot">{id && <button type="button" className="btn" onClick={() => confirmAction({
+          title: 'Delete layout template?',
+          message: 'This removes the saved layout from your templates.',
+          action: 'Delete template',
+          confirm: () => {
+            act(d => { d.desktop.templates = d.desktop.templates?.filter(t => t.id !== id) })
+            setId('')
+            setName('')
+            toast('Template removed', { undo: true })
+          }
+        })}>Remove template</button>}
         <button className="btn btn-primary" disabled={!name.trim()}>{id ? 'Create workspace' : 'Save layout'}</button></div></form></Modal>}</>
 }

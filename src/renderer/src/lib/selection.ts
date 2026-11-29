@@ -1,11 +1,13 @@
 import { create } from 'zustand'
 import type { Block } from '../types'
 
-/** Blocks picked with the selection box (top-level blocks of one page). */
-export const useSelection = create<{ page: string | null; ids: string[] }>(() => ({ page: null, ids: [] }))
+export interface ColumnRef { block: string; index: number }
+
+/** Blocks selected from the same page, column, or tab. */
+export const useSelection = create<{ page: string | null; ids: string[]; column?: ColumnRef }>(() => ({ page: null, ids: [] }))
 
 export function clearSelection(): void {
-  if (useSelection.getState().ids.length) useSelection.setState({ ids: [] })
+  if (useSelection.getState().ids.length) useSelection.setState({ ids: [], column: undefined })
 }
 
 /** Plain text of blocks, Markdown style, for the clipboard. */

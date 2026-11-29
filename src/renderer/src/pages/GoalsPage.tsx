@@ -5,7 +5,7 @@ import type { Goal, Task } from '../types'
 import { COLORS } from '../lib/defaults'
 import { diffDays, friendlyDay, today, uid } from '../lib/util'
 import { addTask, setTaskDone } from '../store'
-import { Button, ColorDots, ConfirmButton, Empty, IconPickerButton, Modal, Ring, Segmented } from '../components/ui'
+import { Button, ColorDots, Empty, IconPickerButton, Modal, Ring, Segmented } from '../components/ui'
 import { Glyph, Icon } from '../components/Icon'
 
 export const goalTasks = (g: Goal, tasks: Record<string, Task>): Task[] => Object.values(tasks).filter((t) => t.goalId === g.id)
@@ -130,7 +130,7 @@ function GoalCard({ g, onEdit }: { g: Goal; onEdit: () => void }): JSX.Element {
       <div className="goal-foot">
         <Button small kind={g.done ? 'default' : 'primary'} icon={g.done ? 'undo' : 'trophy'} onClick={() => setGoalDone(g.id, !g.done)}>{g.done ? 'Reopen' : 'Complete goal'}</Button>
         <div className="spacer" />
-        <ConfirmButton onConfirm={() => removeItem('goals', g.id, 'goal')} label="" />
+        <button className="icon-btn" title="Delete goal" aria-label="Delete goal" onClick={() => removeItem('goals', g.id, 'goal')}><Icon name="trash" size={14} /></button>
       </div>
     </div>
   )

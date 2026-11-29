@@ -1,9 +1,10 @@
+import { nameKey } from '../lib/pageNames'
 import { useState } from 'react'
 import { act, emit, pageItems, patch, removeItem, upsert, useData } from '../store'
 import type { Metric } from '../types'
 import { COLORS } from '../lib/defaults'
 import { DAYS_SHORT, MONTHS_LONG, addDays, friendlyDay, parseDay, today, uid, weekStartOf } from '../lib/util'
-import { BarChart, Button, ColorDots, ConfirmButton, Empty, IconPickerButton, Modal, Progress, Segmented, Sparkline } from '../components/ui'
+import { BarChart, Button, ColorDots, Empty, IconPickerButton, Modal, Progress, Segmented, Sparkline } from '../components/ui'
 import { Glyph, Icon } from '../components/Icon'
 
 const PRESETS: Partial<Metric>[] = [
@@ -59,6 +60,8 @@ function MetricChart({ m, range }: { m: Metric; range: Range }): JSX.Element {
 function MetricEditor({ metric, onClose }: { metric: Metric; onClose: () => void }): JSX.Element {
   const [m, setM] = useState(metric)
   const set = (p: Partial<Metric>): void => setM({ ...m, ...p })
+  const duplicate = useData(d => Object.values(d.metrics).some(metric => metric.id !== m.id &&
+    !d.pages[metric.pageId]?.deletedAt && nameKey(metric.name) === nameKey(m.name)))
   return (
     <Modal onClose={onClose} width={480}>
       <div className="modal-head"><h3>{metric.name ? 'Edit tracker' : 'New tracker'}</h3></div>
@@ -84,10 +87,11 @@ function MetricEditor({ metric, onClose }: { metric: Metric; onClose: () => void
         <ColorDots value={m.color} colors={COLORS} onChange={(color) => set({ color })} />
       </div>
       <div className="modal-foot">
-        {metric.name && <ConfirmButton onConfirm={() => { removeItem('metrics', m.id, 'tracker'); onClose() }} />}
+        {metric.name && <Button kind="ghost" small icon="trash" onClick={() => removeItem('metrics', m.id, 'tracker')}>Delete</Button>}
         <div className="spacer" />
         <Button onClick={onClose}>Cancel</Button>
-        <Button kind="primary" disabled={!m.name.trim()} onClick={() => { upsert('metrics', m); onClose() }}>Save</Button>
+        {duplicate && <small className="source-error" role="status">This tracker name is already in use.</small>}
+        <Button kind="primary" disabled={!m.name.trim() || duplicate} onClick={() => { upsert('metrics', {...m,name:m.name.trim()}); onClose() }}>Save</Button>
       </div>
     </Modal>
   )
