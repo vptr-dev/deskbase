@@ -15,6 +15,8 @@ const api = {
   vaultChange:(p:string,a:string)=>ipcRenderer.invoke('vault:change',p,a),
   exportFile: (text: string, name: string) => ipcRenderer.invoke('data:export', text, name),
   importFile: () => ipcRenderer.invoke('data:import'),
+  previewCleanup: (kind: string) => ipcRenderer.invoke('data:previewCleanup', kind),
+  cleanStorage: (kind: string, token: string) => ipcRenderer.invoke('data:cleanStorage', kind, token),
   storageBreakdown: () => ipcRenderer.invoke('data:breakdown'),
   listBackups: () => ipcRenderer.invoke('backups:list'),
   history: {
@@ -107,6 +109,9 @@ const api = {
     disconnect: (page: string) => ipcRenderer.invoke('trello:disconnect', page)
   },
   conn: {
+    browserAvailability: () => ipcRenderer.invoke('conn:browserAvailability'),
+    cancelAccount: (id: string) => ipcRenderer.invoke('conn:cancelAccount', id),
+    authorizeAccount: (id: string, provider: string, email?: string) => ipcRenderer.invoke('conn:authorizeAccount', id, provider, email),
     mailGrant:(id:string)=>ipcRenderer.invoke('conn:mailGrant',id),
     mailSeen:(spec:unknown,uid:string,revision:string,seen:boolean)=>ipcRenderer.invoke('conn:mailSeen',spec,uid,revision,seen),
     authorizeProvider:(id:string,kind:string,client:string,key:string)=>ipcRenderer.invoke('conn:authorizeProvider',id,kind,client,key),

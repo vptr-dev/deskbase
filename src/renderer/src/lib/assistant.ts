@@ -1,3 +1,4 @@
+import { confirmRemoval } from './confirmation'
 import { availablePageTitle, sourceNameTaken } from './pageNames'
 import { assistantPageDetails, editAssistantBlock, editAssistantLayout, editAssistantRoutine, editAssistantView, insertAssistantTool } from './assistantLayout'
 // The assistant: chats, what the model is told, the lookups it can ask for, and the changes it can make.
@@ -40,11 +41,14 @@ export const openChat = (id: string): void => act((d) => { d.assistant.active = 
 export const patchChat = (id: string, fn: (c: AssistantChat) => void): void => act((d) => { const c = chatOf(d, id); if (c) fn(c) }, { history: false })
 
 export function deleteChat(id: string): void {
-  act((d) => {
-    d.assistant.chats = d.assistant.chats.filter((c) => c.id !== id)
-    if (d.assistant.active === id) d.assistant.active = d.assistant.chats[0]?.id ?? null
+  if (!getData().assistant.chats.some(chat => chat.id === id)) return
+  confirmRemoval('this chat', () => {
+    act(d => {
+      d.assistant.chats = d.assistant.chats.filter(c => c.id !== id)
+      if (d.assistant.active === id) d.assistant.active = d.assistant.chats[0]?.id ?? null
+    })
+    toast('Chat deleted', { undo: true })
   })
-  toast('Chat deleted', { undo: true })
 }
 
 export const useAssistant = create<{ open: boolean }>(() => ({ open: false }))

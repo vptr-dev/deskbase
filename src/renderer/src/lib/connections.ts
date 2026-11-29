@@ -84,7 +84,14 @@ export async function setSecret(id: string, value: string | null): Promise<void>
   clearFeedCache(id)
 }
 
-function clearFeedCache(id:string):void {
+export function clearSavedFeeds(): void {
+  const ids = getData().connections.map(connection => connection.id)
+  for (const id of ids) clearFeedCache(id)
+  act(data => { for (const connection of data.connections) delete connection.offline }, { history: false })
+  useFeeds.setState({ results: {}, busy: {} })
+}
+
+export function clearFeedCache(id:string):void {
   const belongs=(key:string)=>key===id || key.startsWith(JSON.stringify([id]).slice(0,-1)+',')
   for(const key of latestRequest.keys())if(belongs(key))latestRequest.delete(key)
   useFeeds.setState(s=>({

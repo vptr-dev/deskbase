@@ -20,6 +20,8 @@ jobs:
       run:
         shell: bash
     env:
+      DESKBASE_GOOGLE_CLIENT_ID: ${{ vars.DESKBASE_GOOGLE_CLIENT_ID }}
+      DESKBASE_MICROSOFT_CLIENT_ID: ${{ vars.DESKBASE_MICROSOFT_CLIENT_ID }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4

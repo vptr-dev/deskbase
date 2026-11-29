@@ -1,3 +1,4 @@
+import { cleanStorage, previewCleanup, type CleanupKind } from './storage'
 import { registerLauncherFiles } from './launcher-files'
 import { pathToFileURL } from 'node:url'
 import { registerMedia } from './media'
@@ -318,6 +319,8 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('data:breakdown', () => storageBreakdown())
+  ipcMain.handle('data:previewCleanup', (_event, kind: CleanupKind) => previewCleanup(kind))
+  ipcMain.handle('data:cleanStorage', (_event, kind: CleanupKind, token: string) => cleanStorage(kind, token))
   ipcMain.handle('backups:list', () => listBackups())
   ipcMain.handle('backups:create', () => createBackup('manual'))
   ipcMain.handle('backups:read', (_e, name: string) => readBackup(name))

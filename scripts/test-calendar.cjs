@@ -5,14 +5,14 @@ const esbuild = require('esbuild')
 async function test() {
   const built = await esbuild.build({
     stdin: {
-      contents: "export * from './src/renderer/src/lib/recurrence'; export * from './src/renderer/src/lib/calendarPlanning'; export { parseIcs } from './src/shared/feeds'",
+      contents: "export * from './src/renderer/src/lib/recurrence'; export * from './src/renderer/src/lib/calendarPlanning'; export * from './src/renderer/src/lib/workspaceSchedule'; export { parseIcs } from './src/shared/feeds'",
       resolveDir: process.cwd()
     },
     bundle: true, write: false, platform: 'node', format: 'cjs'
   })
   const entry = new Module('calendar-qa', module)
   entry._compile(built.outputFiles[0].text, 'calendar-qa.cjs')
-  const { normalizeRepeat, occurrence, nextTaskDate, freeRanges, parseIcs, timetableWeek } = entry.exports
+  const { normalizeRepeat, occurrence, nextTaskDate, freeRanges, parseIcs, timetableWeek, scheduledSwitch, switchRules } = entry.exports
 
   const rule = normalizeRepeat({
     start:'2026-11-23', interval:2, unit:'day', weekStart:1, days:[1],
@@ -43,6 +43,13 @@ async function test() {
     [{start:'2026-11-28',time:'10:00',endTime:'11:30',location:'Campus',allDay:false}],
     '2026-11-28',{start:540,end:1020},{campus:20}
   ),[{start:540,end:580},{start:690,end:780},{start:825,end:1020}])
+  const monday = Date.UTC(2026, 10, 30, 14)
+  const switches = [{ id: 'one', name: 'Work', switchRules: [{ id: 'monday', time: '09:00', days: [1], zone: 'America/New_York' }] }]
+  assert.equal(scheduledSwitch(switches, monday - 1, monday + 5000).at, monday)
+  assert.equal(scheduledSwitch([...switches, { ...switches[0], id: 'two' }], monday - 1, monday).space.id, 'one')
+  assert.equal(scheduledSwitch([{ ...switches[0], switchPaused: true }], monday, monday + 60000), undefined)
+  assert.equal(scheduledSwitch(switches, monday + 1, monday + 60000), undefined)
+  assert.equal(switchRules({ switchAt: '08:30' })[0].days.length, 7)
   console.log('Calendar date, time-zone and recurrence checks passed.')
 }
 test().catch(error=>{console.error(error);process.exitCode=1})

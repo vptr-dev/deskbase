@@ -8,7 +8,7 @@ import { normalizeRepeat, validDay } from './recurrence'
 import { uid } from './util'
 
 /** Matches CURRENT_SCHEMA in src/main/migrations.ts (saving stamps that value anyway). */
-export const SCHEMA = 34
+export const SCHEMA = 35
 
 export const PAGE_TYPES: { type: PageType; name: string; icon: string; desc: string }[] = [
   { type: 'doc', name: 'Page', icon: 'file-text', desc: 'Notes and documents' },
@@ -668,6 +668,9 @@ function normalizeSettings(raw: any): Settings {
   s.repeatPatterns=Array.isArray(s.repeatPatterns)?s.repeatPatterns.flatMap(v=>{const rule=normalizeRepeat(v?.rule);return v&&typeof v.name==='string'&&typeof rule==='object'?[{name:v.name,rule}]:[]}):[]
   s.blockSnippets = Array.isArray(s.blockSnippets) ? s.blockSnippets.filter(x => x && typeof x.id === 'string' && typeof x.name === 'string' && typeof x.pageId === 'string' && Array.isArray(x.blocks)).map(x => ({ ...x, blocks: normBlocks(x.blocks) })) : []
   s.savedThemes=Array.isArray(s.savedThemes)?s.savedThemes.filter(t=>t&&typeof t.name==='string'&&typeof t.json==='string'):[]
+  s.hiddenThemePresets = Array.isArray(s.hiddenThemePresets) ? [...new Set(s.hiddenThemePresets.filter(v => typeof v === 'string'))] : []
+  s.themeDirty = s.themeDirty === true
+  if (!s.savedThemes?.some(theme => theme.name === s.activeTheme)) delete s.activeTheme
   s.look = normalizeLook(raw?.look)
   s.notionSync = s.notionSync !== false
   const pl = raw?.place
@@ -719,7 +722,16 @@ function normalizeDesktop(raw: any): Desktop {
       id: s.id, name: typeof s.name === 'string' && s.name.trim() ? s.name : 'Workspace',
       icon: s.icon === '' ? '' : emojiToIcon(s.icon, 'monitor'),
       iconColor: typeof s.iconColor === 'string' ? s.iconColor : undefined,
-      switchAt: workspaceTime(s.switchAt), quietFrom: workspaceTime(s.quietFrom), quietUntil: workspaceTime(s.quietUntil),
+      switchAt: workspaceTime(s.switchAt),
+      switchPaused: s.switchPaused === true,
+      switchRules: Array.isArray(s.switchRules) ? s.switchRules.flatMap((r: any) => {
+        const time = workspaceTime(r?.time)
+        if (!time || typeof r.id !== 'string') return []
+        const days = Array.isArray(r.days) ? [...new Set<number>(r.days.filter((n: unknown) => Number.isInteger(n) && Number(n) >= 0 && Number(n) <= 6))] : [0, 1, 2, 3, 4, 5, 6]
+        let zone: string | undefined
+        try { if (typeof r.zone === 'string' && r.zone) zone = new Intl.DateTimeFormat(undefined, { timeZone: r.zone }).resolvedOptions().timeZone } catch { /* use local time */ }
+        return [{ id: r.id, time, days, zone }]
+      }) : undefined, quietFrom: workspaceTime(s.quietFrom), quietUntil: workspaceTime(s.quietUntil),
       landingPage: typeof s.landingPage === 'string' ? s.landingPage : undefined,
       archived: s.archived === true,
       arrangements: (Array.isArray(s.arrangements) ? s.arrangements : [])
@@ -740,6 +752,8 @@ function normalizeDesktop(raw: any): Desktop {
     templates: Array.isArray(r.templates) ? r.templates.filter((t: any) => t && typeof t.id === 'string' && typeof t.name === 'string' && Array.isArray(t.panels)).map((t: any) => ({
       id: t.id, name: t.name, panels: t.panels.filter((w: any) => w && typeof w.type === 'string' && w.config && typeof w.config === 'object')
     })) : [],
+    schedulePaused: raw?.schedulePaused === true,
+    scheduleCatchUp: raw?.scheduleCatchUp === true,
     enabled: r.enabled !== false,
     spaces,
     active,

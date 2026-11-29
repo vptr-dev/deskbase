@@ -10,7 +10,7 @@ import { FORMULA_FUNCTIONS, formulaText } from '../lib/formula'
 import { ChartSvg, chartData, chartGroupable, chartTitleOf } from '../components/DbChart'
 import { COLORS, coverStyle } from '../lib/defaults'
 import { DAYS_SHORT, MONTHS_LONG, addDays, friendlyDay, parseDay, today, uid, weekStartOf } from '../lib/util'
-import { Button, ColorDots, Empty, Menu, type MenuItem, Popover, Progress, Segmented } from '../components/ui'
+import { SourceSelect, Button, ColorDots, Empty, Menu, type MenuItem, Popover, Progress, Segmented } from '../components/ui'
 import { Glyph, Icon } from '../components/Icon'
 import { selectRoutineItem, useRoutineSelection } from '../lib/routines'
 import { api } from '../lib/api'
@@ -707,6 +707,18 @@ export function DatabaseView({ dbId, viewId, embedded }: { dbId: string; viewId?
         confirm: () => updateDb(dbId, s => { if (s.views.length > 1) s.views = s.views.filter(x => x.id !== v.id) })
       }) }
   ]
+  const compactTabs = db.views.length > 5
+  const renameField = (v: DbView): JSX.Element => (
+    <input key={v.id} className="input input-sm w-120" aria-label="View name" autoFocus defaultValue={v.name} onBlur={e => {
+      const name = e.target.value.trim()
+      if (name) updateView(dbId, v.id, x => { x.name = name })
+      renaming.current = null
+      force(k => k + 1)
+    }} onKeyDown={e => {
+      if (e.key === 'Escape') e.currentTarget.value = v.name
+      if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur()
+    }} />
+  )
   const groupable = db.props.filter((p) => p.type === 'select' || p.type === 'status')
   const dates = db.props.filter((p) => p.type === 'date')
   return (
@@ -714,15 +726,19 @@ export function DatabaseView({ dbId, viewId, embedded }: { dbId: string; viewId?
       <div className="db-toolbar">
         {!viewId && (
           <div className="db-tabs">
-            {db.views.map((v) => (
-              renaming.current === v.id ? (
-                <input key={v.id} className="input input-sm w-120" autoFocus defaultValue={v.name} onBlur={(e) => { const n = e.target.value.trim(); if (n) updateView(dbId, v.id, (x) => { x.name = n }); renaming.current = null; force((k) => k + 1) }} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
-              ) : (
-                <button key={v.id} className={`db-tab ${v.id === view.id ? 'active' : ''}`} onClick={(e) => { if (v.id === view.id) setViewEl({ el: e.currentTarget, id: v.id }); else setActive(v.id) }}>
-                  <Icon name={VIEW_TYPES.find((t) => t.type === v.type)?.icon ?? 'table'} size={13} />{v.name}
-                </button>
-              )
-            ))}
+            {compactTabs ? <>
+              {renaming.current === view.id ? renameField(view) : <SourceSelect label="Database view" value={view.id}
+                onChange={setActive} options={db.views.map(item => ({
+                  value: item.id, label: item.name, detail: VIEW_TYPES.find(type => type.type === item.type)?.name
+                }))} />}
+              <button className="icon-btn" title="Current view options" aria-label="Current view options"
+                onClick={e => setViewEl({ el: e.currentTarget, id: view.id })}><Icon name="more" size={14} /></button>
+            </> : db.views.map(v => renaming.current === v.id ? renameField(v) :
+              <button key={v.id} aria-pressed={v.id === view.id} className={'db-tab' + (v.id === view.id ? ' active' : '')}
+                onClick={e => { if (v.id === view.id) setViewEl({ el: e.currentTarget, id: v.id }); else setActive(v.id) }}>
+                <Icon name={VIEW_TYPES.find(t => t.type === v.type)?.icon ?? 'table'} size={13} />{v.name}
+              </button>
+            )}
             <button className="icon-btn" title="Add a view" onClick={(e) => setAddEl(e.currentTarget)}><Icon name="plus" size={14} /></button>
           </div>
         )}

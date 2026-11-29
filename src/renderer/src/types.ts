@@ -421,6 +421,8 @@ export interface DeskWidget {
 /** A workspace: its own set of panels on the screen. Pages are shared by all workspaces. */
 export interface PanelPlacement { x: number; y: number; w: number; h: number }
 export interface WorkspaceArrangement { id: string; name: string; positions: Record<string, PanelPlacement> }
+export interface WorkspaceSwitchRule { id: string; time: string; days: number[]; zone?: string }
+
 export interface DeskSpace {
   landingPage?: string
   arrangements?: WorkspaceArrangement[]
@@ -428,12 +430,16 @@ export interface DeskSpace {
   quietFrom?: string
   quietUntil?: string
   switchAt?: string
+  switchRules?: WorkspaceSwitchRule[]
+  switchPaused?: boolean
   iconColor?: string
   id: string
   name: string
   icon: string
 }
 export interface Desktop {
+  schedulePaused?: boolean
+  scheduleCatchUp?: boolean
   templates?: { id: string; name: string; panels: DeskWidget[] }[]
   enabled: boolean
   spaces: DeskSpace[]
@@ -686,6 +692,9 @@ export interface Settings {
   blockSnippets?: { id:string; name:string; pageId:string; blocks:Block[] }[]
   repeatPatterns?: {name:string;rule:CustomRepeat}[]
   panelViews?: {name:string;type:WidgetType;config:Record<string,any>}[]
+  hiddenThemePresets?: string[]
+  activeTheme?: string
+  themeDirty?: boolean
   savedThemes?: {name:string; json:string; panels?:WidgetStyle}[]
   searchKey?: string
   quickAddKey?: string

@@ -1,3 +1,6 @@
+import { confirmAction } from '../lib/confirmation'
+import { scheduledSwitch, switchRules, WEEKDAYS } from '../lib/workspaceSchedule'
+import type { WorkspaceSwitchRule } from '../types'
 import { panelUsesNamedSource } from '../components/NamedSources'
 import { MIN_PANEL_WIDTH, MIN_PANEL_HEIGHT } from '../../../shared/panelBounds'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -201,6 +204,60 @@ function WorkspaceDestination({ w, displays }: { w: DeskWidget; displays: Displa
   </details>
 }
 
+function WorkspaceSchedule(): JSX.Element {
+  const desktop = useData(d => d.desktop)
+  const space = desktop.spaces.find(s => s.id === desktop.active)!
+  const rules = switchRules(space)
+  const set = (edit: (rules: WorkspaceSwitchRule[]) => WorkspaceSwitchRule[]): void => act(d => {
+    const current = d.desktop.spaces.find(s => s.id === space.id)
+    if (!current) return
+    current.switchRules = edit(switchRules(current))
+    delete current.switchAt
+  })
+  const [now, clock] = useState(Date.now)
+  useEffect(() => {
+    const timer = setInterval(() => clock(Date.now()), 30000)
+    return () => clearInterval(timer)
+  }, [])
+  const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const zones = [...new Set([localZone, 'UTC', ...Intl.supportedValuesOf('timeZone'), ...rules.flatMap(rule => rule.zone ? [rule.zone] : [])])]
+  const next = desktop.schedulePaused ? undefined : scheduledSwitch(desktop.spaces, now, now + 8 * 86400000)
+  return <>
+    <p className="muted small">Automatically switch to this workspace on selected days. If two workspaces match, the first in the workspace list wins.</p>
+    <div className="row gap-sm wrap">
+      <Button small onClick={() => act(d => { d.desktop.schedulePaused = !d.desktop.schedulePaused })}>{desktop.schedulePaused ? 'Resume all schedules' : 'Pause all schedules'}</Button>
+      <Button small disabled={!rules.length} onClick={() => act(d => {
+        const target = d.desktop.spaces.find(s => s.id === space.id)
+        if (target) target.switchPaused = !target.switchPaused
+      })}>{space.switchPaused ? 'Resume this workspace' : 'Pause this workspace'}</Button>
+    </div>
+    <label className="row gap-xs"><input type="checkbox" checked={desktop.scheduleCatchUp === true}
+      onChange={e => act(d => { d.desktop.scheduleCatchUp = e.target.checked })} />Catch up after sleep or startup</label>
+    <p className="small" role="status">{next ? 'Next switch: ' + next.space.name + ' · ' + new Date(next.at).toLocaleString() : desktop.schedulePaused ? 'All schedules paused' : 'No upcoming switch'}</p>
+    {rules.map(rule => <div key={rule.id} className="workspace-rule">
+      <div className="row gap-sm wrap">
+        <input className="input input-sm" type="time" aria-label="Switch time" value={rule.time}
+          onChange={e => { const time = e.target.value; if (time) set(items => items.map(item => item.id === rule.id ? { ...item, time } : item)) }} />
+        <select className="input input-sm" aria-label="Schedule time zone" value={rule.zone ?? ''}
+          onChange={e => { const zone = e.target.value || undefined; set(items => items.map(item => item.id === rule.id ? { ...item, zone } : item)) }}>
+          <option value="">Local time ({localZone})</option>{zones.map(zone => <option key={zone}>{zone}</option>)}
+        </select>
+        <Button small kind="ghost" icon="trash" title="Delete switch time" onClick={() => confirmAction({
+          title: 'Delete switch time?', message: 'This removes one scheduled switch for ' + space.name + '.', action: 'Delete schedule',
+          confirm: () => set(items => items.filter(item => item.id !== rule.id))
+        })} />
+      </div>
+      <div className="row wrap gap-xs" role="group" aria-label="Switch weekdays">
+        {WEEKDAYS.map((label, day) => <button type="button" className="chip-btn" key={label} aria-pressed={rule.days.includes(day)}
+          onClick={() => set(items => items.map(item => item.id === rule.id ? {
+            ...item, days: item.days.includes(day) ? item.days.filter(n => n !== day) : [...item.days, day]
+          } : item))}>{label}</button>)}
+      </div>
+    </div>)}
+    <Button small icon="plus" onClick={() => set(items => [...items, { id: uid(), time: '09:00', days: [1, 2, 3, 4, 5] }])}>Add switch time</Button>
+  </>
+}
+
 function WorkspaceOptions({ displays }: { displays: DisplayInfo[] }) {
   const desk = useData(d=>d.desktop)
   const pages = useData(d=>d.pages)
@@ -225,7 +282,14 @@ function WorkspaceOptions({ displays }: { displays: DisplayInfo[] }) {
     act(d=>{for(const w of d.desktop.widgets){const p=items.find(([id])=>id===w.id)?.[1];if(p && w.space===space.id)Object.assign(w,p)}})
   }
   return <details className="workspace-options"><summary>Workspace settings</summary>
-    <div className="form-grid">
+    <div className="workspace-options-grid">
+      <section><h4>Workspace</h4>
+      <p className="muted small">Choose what opens when you switch here and how this workspace appears.</p>
+      <div className="form-grid">
+      <Field label="Name"><input className="input input-sm" aria-label="Workspace name" value={space.name} onChange={e => {
+        const value = e.target.value
+        act(d => { const target = d.desktop.spaces.find(item => item.id === space.id); if (target) target.name = value })
+      }} /></Field>
       <Field label="Landing page"><select className="input input-sm" aria-label="Workspace landing page" value={space.landingPage || ''} onChange={e=>act(d=>{d.desktop.spaces.find(s=>s.id===space.id)!.landingPage=e.target.value||undefined})}>
         <option value="">None</option>{Object.values(pages).filter(p=>!p.deletedAt&&!p.rowOf).map(p=><option key={p.id} value={p.id}>{p.title||'Untitled'}</option>)}
       </select></Field>
@@ -243,6 +307,11 @@ function WorkspaceOptions({ displays }: { displays: DisplayInfo[] }) {
         act(d=>{d.desktop.spaces.find(s=>s.id===space.id)!.archived=true})
       }}>Archive</Button></Field>
       {desk.spaces.some(s=>s.archived) && <Field label="Archived workspaces">{desk.spaces.filter(s=>s.archived).map(s=><Button key={s.id} small onClick={()=>act(d=>{d.desktop.spaces.find(x=>x.id===s.id)!.archived=false})}>Restore {s.name}</Button>)}</Field>}
+      </div></section>
+      <section><h4>Scheduled switching</h4><WorkspaceSchedule /></section>
+      <section><h4>Panel arrangements</h4>
+      <p className="muted small">Save panel positions for a display setup and compare them before restoring.</p>
+      <div className="form-grid">
       <Field label="Save panel arrangement"><input className="input input-sm" aria-label="Arrangement name" placeholder="Laptop or External monitor" value={name} onChange={e=>setName(e.target.value)} />
         <Button small disabled={!name.trim() || !positions.size} onClick={saveArrangement}>Save arrangement</Button>
       </Field>
@@ -251,10 +320,17 @@ function WorkspaceOptions({ displays }: { displays: DisplayInfo[] }) {
       </select></Field>}
       {layout && <><ScreenMap displays={displays} widgets={[...positions.values()].filter(w=>layout.positions[w.id]).map(w=>({...w,...layout.positions[w.id]}))} selected={null} onSelect={()=>{}} readOnly/>
         <div className="row wrap gap-sm"><Button small disabled={!changed.length} onClick={()=>restore(changed)}>Restore moved panels ({changed.length})</Button>
-          <Button small onClick={()=>act(d=>{const s=d.desktop.spaces.find(s=>s.id===space.id)!;s.arrangements=s.arrangements?.filter(a=>a.id!==pick)})}>Remove arrangement</Button>
+          <Button small onClick={() => confirmAction({
+          title: 'Delete saved arrangement?', message: 'Remove "' + layout.name + '" from this workspace?', action: 'Delete arrangement',
+          confirm: () => act(d => {
+            const target = d.desktop.spaces.find(s => s.id === space.id)
+            if (target) target.arrangements = target.arrangements?.filter(a => a.id !== layout.id)
+          })
+        })}>Remove arrangement</Button>
         </div>
         {changed.map(([id,p])=><Field key={id} label={widgetTitle(positions.get(id)!,getData())}><Button small onClick={()=>restore([[id,p]])}>Restore panel</Button></Field>)}
       </>}
+      </div></section>
     </div>
   </details>
 }
@@ -510,7 +586,6 @@ export function DesktopPage(): JSX.Element {
       <div className="desk-toolbar">
         <Button kind="primary" small icon="plus" onClick={() => setAdding(true)}>Add panel</Button>
         <PanelTemplates />
-        <label className="row small gap-xs">Switch here daily at <input className="input input-sm" type="time" value={desk.spaces.find(s=>s.id===desk.active)?.switchAt??''} onChange={e=>act(d=>{const s=d.desktop.spaces.find(x=>x.id===d.desktop.active);if(s)s.switchAt=e.target.value||undefined})}/></label>
         {panels.some(w => w.locked) && <Button small icon="unlock" onClick={() => act(d => {
           for (const panel of activePanels(d.desktop)) panel.locked = false
         })}>Unlock panels</Button>}

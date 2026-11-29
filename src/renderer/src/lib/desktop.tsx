@@ -1,3 +1,4 @@
+import { scheduledSwitch } from './workspaceSchedule'
 import { confirmAction } from './confirmation'
 import { rememberWorkspaceNavigation, showWorkspaceNavigation } from './tabs'
 import { WidgetActionHost } from '../components/WidgetActionHost'
@@ -595,14 +596,18 @@ async function reconcile(): Promise<void> {
 /** Starts the desktop widgets for this session. Call once after the data has loaded. */
 export function startDesktop(): () => void {
   if (!isDesktop) return () => {}
-  let lastSlot=''
-  const schedule=():void=>{
-    const now=new Date(), time=[now.getHours(),now.getMinutes()].map(n=>String(n).padStart(2,'0')).join(':')
-    const slot=now.toDateString()+time
-    if(slot===lastSlot)return
-    lastSlot=slot
-    const dest=getData().desktop.spaces.find(s=>!s.archived && s.switchAt===time)
-    if(dest)switchSpace(dest.id)
+  let lastCheck: number | undefined
+  const schedule = (): void => {
+    const now = Date.now()
+    const desk = getData().desktop
+    const minute = Math.floor(now / 60000) * 60000
+    const from = desk.scheduleCatchUp
+      ? Math.max(now - 86400000, (lastCheck ?? now - 86400000) + 1)
+      : Math.max(minute, (lastCheck ?? minute - 1) + 1)
+    lastCheck = now
+    if (desk.schedulePaused || from > now) return
+    const next = scheduledSwitch(desk.spaces, from, now, true)
+    if (next && next.space.id !== desk.active) switchSpace(next.space.id)
   }
   schedule()
   const scheduleTimer=setInterval(schedule,15000)

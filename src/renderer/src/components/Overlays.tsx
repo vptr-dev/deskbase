@@ -1,9 +1,11 @@
+import { focusBlock, plainText } from '../lib/links'
+import type { Block } from '../types'
 import { isCreativeDatabase } from '../lib/creativeProjects'
 import { pageCatalog, pageGroups, type PageGroup } from '../lib/pageCatalog'
 import { sourceNameTaken } from '../lib/pageNames'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { newTab, reopenTab } from '../lib/tabs'
-import { updatePage, createCreativePage, createToolDocument, createPage, getData, openPage, openSettings, openView, setOverlay, setSettings, toast, useApp, useData, undo, redo } from '../store'
+import { updatePage, createCreativePage, createToolDocument, createPage, getData, openPage, openSettings, openView, setOverlay, setSettings, setAppearance, toast, useApp, useData, undo, redo } from '../store'
 import { PAGE_TYPES, typeInfo } from '../lib/defaults'
 import { useFeeds } from '../lib/connections'
 import { api, isDesktop } from '../lib/api'
@@ -134,7 +136,18 @@ export function NewPageDialog(): JSX.Element {
 }
 
 // ---------- Search / command palette ----------
-interface Result { id: string; icon: string; title: string; sub?: string; run: () => void; page?: string }
+interface Result { id: string; icon: string; title: string; sub?: string; run: () => void; page?: string; group?: string }
+
+function matchingContent(blocks: Block[], terms: string[]): Block | undefined {
+  for (const block of blocks) {
+    if (terms.every(term => block.text.toLowerCase().includes(term))) return block
+    for (const column of block.cols ?? []) {
+      const match = matchingContent(column, terms)
+      if (match) return match
+    }
+  }
+  return undefined
+}
 
 export function CommandPalette(): JSX.Element {
   const [q, setQ] = useState('')
@@ -146,34 +159,65 @@ export function CommandPalette(): JSX.Element {
     const ql = q.trim().toLowerCase()
     const out: Result[] = []
     const pages = Object.values(data.pages).filter((p) => !p.deletedAt)
-    const pageMatch = (ql ? pages.filter((p) => (p.title || 'untitled').toLowerCase().includes(ql) || p.blocks.some((b) => b.text.toLowerCase().includes(ql))) : data.recent.map((id) => data.pages[id]).filter((p) => p && !p.deletedAt))
-    for (const p of pageMatch.slice(0, 10)) {
-      const hit = ql && !(p.title || '').toLowerCase().includes(ql) ? p.blocks.find((b) => b.text.toLowerCase().includes(ql))?.text : undefined
-      out.push({ id: 'p' + p.id, icon: p.icon || typeInfo(p.type).icon, title: p.title || 'Untitled', sub: hit ? hit.slice(0, 80) : p.rowOf ? `in ${data.pages[p.rowOf]?.title || 'Untitled'}` : typeInfo(p.type).name, page: p.id, run: () => openPage(p.id) })
+    const terms = ql.split(/\s+/).filter(Boolean)
+    const matches = (text: string): boolean => terms.every(term => text.toLowerCase().includes(term))
+    const pageResults = (group: string, items: typeof pages): void => {
+      for (const p of items) out.push({
+        id: 'p' + p.id, icon: p.icon || typeInfo(p.type).icon, title: p.title || 'Untitled', page: p.id,
+        sub: p.rowOf || p.parentId ? data.pages[p.rowOf || p.parentId!]?.title || typeInfo(p.type).name : typeInfo(p.type).name,
+        run: () => openPage(p.id), group
+      })
+    }
+    if (!terms.length) {
+      const pinned = pages.filter(page => page.favorite).slice(0, 5)
+      const recent = data.recent.flatMap(id => {
+        const page = data.pages[id]
+        return page && !page.deletedAt && !pinned.includes(page) ? [page] : []
+      }).slice(0, 7)
+      pageResults('Pinned pages', pinned)
+      pageResults('Recent pages', recent)
+    } else {
+      const hits = pages.flatMap(page => {
+        const title = (page.title || 'Untitled').toLowerCase()
+        const rank = title === ql ? 0 : title.startsWith(ql) ? 1 : matches(title) ? 2 : 3
+        const block = rank === 3 ? matchingContent(page.blocks, terms) : undefined
+        return rank < 3 || block ? [{ page, rank, block }] : []
+      }).sort((a, b) => a.rank - b.rank || Number(!!b.page.favorite) - Number(!!a.page.favorite) ||
+        b.page.updatedAt - a.page.updatedAt)
+      for (const { page, block } of hits.slice(0, 12)) {
+        pageResults('Pages', [page])
+        if (block) {
+          const result = out.at(-1)!
+          const text = plainText(block.text)
+          const at = text.toLowerCase().indexOf(terms[0])
+          const start = Math.max(0, at - 28)
+          result.sub = (start ? '…' : '') + text.slice(start, start + 108)
+          result.run = () => { openPage(page.id); focusBlock(block.id, 'start') }
+        }
+      }
     }
     if (ql) {
-      for (const t of Object.values(data.tasks).filter((t) => t.title.toLowerCase().includes(ql) || t.notes.toLowerCase().includes(ql)).slice(0, 8)) {
-        out.push({ id: 't' + t.id, icon: t.done ? 'circle-check' : 'circle', title: t.title, sub: data.pages[t.pageId]?.title, run: () => openPage(t.pageId) })
+      for (const t of Object.values(data.tasks).filter((t) => data.pages[t.pageId] && !data.pages[t.pageId].deletedAt && matches(t.title + ' ' + t.notes)).slice(0, 8)) {
+        out.push({ id: 't' + t.id, icon: t.done ? 'circle-check' : 'circle', title: t.title, sub: data.pages[t.pageId]?.title, group: 'Tasks', run: () => openPage(t.pageId) })
       }
-      for (const j of Object.values(data.journal).filter((j) => (j.title + j.text).toLowerCase().includes(ql)).slice(0, 5)) {
-        out.push({ id: 'j' + j.id, icon: 'notebook-pen', title: j.title || j.date, sub: j.text.slice(0, 80), run: () => openPage(j.pageId) })
+      for (const j of Object.values(data.journal).filter((j) => data.pages[j.pageId] && !data.pages[j.pageId].deletedAt && matches(j.title + ' ' + j.text)).slice(0, 5)) {
+        out.push({ id: 'j' + j.id, icon: 'notebook-pen', title: j.title || j.date, sub: j.text.slice(0, 80), group: 'Journal', run: () => openPage(j.pageId) })
       }
-      for (const h of Object.values(data.habits).filter((h) => h.name.toLowerCase().includes(ql)).slice(0, 5)) {
-        out.push({ id: 'h' + h.id, icon: h.icon, title: h.name, sub: 'Habit', run: () => openPage(h.pageId) })
+      for (const h of Object.values(data.habits).filter((h) => data.pages[h.pageId] && !data.pages[h.pageId].deletedAt && matches(h.name)).slice(0, 5)) {
+        out.push({ id: 'h' + h.id, icon: h.icon, title: h.name, sub: data.pages[h.pageId].title, group: 'Habits', run: () => openPage(h.pageId) })
       }
     }
     if(ql){
-      const matches=(text:string)=>text.toLowerCase().includes(ql)
       for(const p of pages){
         const items=[...(p.entries??[]).map(x=>x.name),...(p.cards??[]).map(x=>x.question),...(p.wishlist?.items??[]).map(x=>x.name)]
-        for(const [i,title] of items.entries())if(matches(title)&&out.length<35)out.push({id:p.id+'-entry-'+i,icon:typeInfo(p.type).icon,title,sub:p.title,page:p.id,run:()=>openPage(p.id)})
+        for(const [i,title] of items.entries())if(matches(title)&&out.length<35)out.push({id:p.id+'-entry-'+i,icon:typeInfo(p.type).icon,title,sub:p.title,page:p.id,group:'Lists and cards',run:()=>openPage(p.id)})
       }
       for(const c of data.connections){
         if(c.off)continue
         const feed=feeds[c.id]
         for(const item of [...(feed?.items??[]),...(feed?.events??[])]){
           if(out.length>=45)break
-          if(matches(item.title))out.push({id:c.id+'-'+item.id,icon:'plug',title:item.title,sub:c.name,run:()=>{if(item.url&&(item.url.startsWith('https://')||item.url.startsWith('http://')))void api.openExternal(item.url);else openView('@connections')}})
+          if(matches(item.title))out.push({id:c.id+'-'+item.id,icon:'plug',title:item.title,sub:c.name,group:'Connections',run:()=>{if(item.url&&(item.url.startsWith('https://')||item.url.startsWith('http://')))void api.openExternal(item.url);else openView('@connections')}})
         }
       }
     }
@@ -190,12 +234,12 @@ export function CommandPalette(): JSX.Element {
       { id: 'c-look', icon: 'palette', title: 'Appearance', sub: 'Themes, surface, fonts', run: () => openView('@appearance') },
       { id: 'c-assistant', icon: 'sparkle', title: 'Assistant', sub: 'Chats', run: () => openView('@assistant') },
       { id: 'c-connections', icon: 'plug', title: 'Connections', sub: 'Calendars, feeds, GitHub, Notion', run: () => openView('@connections') },
-      ...(['glass', 'blur', 'frosted', 'solid'] as const).map((v) => ({ id: 'c-surface-' + v, icon: 'layers', title: 'Surface: ' + v[0].toUpperCase() + v.slice(1), run: () => setSettings((x) => { x.look = { ...x.look, surface: v } }) })),
+      ...(['glass', 'blur', 'frosted', 'solid'] as const).map((v) => ({ id: 'c-surface-' + v, icon: 'layers', title: 'Surface: ' + v[0].toUpperCase() + v.slice(1), run: () => setAppearance(x => { x.look.surface = v; if ((v === 'blur' || v === 'frosted') && !x.look.blur) x.look.blur = 28 }) })),
       { id: 'c-values', icon: 'gem', title: 'Values and rules', sub: 'Your own numbers', run: () => setOverlay('values') },
       { id: 'c-quickadd', icon: 'square-check-big', title: 'Quick add task', sub: 'Ctrl Shift Space', run: () => setOverlay('quickAdd') },
       { id: 'c-settings', icon: 'settings', title: 'Open settings', sub: 'Ctrl ,', run: () => openSettings() },
       { id: 'c-trash', icon: 'trash', title: 'Open trash', run: () => openView('@trash') },
-      { id: 'c-theme', icon: 'contrast', title: 'Toggle dark mode', run: () => { const dark = document.documentElement.dataset.theme === 'dark'; setSettings((s) => { s.theme = dark ? 'light' : 'dark' }) } },
+      { id: 'c-theme', icon: 'contrast', title: 'Toggle dark mode', run: () => { const dark = document.documentElement.dataset.theme === 'dark'; setAppearance((s) => { s.theme = dark ? 'light' : 'dark' }) } },
       { id: 'c-sidebar', icon: 'sidebar', title: 'Toggle sidebar', sub: 'Ctrl \\', run: () => setSettings((s) => { s.sidebarCollapsed = !s.sidebarCollapsed }) },
       { id: 'c-export', icon: 'download', title: 'Export all data', run: () => exportAll() },
       { id: 'c-ai', icon: 'sparkles', title: 'Ask the assistant', sub: 'Ctrl J', run: () => toggleAssistant() },
@@ -205,32 +249,41 @@ export function CommandPalette(): JSX.Element {
       { id: 'c-keys', icon: 'keyboard', title: 'Keyboard shortcuts', sub: 'Ctrl /', run: () => setOverlay('shortcuts') },
       ...PAGE_TYPES.map((t) => ({ id: 'c-new-' + t.type, icon: t.icon, title: `New ${t.name.toLowerCase()} page`, run: () => { createToolDocument(t.type, null); setOverlay(null) } }))
     ]
-    out.push(...cmds.filter((c) => !ql || c.title.toLowerCase().includes(ql)).slice(0, ql ? 6 : 4))
+    out.push(...cmds.filter((c) => !ql || matches(c.title)).slice(0, ql ? 6 : 4).map(c => ({ ...c, group: 'Commands' })))
     return out
   }, [q, data, feeds])
+  const highlight = results.length ? Math.max(0, Math.min(sel, results.length - 1)) : -1
   useEffect(() => setSel(0), [q])
-  useEffect(() => { listRef.current?.querySelector('.active')?.scrollIntoView({ block: 'nearest' }) }, [sel])
+  useEffect(() => { listRef.current?.querySelector('.active')?.scrollIntoView({ block: 'nearest' }) }, [highlight])
   const run = (r?: Result, inTab = false): void => { if (!r) return; setOverlay(null); if (inTab && r.page) newTab(r.page); else r.run() }
   return (
-    <Modal onClose={() => setOverlay(null)} width={600} className="palette">
+    <Modal onClose={() => setOverlay(null)} width={600} className="palette" label="Search workspace">
       <div className="palette-input">
         <Icon name="search" size={18} />
-        <input id="palette-q" autoFocus placeholder="Search pages, tasks, journal, or run a command" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => {
-          if (e.key === 'ArrowDown') { e.preventDefault(); setSel((s) => Math.min(results.length - 1, s + 1)) }
-          if (e.key === 'ArrowUp') { e.preventDefault(); setSel((s) => Math.max(0, s - 1)) }
-          if (e.key === 'Enter') run(results[sel], e.ctrlKey || e.metaKey)
-        }} />
+        <input id="palette-q" autoFocus role="combobox" aria-label="Search workspace"
+          aria-controls="palette-results" aria-expanded="true" aria-autocomplete="list"
+          aria-activedescendant={highlight >= 0 ? 'palette-item-' + highlight : undefined}
+          placeholder="Search pages, tasks, or commands" value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => {
+            if (e.nativeEvent.isComposing || !results.length) return
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault()
+              setSel((highlight + (e.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length)
+            }
+            if (e.key === 'Enter') { e.preventDefault(); run(results[highlight], e.ctrlKey || e.metaKey) }
+          }} />
       </div>
-      <div className="palette-list" ref={listRef}>
-        {!q && <div className="palette-section">Recent</div>}
+      <div id="palette-results" className="palette-list" role="listbox" aria-label="Search results" ref={listRef}>
         {results.map((r, i) => (
-          <button key={r.id} className={`palette-item ${i === sel ? 'active' : ''}`} onMouseEnter={() => setSel(i)} onClick={(e) => run(r, e.ctrlKey || e.metaKey)} onAuxClick={(e) => { if (e.button === 1) run(r, true) }}>
-            <span className="palette-icon"><Glyph value={r.icon} size={16} /></span>
-            <span className="palette-title">{r.title}</span>
-            {r.sub && <span className="palette-sub">{r.sub}</span>}
-          </button>
+          <div key={r.id} role="presentation">
+            {r.group && (i === 0 || results[i - 1].group !== r.group) && <div className="palette-section">{r.group}</div>}
+            <button id={'palette-item-' + i} role="option" aria-selected={i === highlight} className={'palette-item' + (i === highlight ? ' active' : '')}
+              onMouseEnter={() => setSel(i)} onClick={e => run(r, e.ctrlKey || e.metaKey)} onAuxClick={e => { if (e.button === 1) run(r, true) }}>
+              <span className="palette-icon"><Glyph value={r.icon} size={16} /></span>
+              <span className="palette-text"><span className="palette-title">{r.title}</span>{r.sub && <span className="palette-sub">{r.sub}</span>}</span>
+            </button>
+          </div>
         ))}
-        {results.length === 0 && <div className="muted pad">No results</div>}
+        {results.length === 0 && <div className="muted pad" role="status">No results</div>}
       </div>
     </Modal>
   )

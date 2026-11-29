@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.32.0 - 2026-11-29
+
+- Improved workspace search, sidebar keyboard navigation, page scroll restoration and the database view picker.
+- Unified theme editing, added named custom themes and improved the auto-hide sidebar.
+- Added scoped storage cleanup, additional confirmation prompts and weekday-based workspace schedules.
+- Added browser consent flows for Gmail, Google Calendar and Outlook for builds with registered provider clients.
+
 ## 0.31.0 - 2026-11-29
 
 - Made Trash a searchable page and organized Settings, Appearance, and New page around common actions and expandable controls.

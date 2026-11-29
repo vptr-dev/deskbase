@@ -1,16 +1,16 @@
 import { confirmAction } from '../lib/confirmation'
 import { type ReactNode, useEffect, useState } from 'react'
 import { create } from 'zustand'
-import { act, openView, setSettings, toast, useData } from '../store'
+import { act, openView, setAppearance, setSettings, toast, useData } from '../store'
 import type { Look, Settings, Surface } from '../types'
 import { ACCENTS, BACKDROPS, DEFAULT_LOOK, DEFAULT_WIDGET_STYLE, normalizeStyle, normalizeLook } from '../lib/defaults'
 import { FONT_CHOICES, PRESETS, TEXT_TONES, exportTheme, parseTheme, type ThemePreset } from '../lib/look'
 import { api, isDesktop } from '../lib/api'
 import { pickImageData } from '../lib/image'
-import { Button, Checkbox, Menu, OptionalColor, PreferenceGroup, Segmented, SideIndex, Toggle, useSectionIndex } from '../components/ui'
+import { Button, OptionalColor, PreferenceGroup, Segmented, SideIndex, Toggle, useSectionIndex } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { DeskLookPicker, Field, StyleFields } from '../components/WidgetConfig'
-import { fullStyle, widgetClass, widgetVars } from '../lib/widgetStyle'
+import { fullStyle } from '../lib/widgetStyle'
 import type { WidgetStyle } from '../types'
 
 function Section({ id, title, icon, children, aside }: { id: string; title: string; icon: string; children: ReactNode; aside?: ReactNode }): JSX.Element {
@@ -40,10 +40,12 @@ function Slider({ value, min, max, step = 1, onChange, unit = '' }: { value: num
   )
 }
 
-const setLook = (patch: Partial<Look>, key?: string): void => setSettings((s) => { s.look = { ...s.look, ...patch } }, key)
+const setLook = (patch: Partial<Look>, key?: string): void => setAppearance(s => { Object.assign(s.look, patch) }, key)
 
 function applyPreset(p: ThemePreset): void {
   setSettings((s) => {
+    delete s.activeTheme
+    s.themeDirty = false
     s.theme = p.theme
     s.accent = p.accent
     s.backdrop = p.backdrop
@@ -53,10 +55,10 @@ function applyPreset(p: ThemePreset): void {
   })
 }
 
-function PresetCard({ p, active }: { p: ThemePreset; active: boolean }): JSX.Element {
+function PresetCard({ p, active, select }: { p: ThemePreset; active: boolean; select: () => void }): JSX.Element {
   const [a, b, c] = p.swatch
   return (
-    <button className={`preset-card ${active ? 'active' : ''}`} onClick={() => applyPreset(p)}>
+    <button className={`preset-card ${active ? 'active' : ''}`} onClick={select}>
       <span className="preset-swatch" style={{ background: `radial-gradient(80% 90% at 0% 0%, ${a}, transparent), radial-gradient(80% 90% at 100% 100%, ${b}, transparent), ${p.theme === 'dark' ? '#14161f' : '#f4f5f8'}`, borderRadius: Math.min(14, (p.look.radius ?? 16) * 0.8) }}>
         <span className="preset-panel" style={{ borderRadius: Math.min(10, (p.look.radius ?? 16) * 0.55), background: p.theme === 'dark' ? 'rgba(30,32,44,.62)' : 'rgba(255,255,255,.66)' }}>
           <span className="preset-dot" style={{ background: c }} />
@@ -132,44 +134,21 @@ const DESK_INDEX = [
   { id: 'd-text', label: 'Text and titles', icon: 'type' }, { id: 'd-spacing', label: 'Spacing and arranging', icon: 'move' }, { id: 'd-reset', label: 'Reset', icon: 'restore' }
 ]
 
-/** A sample panel in the shared panel style. */
-function MenuContrastPreview() {
-  const [selected,setSelected]=useState(false)
-  return <details className="lab-section"><summary>Menu contrast</summary><div className="menu-contrast glass"><Menu onClose={()=>{}} items={[
-    {label:'Open page',icon:'external',onClick:()=>setSelected(false)},
-    {label:'Pin to sidebar',checked:selected,onClick:()=>setSelected(!selected)},
-    {label:'Move panel',icon:'move',disabled:true,hint:'Panel is locked'}
-  ]}/></div></details>
-}
-
-function PanelSample({ st }: { st: WidgetStyle }): JSX.Element {
-  return (
-    <div className="look-panel-sample">
-      <div className={`dw preview ${widgetClass(st)}`} data-theme={st.theme === 'auto' ? undefined : st.theme} style={widgetVars(st)}>
-        {st.header && <div className="dw-head"><span className="widget-title ellipsis">Today</span></div>}
-        <div className="dw-body">
-          <div className="sample-row"><span className="sample-check on" />Plan the week</div>
-          <div className="sample-row"><span className="sample-check" />Reply to Sam</div>
-          <div className="sample-row"><span className="sample-check" />Gym at 6</div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
 /** Everything about how the desktop panels look. Edits the style every panel shares. */
 function DesktopPlace(): JSX.Element {
   const desk = useData((d) => d.desktop)
   const st = fullStyle(undefined, desk.style, 'auto')
-  const shown = fullStyle(undefined, desk.style, 'glass')
   const own = desk.widgets.filter((w) => Object.keys(w.style ?? {}).length > 0).length
-  const set = (p: Partial<WidgetStyle>): void => act((d) => { d.desktop.style = { ...d.desktop.style, ...p } }, { key: 'deskstyle' })
+  const set = (p: Partial<WidgetStyle>): void => act(d => {
+    Object.assign(d.desktop.style, p)
+    d.settings.look.preset = 'custom'
+    d.settings.themeDirty = true
+    delete d.settings.activeTheme
+  }, { key: 'deskstyle' })
   return <>
     <Section id="d-looks" title="Looks" icon="wand-sparkles">
       <p className="muted small">Every panel on the desktop uses this style unless it has its own. Pick a look, then fine-tune it below.</p>
-      <PanelSample st={shown} />
-      <MenuContrastPreview/>
-      <DeskLookPicker style={st} onPick={(p) => act((d) => { d.desktop.style = { ...d.desktop.style, ...p } })} />
+      <DeskLookPicker style={st} onPick={set} />
     </Section>
     <Section id="d-background" title="Background" icon="layers"><StyleFields desktop part="background" style={st} set={set} /></Section>
     <Section id="d-edges" title="Edges" icon="shapes"><StyleFields desktop part="edges" style={st} set={set} /></Section>
@@ -195,10 +174,48 @@ export function AppearancePage(): JSX.Element {
   const l = s.look
   const isDark = document.documentElement.dataset.theme === 'dark'
   const blurs = [l.surface, l.panelSurface].some((x) => x === 'blur' || x === 'frosted')
-  const set = (fn: (x: Settings) => void, key?: string): void => setSettings(fn, key)
+  const set = setAppearance
   const panelStyle=useData(d=>d.desktop.style)
   const [includePanels,setIncludePanels]=useState(true)
   const [themeName,setThemeName]=useState('')
+  const [selectedTheme, selectTheme] = useState<string | undefined>(s.activeTheme)
+  const named = s.savedThemes ?? []
+  const hidden = s.hiddenThemePresets ?? []
+  const name = themeName.trim()
+  const match = named.find(theme => theme.name.toLowerCase() === name.toLowerCase())
+  const activeName = s.activeTheme ?? PRESETS.find(p => p.id === s.look.preset)?.name ?? 'Custom theme'
+  const switchTheme = (apply: () => void): void => {
+    if (!s.themeDirty && cssDraft === null) { apply(); return }
+    confirmAction({
+      title: 'Switch appearance?',
+      message: 'The current appearance has edits you have not saved as a theme.',
+      action: 'Switch appearance',
+      danger: false,
+      confirm: apply
+    })
+  }
+  const saveTheme = (nameToSave: string): void => {
+    const snapshot = { name: nameToSave, json: exportTheme(s), ...(includePanels ? { panels: { ...panelStyle } } : {}) }
+    setSettings(x => {
+      x.savedThemes = [...(x.savedThemes ?? []).filter(theme => theme.name !== nameToSave), snapshot]
+      x.look.preset = 'custom'
+      x.activeTheme = nameToSave
+      x.themeDirty = false
+    })
+    selectTheme(nameToSave)
+    setThemeName(nameToSave)
+    toast('Theme saved')
+  }
+  const renameTheme = (): void => {
+    if (!selectedTheme || !name || match) return
+    setSettings(x => {
+      const theme = x.savedThemes?.find(item => item.name === selectedTheme)
+      if (!theme) return
+      theme.name = name
+      if (x.activeTheme === selectedTheme) x.activeTheme = name
+    })
+    selectTheme(name)
+  }
   const [cssDraft, setCssDraft] = useState<string | null>(null)
   const place = useLookPlace((x) => x.place)
   const [mica, setMica] = useState<boolean | null>(null)
@@ -216,8 +233,11 @@ export function AppearancePage(): JSX.Element {
       if (!f) return
       const t = parseTheme(await f.text())
       if (!t) { toast('That file is not a theme', { kind: 'error' }); return }
-      setSettings((x) => { Object.assign(x, t); x.look = normalizeLook({ ...x.look, ...(t.look ?? {}) }) })
-      toast('Theme applied')
+      switchTheme(() => {
+        set(x => { Object.assign(x, t); x.look = normalizeLook({ ...x.look, ...(t.look ?? {}) }) })
+        setCssDraft(null)
+        toast('Theme applied')
+      })
     }
     input.click()
   }
@@ -236,29 +256,70 @@ export function AppearancePage(): JSX.Element {
             <Button small kind="ghost" icon="upload" onClick={importTheme}>Import</Button>
             <Button small kind="ghost" icon="download" onClick={() => api.exportFile(exportTheme(s), 'theme.json')}>Export</Button>
           </>}>
+            <div className="theme-current"><Icon name="palette" size={16} /> <strong>{activeName}</strong>{s.themeDirty && <span className="muted small">Unsaved theme edits</span>}</div>
             <div className="preset-grid">
-              <button className={'preset-card '+(l.preset==='custom'?'active':'')} aria-pressed={l.preset==='custom'} onClick={()=>set(x=>{x.look.preset='custom'})}><span className="custom-theme-swatch"><Icon name="palette" size={21}/></span><span className="preset-name">Custom theme</span></button>
-              {PRESETS.map((p) => <PresetCard key={p.id} p={p} active={l.preset === p.id} />)}
+              {PRESETS.filter(p => !hidden.includes(p.id)).map(p => <div className="theme-preset" key={p.id}>
+                <PresetCard p={p} active={l.preset === p.id} select={() => switchTheme(() => { applyPreset(p); setCssDraft(null) })} />
+                <Button small kind="ghost" icon="x" title={'Remove ' + p.name + ' preset'} onClick={() => confirmAction({
+                  title: 'Remove preset from the picker?',
+                  message: 'Hide "' + p.name + '" from Appearance. You can restore it later.',
+                  action: 'Remove preset',
+                  confirm: () => setSettings(x => {
+                    x.hiddenThemePresets = [...new Set([...(x.hiddenThemePresets ?? []), p.id])]
+                    if (x.look.preset === p.id) x.look.preset = 'custom'
+                  })
+                })} />
+              </div>)}
             </div>
-            {l.preset==='custom' && <div className="custom-theme-editor"><div className="theme-preview" data-surface={l.surface} data-density={s.density} aria-label="Custom theme preview" style={{'--preview-padding':s.density==='compact'?'8px':'14px','--preview-blur':l.blur+'px'} as React.CSSProperties}>
-              <aside><strong>Workspace</strong><span>Pages</span><b>Library</b></aside>
-              <section><strong>Library</strong><div className="preview-panel" style={{borderRadius:panelStyle.radius}}><small>Reading</small><span>Chapter notes</span></div>
-                <div className="preview-menu"><span>Open page</span><b>Pin to sidebar</b></div></section>
-            </div><div className="row wrap gap-sm">
-              <label>Accent <input type="color" value={s.accent === 'windows' ? '#0a84ff' : s.accent} onChange={e=>set(x=>{x.accent=e.target.value},'theme-accent')}/></label>
-              <label>Corners <input type="range" min="0" max="28" value={l.radius} onChange={e=>set(x=>{x.look.radius=Number(e.target.value)},'theme-radius')}/></label>
-              <label>Spacing <select className="input input-sm" value={s.density} onChange={e=>set(x=>{x.density=e.target.value==='compact'?'compact':'comfortable'})}><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label>
-              <label>Font <FontInput value={l.fontFamily} placeholder="Body font" onChange={v=>set(x=>{x.look.fontFamily=v},'theme-font')}/></label>
-              <label>Surface <SurfacePick value={l.surface} onChange={v=>set(x=>{x.look.surface=v;if((v==='blur'||v==='frosted')&&!x.look.blur)x.look.blur=28})}/></label>
-              <label>Blur <input type="range" min="0" max="60" value={l.blur} onChange={e=>set(x=>{x.look.blur=Number(e.target.value)},'theme-blur')}/></label>
-            </div>            <form className="row wrap gap-sm" onSubmit={e=>{e.preventDefault();const name=themeName.trim();if(!name)return;const json=exportTheme(s);setSettings(x=>{x.savedThemes=[...(x.savedThemes??[]).filter(t=>t.name!==name),{name,json,...(includePanels?{panels:{...panelStyle}}:{})}]});setThemeName('')}}><label className="row gap-xs"><input type="checkbox" checked={includePanels} onChange={e=>setIncludePanels(e.target.checked)}/>Include desktop panel style</label><input className="input input-sm" aria-label="Custom theme name" placeholder="Theme name" value={themeName} onChange={e=>setThemeName(e.target.value)}/><button className="btn btn-sm" disabled={!themeName.trim()}>{s.savedThemes?.some(t=>t.name===themeName.trim())?'Update theme':'Save theme'}</button></form>
-            </div>}
-            <div className="row wrap gap-sm">{(s.savedThemes??[]).map(t=><span key={t.name}><button className="btn btn-sm" onClick={()=>{const settings=parseTheme(t.json);if(settings){setThemeName(t.name);setIncludePanels(!!t.panels);act(d=>{Object.assign(d.settings,settings);d.settings.look=normalizeLook(settings.look);d.settings.look.preset='custom';if(t.panels)d.desktop.style=normalizeStyle(t.panels)})}}}>{t.name}</button><button className="icon-btn" aria-label={'Remove theme '+t.name} onClick={() => confirmAction({
-                title: 'Delete saved theme?',
-                message: 'Remove "' + t.name + '" from your theme presets?',
-                action: 'Delete theme',
-                confirm: () => setSettings(x => { x.savedThemes = x.savedThemes?.filter(theme => theme.name !== t.name) })
-              })}>×</button></span>)}</div>
+            {hidden.length > 0 && <PreferenceGroup label="Hidden presets">
+              <div className="row gap-sm wrap">{PRESETS.filter(p => hidden.includes(p.id)).map(p =>
+                <Button key={p.id} small icon="restore" onClick={() => setSettings(x => { x.hiddenThemePresets = hidden.filter(id => id !== p.id) })}>Restore {p.name}</Button>
+              )}</div>
+            </PreferenceGroup>}
+            <div className="theme-library">
+              <div className="section-label">Saved themes</div>
+              {named.map(t => <div className="theme-library-row" key={t.name}>
+                <button className="btn btn-sm" aria-pressed={s.activeTheme === t.name} onClick={() => switchTheme(() => {
+                  const settings = parseTheme(t.json)
+                  if (!settings) { toast('Could not open this theme', { kind: 'error' }); return }
+                  selectTheme(t.name)
+                  setThemeName(t.name)
+                  setIncludePanels(!!t.panels)
+                  setCssDraft(null)
+                  act(d => {
+                    Object.assign(d.settings, settings)
+                    d.settings.look = normalizeLook({ ...d.settings.look, ...settings.look, preset: 'custom' })
+                    d.settings.activeTheme = t.name
+                    d.settings.themeDirty = false
+                    if (t.panels) d.desktop.style = normalizeStyle(t.panels)
+                  })
+                })}>{t.name}</button>
+                <Button small kind="ghost" icon="trash" title={'Delete ' + t.name + ' theme'} onClick={() => confirmAction({
+                  title: 'Delete saved theme?',
+                  message: 'Remove "' + t.name + '" from your themes? The current appearance stays applied.',
+                  action: 'Delete theme',
+                  confirm: () => {
+                    setSettings(x => {
+                      x.savedThemes = x.savedThemes?.filter(theme => theme.name !== t.name)
+                      if (x.activeTheme === t.name) delete x.activeTheme
+                    })
+                    if (selectedTheme === t.name) { selectTheme(undefined); setThemeName('') }
+                  }
+                })} />
+              </div>)}
+              <form className="theme-save" onSubmit={e => { e.preventDefault(); if (name && !match) saveTheme(name) }}>
+                <input className="input input-sm" aria-label="Custom theme name" placeholder="Theme name" maxLength={80} value={themeName} onChange={e => setThemeName(e.target.value)} />
+                <Button type="submit" small kind="primary" disabled={!name || !!match}>Save as new</Button>
+                {match && <Button small onClick={() => confirmAction({
+                  title: 'Update saved theme?',
+                  message: 'Replace the saved settings for "' + match.name + '" with the current appearance?',
+                  action: 'Update theme',
+                  confirm: () => saveTheme(match.name)
+                })}>Update {match.name}</Button>}
+                {selectedTheme && name && !match && <Button small kind="ghost" onClick={renameTheme}>Rename {selectedTheme}</Button>}
+                <label className="row gap-xs"><input type="checkbox" checked={includePanels} onChange={e => setIncludePanels(e.target.checked)} />Include desktop panel style</label>
+              </form>
+            </div>
           </Section>
 
           <Section id="color" title="Color" icon="droplet">
@@ -301,7 +362,7 @@ export function AppearancePage(): JSX.Element {
                     if (b.id === 'image' && !l.backdropImage) {
                       const src = await pickImageData(2560, 1600, 0.82)
                       if (!src) return
-                      setSettings((x) => { x.look = { ...x.look, backdropImage: src }; x.backdrop = 'image' })
+                      set(x => { x.look.backdropImage = src; x.backdrop = 'image' })
                       return
                     }
                     set((x) => { x.backdrop = b.id })
@@ -331,7 +392,7 @@ export function AppearancePage(): JSX.Element {
             {s.backdrop === 'image' && <>
               <Row label="Picture">
                 <Button small icon="image" onClick={async () => { const src = await pickImageData(2560, 1600, 0.82); if (src) setLook({ backdropImage: src }) }}>Replace…</Button>
-                <Button small kind="ghost" onClick={() => setSettings((x) => { x.look = { ...x.look, backdropImage: null }; x.backdrop = 'sky' })}>Remove</Button>
+                <Button small kind="ghost" onClick={() => set(x => { x.look.backdropImage = null; x.backdrop = 'sky' })}>Remove</Button>
               </Row>
               <Row label="Blur"><Slider value={l.backdropBlur} min={0} max={60} unit="px" onChange={(v) => setLook({ backdropBlur: v }, 'bblur')} /></Row>
               <Row label="Dim" sub="Left lightens, right darkens"><Slider value={l.backdropDim} min={-60} max={60} onChange={(v) => setLook({ backdropDim: v }, 'bdim')} /></Row>
@@ -392,26 +453,6 @@ export function AppearancePage(): JSX.Element {
           </Section>
 
           <Section id="advanced" title="Advanced" icon="sliders-horizontal">
-            <PreferenceGroup label="Appearance preview">
-            <MenuContrastPreview/>
-            <div className="look-specimen">
-              <div className="specimen-card glass">
-                <div className="specimen-title">Weekly planning</div>
-                <p className="muted">Glass panels, corners, fonts and colors update as you change them.</p>
-                <div className="row gap-sm wrap">
-                  <Button kind="primary" small icon="plus">Primary</Button>
-                  <Button small>Default</Button>
-                  <Toggle checked onChange={() => {}} />
-                  <Checkbox checked onChange={() => {}} />
-                  <span className="status-pill" style={{ ['--c' as any]: 'var(--accent)' }}>In progress</span>
-                </div>
-              </div>
-              <div className="specimen-card glass center">
-                <div className="specimen-num glass-text">42</div>
-                <div className="muted small">tasks done</div>
-              </div>
-            </div>
-            </PreferenceGroup>
             <PreferenceGroup label="Custom CSS">
             <p className="muted small">For anything the settings don't cover. Applies to the app and the desktop panels (panels use the class <code>.dw</code>).</p>
             <textarea className="input input-area css-editor" spellCheck={false} rows={8} placeholder={'.sidebar { border-radius: 28px; }\n.dw .widget-title { letter-spacing: .1em; }'}

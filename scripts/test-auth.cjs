@@ -20,6 +20,10 @@ async function test() {
     assert.equal((await fetch(callback)).status, 200)
   } }
   const net = { async fetch(address, options) {
+    if (address.endsWith('/userinfo')) {
+      assert.equal(options.headers.Authorization, 'Bearer first')
+      return { ok: true, json: async () => ({ email: 'fixture@example.com', email_verified: true }) }
+    }
     const fields = options.body.startsWith('{') ? JSON.parse(options.body) : Object.fromEntries(new URLSearchParams(options.body))
     const refreshing = fields.grant_type === 'refresh_token'
     if (refreshing) assert.equal(fields.refresh_token, 'refresh')
@@ -45,6 +49,11 @@ async function test() {
     assert.ok(challenge)
     assert.equal((await auth.renewMail(grant)).refresh, 'refresh')
   }
+  const gmail = await auth.authorizeMail('gmail', '', 'desktop-client', '')
+  assert.equal(gmail.user, 'fixture@example.com')
+  const calendar = await auth.authorizeMail('calendar', '', 'desktop-client', '')
+  assert.equal(calendar.user, 'fixture@example.com')
+  assert.equal((await auth.renewMail(calendar)).refresh, 'refresh')
   cancel = true
   await assert.rejects(auth.connectProvider('github', 'client', ''), /cancelled/)
   console.log('Provider and mail callback, cancellation and refresh checks passed')

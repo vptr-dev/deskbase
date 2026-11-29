@@ -6,9 +6,11 @@
 
 ## Install
 
-Download **`Deskbase-Setup-0.31.0.exe`** from the [latest release](https://github.com/vptr-dev/deskbase/releases/latest), then run the installer and follow the prompts. If Deskbase is already installed, check for the update from Settings and choose **Restart to install** when it is ready.
+Download **`Deskbase-Setup-0.32.0.exe`** from the [latest release](https://github.com/vptr-dev/deskbase/releases/latest), then run the installer and follow the prompts. If Deskbase is already installed, check for the update from Settings and choose **Restart to install** when it is ready.
 
 ## Pages and panels
+
+Press **Ctrl+K** to search pinned pages, recent pages, tasks, and text inside page blocks. The sidebar supports arrow keys and Enter. In databases with many views, use the compact view picker.
 
 Use **New page** to start blank or browse tools by category. In a regular page, type `/panel` to add a panel, `/calendar panel` for a compact calendar, or `/connection` for a live connection. Add separate blocks to show different views of the same service, such as GitHub issues and pull requests. Calendar pages and panels can display one, several, or all planners and connected feeds.
 
@@ -107,6 +109,12 @@ Under Settings → Data & backups you can import Markdown files, rename tags and
 - **Connection panels** for 34 additional services including Trello, Asana, Linear, ClickUp, Slack, Dropbox, Figma and research catalogs. Set the source, row count, summaries and text filter per panel. Codex CLI and Claude Code panels read recent local session indexes and copy resume commands. Account connections require credentials from the provider.
 - **Connections**: Google, Outlook and Apple calendars, mail (IMAP), Todoist, RSS feeds, GitHub issues and pull requests, and Notion pages and databases kept in sync, with panels for each, plus a Now playing panel.
 - **To-dos, databases** (relations, rollups, formulas; table, board, gallery, list, calendar, timeline and chart views), **habits, journal and goals**, with **Notion import** that keeps tabs, columns, colors, formatting and real databases with their views.
+
+## Themes, storage, and workspaces
+
+Edit any theme preset to start a custom theme. Use **Settings > Data & backups > Storage and cleanup** to preview targeted cleanup. Under **Desktop > Workspace settings**, schedule workspace changes by weekday and time zone.
+
+The provider consent flow for Gmail, Google Calendar, and Outlook requires Deskbase's app registrations. Browser sign-in is available in builds with those registrations configured.
 
 ## Your data
 

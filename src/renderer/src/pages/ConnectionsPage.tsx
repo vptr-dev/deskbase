@@ -4,10 +4,9 @@ import { useEffect, useState } from 'react'
 import { act, getData, openPage, toast, useData } from '../store'
 import type { Connection, ConnectionKind } from '../types'
 import type { NotionPageInfo } from '../../../shared/import-types'
-import { supportsBrowserSignIn,PROVIDER_REDIRECT } from '../../../shared/provider-auth'
 import { MAIL_PRESETS, mailPreset, repoOf } from '../../../shared/feeds'
 import { api, isDesktop } from '../lib/api'
-import { CONN_COLORS, CONN_INFO, addConnection, loadFeed, notionPagesOf, useCalendarEvents, patchConnection, removeConnection, setSecret, useFeed, useFeeds } from '../lib/connections'
+import { CONN_COLORS, CONN_INFO, addConnection, clearFeedCache, loadFeed, notionPagesOf, useCalendarEvents, patchConnection, removeConnection, setSecret, useFeed, useFeeds } from '../lib/connections'
 import { refreshFromNotion, syncFromNotionApi } from '../lib/importer'
 import { timeAgo, uid } from '../lib/util'
 import { Button, ColorDots, Modal, Toggle } from '../components/ui'
@@ -55,13 +54,70 @@ function TrelloConsent():JSX.Element{
  <label><input type="checkbox" checked={write} onChange={e=>setWrite(e.target.checked)}/>Allow creating and moving cards</label>
  <Button small disabled={!key.trim()} onClick={()=>{const url=new URL('https://trello.com/1/authorize');url.search=new URLSearchParams({key:key.trim(),scope:write?'read,write':'read',name:'Deskbase',expiration:'30days',response_type:'token'}).toString();void api.openExternal(url.href)}}>Authorize on Trello</Button><p className="muted small">After approval, save your API key and the token Trello displays in the credential field below.</p></details>
 }
-function ProviderSignIn({c}:{c:Connection}):JSX.Element{
- const [client,setClient]=useState(''),[key,setKey]=useState(''),[busy,setBusy]=useState(false)
- return <details><summary>Sign in through your browser</summary><p className="small">Use an OAuth client registered with this provider. Register this callback address in its settings.</p>
- <code>{PROVIDER_REDIRECT}</code> <button className="link" onClick={()=>navigator.clipboard.writeText(PROVIDER_REDIRECT)}>Copy address</button>
- <div className="form"><label>Client ID<input className="input" value={client} onChange={e=>setClient(e.target.value)}/></label><label>Client secret<input className="input" type="password" value={key} onChange={e=>setKey(e.target.value)}/></label>
- <Button small disabled={!client.trim()||busy} onClick={async()=>{setBusy(true);try{const secrets=await api.conn.authorizeProvider(c.id,c.kind,client.trim(),key.trim());setKey('');useFeeds.setState({secrets});const current=getData().connections.find(x=>x.id===c.id);if(current)await loadFeed(current,true)}catch(e){toast(e instanceof Error?e.message:'Sign-in failed',{kind:'error'})}finally{setBusy(false)}}}>{busy?'Waiting for sign-in…':'Connect account'}</Button></div></details>
+function BrowserSignIn({ c, provider, email, connected, onConnected }: {
+  c: Connection
+  provider: 'gmail' | 'outlook' | 'calendar'
+  email?: string
+  connected: boolean
+  onConnected: (user: string) => void
+}): JSX.Element {
+  const [ready, setReady] = useState<boolean | null>(null)
+  const [busy, setBusy] = useState(false)
+  const brand = provider === 'outlook' ? 'Microsoft' : 'Google'
+  useEffect(() => {
+    let active = true
+    setReady(null)
+    void api.conn.browserAvailability().then(result => { if (active) setReady(result[provider]) })
+      .catch(() => { if (active) setReady(false) })
+    return () => { active = false }
+  }, [provider])
+  return <Field label={connected ? brand + ' account connected' : brand + ' account'} sub={
+    connected ? (c.account?.user || undefined) : provider === 'calendar' ? 'Read events from your primary Google Calendar.' : 'Open your browser to review and approve access.'
+  }>
+    {!isDesktop ? <span className="muted small">Open the Windows app to sign in.</span> :
+      ready === false && !connected ? <span className="muted small">Browser sign-in for {brand} is unavailable in this build.</span> :
+      <Button small kind="primary" icon="external" disabled={busy || ready !== true || (provider === 'outlook' && !email?.trim())}
+        onClick={async () => {
+          setBusy(true)
+          try {
+            const result = await api.conn.authorizeAccount(c.id, provider, email)
+            clearFeedCache(c.id)
+            useFeeds.setState({ secrets: result.secrets })
+            onConnected(result.user)
+          } catch (error) {
+            toast(error instanceof Error ? error.message : 'Could not sign in', { kind: 'error' })
+          } finally { setBusy(false) }
+        }}>{busy ? 'Waiting for browser approval…' : connected ? 'Reconnect' : 'Sign in with ' + brand}</Button>}
+    {busy && <Button small kind="ghost" onClick={() => { void api.conn.cancelAccount(c.id).catch(() => {}) }}>Cancel sign-in</Button>}
+    {connected && <Button small kind="ghost" onClick={() => confirmAction({
+      title: 'Disconnect this account?',
+      message: 'This removes the saved authorization on this device.',
+      action: 'Disconnect',
+      confirm: () => { void setSecret(c.id, null).catch(() => toast('Could not disconnect this account', { kind: 'error' })) }
+    })}>Disconnect</Button>}
+  </Field>
 }
+
+function useBrowserGrant(id: string): boolean {
+  const secrets = useFeeds(s => s.secrets)
+  const [connected, setConnected] = useState(false)
+  useEffect(() => {
+    let active = true
+    if (isDesktop) void api.conn.mailGrant(id).then(value => { if (active) setConnected(value) }).catch(() => {})
+    return () => { active = false }
+  }, [id, secrets])
+  return connected
+}
+
+function CalendarAccount({ c }: { c: Connection }): JSX.Element {
+  const connected = useBrowserGrant(c.id)
+  return <BrowserSignIn c={c} provider="calendar" connected={connected} onConnected={user => {
+    patchConnection(c.id, entry => { if (!entry.name.trim()) entry.name = 'Google Calendar · ' + user })
+    const current = getData().connections.find(entry => entry.id === c.id)
+    if (current) void loadFeed(current, true)
+  }} />
+}
+
 function SecretField({ c, label }: { c: Connection; label: string }): JSX.Element {
   const has = useFeeds((s) => s.secrets.includes(c.id))
   const [val, setVal] = useState('')
@@ -72,7 +128,10 @@ function SecretField({ c, label }: { c: Connection; label: string }): JSX.Elemen
     <Field label={label} sub={has ? 'Saved and encrypted on this computer' : c.kind === 'github' ? 'Needed for private repositories and for what is assigned to you' : 'Stored encrypted on this computer, never in exports'}>
       <input type="password" className="input input-sm w-220" placeholder={has ? '••••••••••••' : 'Paste it here'} value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && val.trim()) void save(val.trim()) }} />
       <Button small disabled={!val.trim()} onClick={() => save(val.trim())}>Save</Button>
-      {has && <Button small kind="ghost" onClick={() => save(null)}>Remove</Button>}
+      {has && <Button small kind="ghost" onClick={() => confirmAction({
+        title: 'Remove saved credential?', message: 'This connection will stop refreshing until you connect it again.',
+        action: 'Remove credential', confirm: () => { void save(null) }
+      })}>Remove</Button>}
       {link && !has && <Button small kind="ghost" icon="external" onClick={() => api.openExternal(link.url)}>{link.label}</Button>}
     </Field>
   )
@@ -155,9 +214,8 @@ function NotionPages({ c }: { c: Connection }): JSX.Element {
 function MailFields({ c }: { c: Connection }): JSX.Element {
   const a = c.account ?? { preset: 'gmail', host: 'imap.gmail.com', port: 993, user: '' }
   const [user, setUser] = useState(a.user)
-  const [browserGrant,setBrowserGrant]=useState(false)
-  useEffect(()=>{let active=true;if(isDesktop)void api.conn.mailGrant(c.id).then(on=>{if(active)setBrowserGrant(on)});return ()=>{active=false}},[c.id])
-  const [client,setClient]=useState(''),[clientSecret,setClientSecret]=useState(''),[busy,setBusy]=useState(false)
+  const browserGrant = useBrowserGrant(c.id)
+  const managed = a.preset === 'gmail' || a.preset === 'outlook'
   const [host, setHost] = useState(a.host)
   const [port, setPort] = useState(String(a.port || 993))
   const save = (patch: Partial<NonNullable<Connection['account']>>): void => {
@@ -166,27 +224,26 @@ function MailFields({ c }: { c: Connection }): JSX.Element {
   }
   return <>
     <Field label="Service">
-      <select className="input input-sm" value={a.preset} onChange={(e) => { const p = mailPreset(e.target.value); setHost(p.host || host); setPort(String(p.port)); save({ preset: p.id, host: p.host || host, port: p.port }) }}>
+      <select className="input input-sm" value={a.preset} disabled={browserGrant} onChange={(e) => { const p = mailPreset(e.target.value); setHost(p.host || host); setPort(String(p.port)); save({ preset: p.id, host: p.host || host, port: p.port }) }}>
         {MAIL_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select>
     </Field>
-    <Field label="Email address"><input className="input input-sm w-220" autoFocus={!a.user} value={user} placeholder="you@gmail.com" onChange={(e) => setUser(e.target.value)} onBlur={() => { if (user.trim() !== a.user) save({ user: user.trim() }) }} /></Field>
+    {a.preset !== 'gmail' && !browserGrant && <Field label="Email address"><input className="input input-sm w-220" autoFocus={!a.user} value={user} placeholder="you@gmail.com" onChange={(e) => setUser(e.target.value)} onBlur={() => { if (user.trim() !== a.user) save({ user: user.trim() }) }} /></Field>}
     {a.preset === 'other' && (
       <Field label="IMAP server" sub="Over SSL, usually port 993">
         <input className="input input-sm w-220" value={host} placeholder="imap.example.com" onChange={(e) => setHost(e.target.value)} onBlur={() => { if (host.trim() !== a.host) save({ host: host.trim() }) }} />
         <input className="input input-sm w-60" value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))} onBlur={() => { const n = Number(port) || 993; if (n !== a.port) save({ port: n }) }} />
       </Field>
     )}
-    {isDesktop&&['gmail','outlook'].includes(a.preset)&&<details><summary>Sign in through your browser</summary>
-      <p className="small">Use a desktop OAuth client registered with {a.preset==='gmail'?'Google':'Microsoft'} for loopback sign-in. The provider will ask permission to access this mailbox using IMAP.</p>
-      <label>Desktop client ID<input className="input" value={client} onChange={e=>setClient(e.target.value)}/></label>
-      {a.preset==='gmail'&&<label>Client secret<input type="password" className="input" value={clientSecret} onChange={e=>setClientSecret(e.target.value)}/></label>}
-      <Button small disabled={busy||!client.trim()||!user.trim()} onClick={async()=>{setBusy(true);try{
-        const secrets=await api.conn.authorizeMail(c.id,a.preset,user.trim(),client.trim(),a.preset==='gmail'?clientSecret.trim():'');setClientSecret('');setBrowserGrant(true);useFeeds.setState({secrets})
-        const current=getData().connections.find(x=>x.id===c.id);if(current)await loadFeed(current,true)
-      }catch(e){toast(e instanceof Error?e.message:'Sign-in failed',{kind:'error'})}finally{setBusy(false)}}}>{busy?'Waiting for sign-in…':'Sign in with '+(a.preset==='gmail'?'Google':'Microsoft')}</Button></details>}
-    {browserGrant?<Field label="Browser authorization"><Button small onClick={async()=>{try{await setSecret(c.id,null);setBrowserGrant(false);await loadFeed(c,true)}catch{toast('Could not disconnect this mailbox',{kind:'error'})}}}>Disconnect mailbox</Button>
-      {['outlook','gmail'].includes(a.preset)&&<Button small kind="ghost" onClick={()=>api.openExternal(a.preset==='gmail'?'https://myaccount.google.com/connections':'https://myapplications.microsoft.com/')}>Manage provider permissions</Button>}</Field>:<SecretField c={c} label="App password" />}
+    {managed && <BrowserSignIn key={a.preset} c={c} provider={a.preset === 'gmail' ? 'gmail' : 'outlook'} email={user}
+      connected={browserGrant} onConnected={address => { setUser(address); save({ user: address }) }} />}
+    {!browserGrant && <details className="connection-manual"><summary>Manual mail settings</summary>
+      {a.preset === 'gmail' && <Field label="Email address">
+        <input type="email" className="input input-sm" value={user} onChange={e => setUser(e.target.value)}
+          onBlur={() => { if (user.trim() !== a.user) save({ user: user.trim() }) }} />
+      </Field>}
+      <SecretField c={c} label="Mail credential" />
+    </details>}
   </>
 }
 
@@ -249,15 +306,15 @@ function ConnCard({ c, open, onToggle }: { c: Connection; open: boolean; onToggl
           <Field label="Pause automatic refresh through"><input className="input input-sm" type="date" value={c.pauseUntil || ''} onChange={e=>patchConnection(c.id,x=>{x.pauseUntil=e.target.value||undefined})}/></Field>
           {result && (result.ok || result.offlineAt) && <div className="field-note">Last successful refresh · {new Date(result.offlineAt || result.at).toLocaleString()}</div>}
           <Field label="Name"><input className="input input-sm w-220" value={c.name} placeholder={(c.kind !== 'notion' && result?.title) || info.name} onChange={(e) => patchConnection(c.id, (x) => { x.name = e.target.value }, 'conn-name-' + c.id)} /></Field>
+          {c.kind === 'calendar' && <CalendarAccount c={c} />}
           {(c.kind === 'calendar' || c.kind === 'rss') && (
             <Field label="Address" sub={ADDRESS_HINT[c.kind]}>
-              <input className="input input-sm w-320" autoFocus={!c.url} value={url} placeholder={c.kind === 'calendar' ? 'https://… .ics' : 'https://…'} onChange={(e) => setUrl(e.target.value)} onBlur={saveUrl} onKeyDown={(e) => { if (e.key === 'Enter') saveUrl() }} />
+              <input className="input input-sm w-320" autoFocus={c.kind === 'rss' && !c.url} value={url} placeholder={c.kind === 'calendar' ? 'https://… .ics' : 'https://…'} onChange={(e) => setUrl(e.target.value)} onBlur={saveUrl} onKeyDown={(e) => { if (e.key === 'Enter') saveUrl() }} />
             </Field>
           )}
           {service?.field && <Field label={service.field}><input className="input input-sm w-320" value={url} placeholder={service.example}
             onChange={e => setUrl(e.target.value)} onBlur={saveUrl} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }} /></Field>}
           {c.kind==='trello'&&isDesktop&&<TrelloConsent/>}
-          {isDesktop&&supportsBrowserSignIn(c.kind)&&<ProviderSignIn c={c}/>}
           {service?.secret && (isDesktop ? <SecretField c={c} label={service.secret} /> : <p className="small muted">Open the Windows app to connect this account.</p>)}
           {c.kind === 'github' && <>
             <Field label="Repositories" sub="owner/name, separated by commas. Leave empty for everything assigned to you.">

@@ -9,7 +9,7 @@ import { DocumentTools, type EditorRequest } from '../components/DocumentTools'
 import { splitAtHeading } from '../lib/documentTools'
 import { EmbeddedWidget } from '../components/EmbeddedWidget'
 import { blockTextColor } from '../lib/look'
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { act, getData, toast, updatePage, useApp, useData } from '../store'
 import { blocksToText, clearSelection, useSelection, type ColumnRef } from '../lib/selection'
@@ -909,6 +909,15 @@ function InlineDatabase({ block, pageId, locked, set }: { block: Block; pageId: 
 /** Notion-style tabs: each tab holds its own blocks. Double-click a tab to rename it, right-click for more. */
 function TabsBlock({ block, pageId, locked, set }: { block: Block; pageId: string; locked?: boolean; set: (fn: (b: Block) => void, key?: string) => void }): JSX.Element {
   const [active, setActive] = useState(0)
+  useLayoutEffect(() => {
+    const reveal = (event: Event): void => {
+      const id = (event as CustomEvent<string>).detail
+      const tab = block.cols?.findIndex(blocks => !!findBlock(blocks, id)) ?? -1
+      if (tab >= 0) setActive(tab)
+    }
+    window.addEventListener('desk:reveal-block', reveal)
+    return () => window.removeEventListener('desk:reveal-block', reveal)
+  }, [block, pageId])
   const [renaming, setRenaming] = useState<number | null>(null)
   const [menu, setMenu] = useState<{ i: number; x: number; y: number } | null>(null)
   const n = Math.max(1, block.cols?.length ?? 1)

@@ -6,13 +6,21 @@ import { addDays, today } from './util'
 export const blockRefs = new Map<string, HTMLTextAreaElement>()
 
 export function focusBlock(id: string, at: 'start' | 'end' | number = 'end'): void {
-  requestAnimationFrame(() => {
+  const tryFocus = (): boolean => {
     const el = blockRefs.get(id)
-    if (!el) return
+    if (!el?.isConnected) return false
     el.focus()
     const pos = at === 'start' ? 0 : at === 'end' ? el.value.length : at
     el.setSelectionRange(pos, pos)
-  })
+    return true
+  }
+  let retries = 0
+  const next = (): void => {
+    if (tryFocus() || retries++ >= 8) return
+    window.dispatchEvent(new CustomEvent('desk:reveal-block', { detail: id }))
+    requestAnimationFrame(next)
+  }
+  requestAnimationFrame(next)
 }
 
 export function scrollToBlock(id: string): void {

@@ -20,7 +20,13 @@ function PageRow({ id, depth, pinned = false }: { id: string; depth: number; pin
   const [menu, setMenu] = useState<{ x: number; y: number } | HTMLElement | null>(null)
   const [renaming, setRenaming] = useState(false)
   const [drop, setDrop] = useState<DropPos | null>(null)
+  const rowRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (menu && 'getBoundingClientRect' in menu) {
+      document.querySelector<HTMLButtonElement>('.sidebar-context-menu [role="menuitem"]:not(:disabled)')?.focus({ preventScroll: true })
+    }
+  }, [menu])
   useEffect(() => { if (renaming) inputRef.current?.select() }, [renaming])
   if (!page || page.deletedAt) return null
   const children = !pinned && childIds ? childIds.split(',') : []
@@ -79,9 +85,41 @@ function PageRow({ id, depth, pinned = false }: { id: string; depth: number; pin
         onAuxClick={(e) => { if (e.button === 1) openFromClick(id, e) }}
         onDoubleClick={() => setRenaming(true)}
         onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY }) }}
-        onKeyDown={(e) => { if (e.key === 'F2') setRenaming(true) }}
+        ref={rowRef}
+        onKeyDown={e => {
+          if (e.target !== e.currentTarget) return
+          const row = e.currentTarget
+          const rows = Array.from(row.closest('[role="tree"]')?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [])
+          const currentIndex = rows.indexOf(row)
+          const next = rows[currentIndex + 1]
+          const parent = rows.slice(0, currentIndex).reverse().find(item => Number(item.getAttribute('aria-level')) < depth + 1)
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            openFromClick(id, e)
+          } else if (e.key === 'F2') {
+            e.preventDefault()
+            setRenaming(true)
+          } else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+            e.preventDefault()
+            setMenu(row)
+          } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+            e.preventDefault()
+            if (e.key === 'ArrowRight') {
+              if (children.length && !page.expanded) updatePage(id, p => { p.expanded = true })
+              else if (Number(next?.getAttribute('aria-level')) > depth + 1) next?.focus()
+            } else if (children.length && page.expanded) updatePage(id, p => { p.expanded = false })
+            else parent?.focus()
+          } else if (['Home', 'End', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+            e.preventDefault()
+            const index = e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 :
+              currentIndex + (e.key === 'ArrowDown' ? 1 : -1)
+            rows[index]?.focus()
+          }
+        }}
         tabIndex={0}
         role="treeitem"
+        aria-level={depth + 1}
+        aria-current={current === id ? 'page' : undefined}
         aria-expanded={children.length ? !!page.expanded : undefined}
       >
         <button
@@ -113,7 +151,11 @@ function PageRow({ id, depth, pinned = false }: { id: string; depth: number; pin
           <button title="Add subpage" onClick={(e) => { e.stopPropagation(); setOverlay('newPage', { parentId: id }) }}><Icon name="plus" size={14} stroke={2} /></button>
         </span>
       </div>
-      {menu && <Popover anchor={menu} className="sidebar-popover" onClose={() => setMenu(null)}><Menu items={items} onClose={() => setMenu(null)} /></Popover>}
+      {menu && <Popover anchor={menu} className="sidebar-popover sidebar-context-menu"
+        stablePoint={!('getBoundingClientRect' in menu)} onClose={reason => {
+          if (reason === 'escape') rowRef.current?.focus()
+          setMenu(null)
+        }}><Menu items={items} onClose={() => setMenu(null)} /></Popover>}
       {page.expanded && children.map((c) => <PageRow key={c} id={c} depth={depth + 1} />)}
     </>
   )
@@ -159,31 +201,50 @@ export function Sidebar(): JSX.Element {
   useEffect(() => {
     if (!collapsed) { setPeeking(false); return }
     let timer = 0
-    const hide = (): void => {
-      const focus = document.activeElement as HTMLElement | null
-      if (focus?.closest('.sidebar, .sidebar-popover')) focus.blur()
+    const sidebarTarget = (target: EventTarget | null): boolean => target instanceof Element &&
+      !!target.closest('.sidebar, .sidebar-edge, .sidebar-popover')
+    const menuOpen = (): boolean => !!document.querySelector('.sidebar-popover')
+    const keyboardFocus = (): boolean => !!document.activeElement?.matches(
+      '.sidebar :focus-visible, .sidebar-popover :focus-visible, .sidebar input:focus'
+    )
+    const hide = (force = false): void => {
+      if (!force && (keyboardFocus() || menuOpen())) return
+      if (sidebarTarget(document.activeElement)) (document.activeElement as HTMLElement).blur()
       setPeeking(false)
+    }
+    const queueHide = (): void => {
+      clearTimeout(timer)
+      timer = window.setTimeout(() => hide(), 260)
     }
     const move = (event: PointerEvent): void => {
       if (event.pointerType === 'touch') return
-      const target = event.target as Element | null
+      if (!sidebarTarget(event.target)) { queueHide(); return }
       clearTimeout(timer)
-      if (target?.closest('.sidebar, .sidebar-edge, .sidebar-popover')) setPeeking(true)
-      else timer = window.setTimeout(hide, 150)
+      if ((event.target as Element).closest('.sidebar-edge')) {
+        timer = window.setTimeout(() => setPeeking(true), 90)
+      } else setPeeking(true)
     }
     const close = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !document.querySelector('.sidebar-popover')) hide()
+      if (event.key === 'Escape' && !menuOpen()) hide(true)
     }
     const leave = (event: PointerEvent): void => {
-      if (!event.relatedTarget) { clearTimeout(timer); timer = window.setTimeout(hide, 150) }
+      if (sidebarTarget(event.target) && !sidebarTarget(event.relatedTarget)) queueHide()
     }
+    const focusOut = (event: FocusEvent): void => {
+      if (sidebarTarget(event.target) && !sidebarTarget(event.relatedTarget)) queueHide()
+    }
+    const outsideDown = (event: PointerEvent): void => { if (!sidebarTarget(event.target)) queueHide() }
     document.addEventListener('pointerover', move)
+    document.addEventListener('pointerdown', outsideDown)
     document.addEventListener('pointerout', leave)
+    document.addEventListener('focusout', focusOut)
     document.addEventListener('keydown', close)
     return () => {
       clearTimeout(timer)
       document.removeEventListener('pointerover', move)
+      document.removeEventListener('pointerdown', outsideDown)
       document.removeEventListener('pointerout', leave)
+      document.removeEventListener('focusout', focusOut)
       document.removeEventListener('keydown', close)
     }
   }, [collapsed])
@@ -211,7 +272,7 @@ export function Sidebar(): JSX.Element {
     <>
     {collapsed && <button type="button" className="sidebar-edge" aria-label="Show sidebar temporarily"
       onFocus={() => setPeeking(true)} onClick={() => setPeeking(true)} />}
-    <aside id="workspace-sidebar" className={'sidebar' + (collapsed ? ' floating' : '') + (!visible ? ' collapsed' : '')} aria-hidden={!visible}>
+    <aside id="workspace-sidebar" className={'sidebar' + (collapsed ? ' floating' : '') + (!visible ? ' collapsed' : '')} aria-hidden={!visible} ref={node => { if (node) node.inert = !visible }}>
       <div className="sidebar-top drag">
         {!collapsed && <AppMenu />}
         {visible && <SpaceSwitcher />}
@@ -271,7 +332,7 @@ export function Sidebar(): JSX.Element {
           <button className={'icon-btn' + (current === '@settings' ? ' active' : '')} title="Settings" aria-label="Settings" aria-current={current === '@settings' ? 'page' : undefined} onClick={() => openSettings()}><Icon name="settings" size={15} /></button>
         </div>
       </div>
-      <div className="sidebar-resizer" onMouseDown={startResize} onDoubleClick={() => setSettings((s) => { s.sidebarWidth = 248 })} />
+      {!collapsed && <div className="sidebar-resizer" onMouseDown={startResize} onDoubleClick={() => setSettings((s) => { s.sidebarWidth = 248 })} />}
     </aside>
     </>
   )

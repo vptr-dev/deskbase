@@ -1,3 +1,4 @@
+import type { CleanupKind } from '../../../main/storage'
 import type { LauncherFile } from '../../../main/launcher-files'
 import { isService } from '../../../shared/services'
 import type { TrelloBoard, TrelloAccess, TrelloEdit } from '../../../shared/trello'
@@ -33,6 +34,8 @@ export interface Bridge {
   vaultChange(password:string,action:'enable'|'disable'|'unlock'):Promise<void>
   exportFile(text: string, name: string): Promise<string | null>
   importFile(): Promise<any>
+  previewCleanup(kind: CleanupKind): Promise<{ count: number; bytes: number; token: string }>
+  cleanStorage(kind: CleanupKind, token: string): Promise<number>
   storageBreakdown(): Promise<{records:number;attachments:number;history:number;backups:number}>
   listBackups(): Promise<{ name: string; date: string; size: number; mtime: number }[]>
   history: { list(id: string): Promise<PageVersion[]>; save(id: string, v: PageVersion): Promise<void> }
@@ -100,6 +103,9 @@ export interface Bridge {
   }
   conn: {
     secrets(): Promise<string[]>
+    browserAvailability(): Promise<Record<'gmail' | 'outlook' | 'calendar', boolean>>
+    cancelAccount(id: string): Promise<void>
+    authorizeAccount(id: string, provider: 'gmail' | 'outlook' | 'calendar', email?: string): Promise<{ user: string; secrets: string[] }>
     mailGrant(id:string):Promise<boolean>
     mailSeen(spec:ConnSpec,uid:string,revision:string,seen:boolean):Promise<void>
     authorizeProvider(id:string,kind:string,client:string,key:string):Promise<string[]>
@@ -137,6 +143,9 @@ const desktopTrello = async (): Promise<never> => { throw new Error('Connect to 
 
 const webConn: Bridge['conn'] = {
   secrets: async () => Object.keys(webSecrets()),
+  browserAvailability: async () => ({ gmail: false, outlook: false, calendar: false }),
+  cancelAccount: async () => {},
+  authorizeAccount: async () => { throw Error('Browser sign-in requires the Windows app.') },
   mailGrant:async()=>false,
   mailSeen:async()=>{throw Error("Mail changes require the desktop app")},
   authorizeProvider:async()=>{throw Error("Browser sign-in requires the desktop app")},
@@ -275,6 +284,8 @@ const browserBridge: Bridge = {
       }
       input.click()
     }),
+  previewCleanup: async () => ({ count: 0, bytes: 0, token: '' }),
+  cleanStorage: async () => 0,
   storageBreakdown: async () => ({records:0,attachments:0,history:0,backups:0}),
   listBackups: async () => [],
   history: {

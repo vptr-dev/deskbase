@@ -208,7 +208,7 @@ export function openSettings(target: 'top' | 'assistant' | 'updates' = 'top'): v
 
 export function openPage(id: string): void {
   const d = getData()
-  if (!d.pages[id]) return
+  if (!d.pages[id] || d.pages[id].deletedAt) return
   reveal()
   useApp.setState({ current: id, overlay: null })
   act((dr) => {
@@ -647,6 +647,15 @@ export function removeItem(coll: Coll, id: string, label = 'item'): void {
 
 export function setSettings(fn: (s: AppData['settings']) => void, _key?: string): void {
   act((d) => fn(d.settings), { history: false })
+}
+
+export function setAppearance(edit: (s: AppData['settings']) => void, key?: string): void {
+  setSettings(settings => {
+    edit(settings)
+    settings.look.preset = 'custom'
+    settings.themeDirty = true
+    delete settings.activeTheme
+  }, key)
 }
 
 export function pageItems<T extends { pageId: string; order?: number }>(c: Record<string, T>, pageId: string): T[] {

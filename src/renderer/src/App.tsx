@@ -1,9 +1,9 @@
 import { TrashPage } from './pages/TrashPage'
 import { applyActions } from './lib/assistant'
 import { RoutinePromptDialog, useTimerRoutines } from './components/ButtonActions'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ConfirmationDialog } from './components/ConfirmationDialog'
-import { APP_VIEWS, act, boot, createPage, duplicatePage, flushSave, toast, getData, isView, onConfetti, openPage, openView, openSettings, redo, renamePageTitle, reopenOverlay, setOverlay, setSettings, trashPage, undo, updatePage, useApp, useData } from './store'
+import { APP_VIEWS, act, boot, createPage, duplicatePage, flushSave, toast, getData, isView, onConfetti, openPage, openView, openSettings, redo, renamePageTitle, reopenOverlay, setOverlay, setSettings, setAppearance, trashPage, undo, updatePage, useApp, useData } from './store'
 import { api } from './lib/api'
 import { COVERS, coverStyle, typeInfo } from './lib/defaults'
 import { pickImageData } from './lib/image'
@@ -352,7 +352,7 @@ function useShortcuts(): void {
       else if (mod && k === '/') { e.preventDefault(); setOverlay('shortcuts') }
       else if (mod && k === 'j') { e.preventDefault(); toggleAssistant() }
       else if (mod && k === '\\') { e.preventDefault(); setSettings((s) => { s.sidebarCollapsed = !s.sidebarCollapsed }) }
-      else if (mod && e.shiftKey && k === 'l') { e.preventDefault(); const dark = document.documentElement.dataset.theme === 'dark'; setSettings((s) => { s.theme = dark ? 'light' : 'dark' }) }
+      else if (mod && e.shiftKey && k === 'l') { e.preventDefault(); const dark = document.documentElement.dataset.theme === 'dark'; setAppearance((s) => { s.theme = dark ? 'light' : 'dark' }) }
       else if (mod && e.shiftKey && k === 't') { e.preventDefault(); reopenTab() }
       else if (mod && k === 't') { e.preventDefault(); newTab() }
       else if (mod && k === 'w') { e.preventDefault(); closeTab() }
@@ -418,6 +418,13 @@ export function App(): JSX.Element {
 function MainApp(): JSX.Element {
   const ready = useApp((s) => s.ready)
   const current = useApp((s) => s.current)
+  const activeTab = useTabs(s => s.active)
+  const location = activeTab + ':' + (current ?? 'home')
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const scrollPositions = useRef(new Map<string, number>())
+  useLayoutEffect(() => {
+    if (scrollRef.current && current !== '@settings') scrollRef.current.scrollTop = scrollPositions.current.get(location) ?? 0
+  }, [ready, location, current])
   const overlay = useApp((s) => s.overlay)
   const [embedId, setEmbedId] = useState<string | null>(null)
   const embedIn = (id: string): void => {
@@ -502,7 +509,13 @@ function MainApp(): JSX.Element {
             onClick={() => setSettings(s => { s.sidebarCollapsed = !s.sidebarCollapsed })}><Icon name="sidebar" size={16} /></button>
           {!assistantVisible && tabCount < 2 && <div className="caption-space" />}
         </header>
-        <div className="scroll" tabIndex={view === '@settings' ? 0 : undefined} key={view === '@settings' ? 'settings' : 'workspace'}>
+        <div className="scroll" ref={scrollRef} tabIndex={view === '@settings' ? 0 : undefined} key={location}
+          onScroll={e => {
+            const positions = scrollPositions.current
+            positions.delete(location)
+            positions.set(location, e.currentTarget.scrollTop)
+            if (positions.size > 80) positions.delete(positions.keys().next().value!)
+          }}>
           {view === '@settings' ? <SettingsPage /> : view === '@desktop' ? <DesktopPage key="desktop" /> : view === '@appearance' ? <AppearancePage key="appearance" /> : view === '@assistant' ? <AssistantPage key="assistant" /> : view === '@connections' ? <ConnectionsPage key="connections" /> : view === '@trash' ? <TrashPage /> : page && !page.deletedAt ? <PageView key={page.id} id={page.id} /> : (
             <StartView />
           )}

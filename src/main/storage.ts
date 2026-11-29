@@ -164,6 +164,63 @@ export function readBackup(name: string): Record<string, any> {
   return migrate(raw).data
 }
 
+export type CleanupKind = 'backups' | 'history' | 'attachments'
+type CleanupFile = { name: string; path: string; size: number; mtime: number }
+
+function cleanupFiles(dir: string, name: RegExp): CleanupFile[] {
+  if (!fs.existsSync(dir)) return []
+  if (path.relative(path.resolve(dir), fs.realpathSync(dir))) {
+    throw Error('Cleanup is unavailable for redirected storage folders.')
+  }
+  return fs.readdirSync(dir, { withFileTypes: true }).filter(entry => entry.isFile() && name.test(entry.name)).map(entry => {
+    const file = path.join(dir, entry.name)
+    const stat = fs.lstatSync(file)
+    if (!stat.isFile()) throw Error('Storage changed. Review the cleanup again.')
+    return { name: entry.name, path: file, size: stat.size, mtime: stat.mtimeMs }
+  })
+}
+
+function cleanupCandidates(kind: CleanupKind): CleanupFile[] {
+  const root = dataDir()
+  if (lockedData(root)) throw Error('Unlock the workspace first.')
+  if (kind === 'backups') {
+    return cleanupFiles(backupDir(), /^(?:deskbase|planner)-.*\.json$/i).sort((a, b) => b.mtime - a.mtime || a.name.localeCompare(b.name)).slice(5)
+  }
+  const history = cleanupFiles(path.join(root, 'history'), /^[\w-]+\.json$/i)
+  if (kind === 'history') return history
+  if (kind !== 'attachments') throw Error('Unknown cleanup category.')
+  const keep = new Set<string>()
+  const candidates = cleanupFiles(imageDir(), /^[a-f0-9]{64}$/)
+  const snapshots = [
+    ...cleanupFiles(root, /^(?:deskbase|planner)(?:-corrupt-\d+)?\.json(?:\.(?:writing|tmp))?$/i),
+    ...cleanupFiles(path.join(root, 'backups'), /\.json$/i),
+    ...cleanupFiles(path.join(root, 'history'), /\\.json(?:\\.writing)?$/i)
+  ]
+  for (const snapshot of snapshots) {
+    try {
+      const data = readStored(root, snapshot.path)
+      JSON.parse(data, (_key, value) => {
+        if (value && typeof value === 'object' && typeof value.deskbaseImage === 'string') keep.add(value.deskbaseImage)
+        return value
+      })
+    } catch { throw Error('A workspace snapshot could not be read. Unused attachment cleanup was stopped.') }
+  }
+  return candidates.filter(file => !keep.has(file.name))
+}
+
+export function previewCleanup(kind: CleanupKind): { count: number; bytes: number; token: string } {
+  const files = cleanupCandidates(kind).sort((a, b) => a.name.localeCompare(b.name))
+  const token = createHash('sha256').update(JSON.stringify(files)).digest('hex')
+  return { count: files.length, bytes: files.reduce((sum, file) => sum + file.size, 0), token }
+}
+
+export function cleanStorage(kind: CleanupKind, token: string): number {
+  const files = cleanupCandidates(kind).sort((a, b) => a.name.localeCompare(b.name))
+  if (createHash('sha256').update(JSON.stringify(files)).digest('hex') !== token) throw Error('Storage changed. Review the cleanup again.')
+  for (const file of files) fs.unlinkSync(file.path)
+  return files.length
+}
+
 export function parseImport(text: string): Record<string, any> {
   const raw = JSON.parse(text)
   if (!raw || typeof raw !== 'object' || !raw.pages) throw new Error('This file is not a backup or export from this app.')

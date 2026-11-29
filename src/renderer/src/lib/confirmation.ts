@@ -10,3 +10,12 @@ export function confirmAction(request: Request): void {
   useConfirmation.setState({ request })
   if (isDesktop && !document.hasFocus()) void api.showMain().catch(() => {})
 }
+
+export function confirmRemoval(label: string, confirm: () => void, message?: string): void {
+  confirmAction({
+    title: 'Delete ' + label + '?',
+    message: message ?? 'This removes ' + label + ' from the workspace.',
+    action: 'Delete',
+    confirm
+  })
+}

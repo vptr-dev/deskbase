@@ -20,8 +20,8 @@ export function Button({ children, onClick, kind = 'default', icon, title, disab
 }
 
 /** Floating popover anchored to an element or a point. Closes on outside click / Esc. */
-export function Popover({ anchor, onClose, children, align = 'start', width, className, style, theme, stayBelow = false }: {
-  anchor: Element | { x: number; y: number } | null; onClose: (reason:'outside'|'escape') => void; children: ReactNode; align?: 'start' | 'end'; width?: number; className?: string; style?: React.CSSProperties; theme?: string; stayBelow?: boolean
+export function Popover({ anchor, onClose, children, align = 'start', width, className, style, theme, stayBelow = false, stablePoint = false }: {
+  anchor: Element | { x: number; y: number } | null; onClose: (reason:'outside'|'escape') => void; children: ReactNode; align?: 'start' | 'end'; width?: number; className?: string; style?: React.CSSProperties; theme?: string; stayBelow?: boolean; stablePoint?: boolean
 }): JSX.Element | null {
   const ref = useRef<HTMLDivElement>(null)
   const doc = useDoc()
@@ -33,7 +33,7 @@ export function Popover({ anchor, onClose, children, align = 'start', width, cla
     const place = (): void => {
       const r = 'getBoundingClientRect' in anchor ? anchor.getBoundingClientRect() : { left: anchor.x, right: anchor.x, top: anchor.y, bottom: anchor.y }
       const menuWidth = element.offsetWidth
-      const menuHeight = element.offsetHeight
+      const menuHeight = stablePoint ? Math.min(element.scrollHeight, view.innerHeight - 16) : element.offsetHeight
       let left = align === 'end' ? r.right - menuWidth : r.left
       let top = r.bottom + 6
       let below = true
@@ -44,20 +44,20 @@ export function Popover({ anchor, onClose, children, align = 'start', width, cla
         below = false
       }
       left = Math.max(8, Math.min(left, view.innerWidth - menuWidth - 8))
-      top = Math.max(8, stayBelow ? top : Math.min(top, view.innerHeight - element.offsetHeight - 8))
+      top = Math.max(8, stayBelow ? top : Math.min(top, view.innerHeight - menuHeight - 8))
       setPos({ left, top, maxHeight: Math.max(0, Math.min(view.innerHeight * 0.7, below ? spaceBelow : spaceAbove)), origin: `${below ? 'top' : 'bottom'} ${align === 'end' ? 'right' : 'left'}` })
     }
     place()
     const resize = new ResizeObserver(place)
-    resize.observe(element)
+    if (!stablePoint) resize.observe(element)
     view.addEventListener('resize', place)
-    doc.addEventListener('scroll', place, true)
+    if (!stablePoint) doc.addEventListener('scroll', place, true)
     return () => {
       resize.disconnect()
       view.removeEventListener('resize', place)
       doc.removeEventListener('scroll', place, true)
     }
-  }, [anchor, align, view, doc, stayBelow])
+  }, [anchor, align, view, doc, stayBelow, stablePoint])
   useEffect(() => {
     const down = (e: MouseEvent): void => {
       const target = e.target as Node
@@ -71,7 +71,7 @@ export function Popover({ anchor, onClose, children, align = 'start', width, cla
   }, [onClose, doc, anchor])
   if (!anchor) return null
   return createPortal(
-    <div ref={ref} className={["popover glass", className].filter(Boolean).join(" ")} data-theme={theme} style={{ ...style, left: pos.left, top: pos.top, width, maxHeight: stayBelow ? pos.maxHeight : style?.maxHeight, transformOrigin: pos.origin }} onMouseDown={(e) => e.stopPropagation()}>
+    <div ref={ref} className={["popover glass", className].filter(Boolean).join(" ")} data-theme={theme} style={{ ...style, left: pos.left, top: pos.top, width, maxHeight: stayBelow || stablePoint ? pos.maxHeight : style?.maxHeight, transformOrigin: pos.origin }} onMouseDown={(e) => e.stopPropagation()}>
       {children}
     </div>,
     doc.body
@@ -163,7 +163,7 @@ export function MenuButton({ items, icon = 'more', title = 'More', label, small 
 
 const modalLocks = new WeakMap<HTMLElement, { count: number; wasInert: boolean }>()
 
-export function Modal({ onClose, children, width = 560, className = '', title }: { onClose: () => void; children: ReactNode; width?: number; className?: string; title?: string }): JSX.Element {
+export function Modal({ onClose, children, width = 560, className = '', title, label }: { onClose: () => void; children: ReactNode; width?: number; className?: string; title?: string; label?: string }): JSX.Element {
   const doc = useDoc()
   const dialog = useRef<HTMLDivElement>(null)
   const opener = useRef(doc.activeElement as HTMLElement | null)
@@ -195,7 +195,7 @@ export function Modal({ onClose, children, width = 560, className = '', title }:
   }, [onClose, doc])
   return createPortal(
     <div className="modal-backdrop" onMouseDown={onClose}>
-      <div ref={dialog} className={`modal glass-strong ${className}`} style={{ width }} onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label={title} aria-modal="true" tabIndex={-1}>
+      <div ref={dialog} className={`modal glass-strong ${className}`} style={{ width }} onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label={title ?? label} aria-modal="true" tabIndex={-1}>
         {title && <header className="dialog-titlebar">
           <h2>{title}</h2>
           <button className="icon-btn" aria-label={`Close ${title.toLowerCase()}`} title="Close (Esc)" onClick={onClose}><Icon name="x" size={17} /></button>

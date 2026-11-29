@@ -1,3 +1,4 @@
+import { googleCalendar } from './google-calendar'
 // Connections: calendar feeds, news feeds, GitHub and the Notion API. Tokens are encrypted with
 // the OS keychain (safeStorage) in connections.json and never reach the renderer or exports.
 // Fetched results are cached here for a few minutes so every panel can ask without extra requests.
@@ -7,7 +8,7 @@ import path from 'path'
 import { serviceFeed } from './service-feeds'
 import { isService } from '../shared/services'
 import {connectProvider,renewProvider,type Grant} from "./provider-auth"
-import { authorizeMail, renewMail, matchesMail, type MailGrant, type MailProvider } from './mail-auth'
+import { authorizeMail, browserClient, renewMail, matchesMail, type MailGrant, type MailProvider } from './mail-auth'
 import { ImapFlow } from 'imapflow'
 import { type ConnSpec, type FeedItem, type FeedResult, feedUrl, githubItems, mailPreset, parseFeed, parseIcs, todoistItems } from '../shared/feeds'
 import type { ImportResult, NotionPageInfo } from '../shared/import-types'
@@ -35,6 +36,7 @@ async function credential(kind:string,id:string):Promise<string|undefined>{
  renewing.set(id,work);return work
 }
 const attempts=new Map<string,symbol>()
+const managedAttempts = new Map<string, AbortController>()
 const savedConnectionIds = (): string[] => [...Object.keys(readSecrets(providerFile())),...Object.keys(readSecrets(grantsFile())),...Object.keys(readSecrets()), ...Object.keys(readSecrets(serviceKeysFile())).map(k => k.split(':')[1])]
 
 const file = (): string => path.join(app.getPath('userData'), 'connections.json')
@@ -80,31 +82,42 @@ async function github(spec: ConnSpec): Promise<FeedResult> {
   return { ok: true, at: Date.now(), title: title ?? repos.join(', '), items }
 }
 
+const accountRefresh = new Map<string, Promise<MailGrant>>()
+async function accountGrant(id: string): Promise<MailGrant | undefined> {
+  const saved = secret(id, grantsFile())
+  if (!saved) return undefined
+  const grant: MailGrant = JSON.parse(saved)
+  if (grant.expires >= Date.now() + 60000) return grant
+  const active = accountRefresh.get(id)
+  if (active) return active
+  const refresh = renewMail(grant).then(next => {
+    if (secret(id, grantsFile()) !== saved) throw Error('Connection changed during refresh. Retry.')
+    writeSecrets({ ...readSecrets(grantsFile()), [id]: seal(JSON.stringify(next)) }, grantsFile())
+    return next
+  }).finally(() => accountRefresh.delete(id))
+  accountRefresh.set(id, refresh)
+  return refresh
+}
+
 async function connectMailbox(spec:ConnSpec){
   const pass = secret(spec.id)
   const a = spec.account
   if (!a?.host || !a.user) throw new Error('Fill in the email address and the server.')
-  const saved=secret(spec.id,grantsFile())
-  let auth:{user:string;pass:string}|{user:string;accessToken:string}
-  if(saved){
-    let grant:MailGrant=JSON.parse(saved)
-    if((a.port||993)!==993||!matchesMail(grant,a.host,a.user))throw Error('Sign in again for this mailbox.')
-    if(grant.expires<Date.now()+60000){
-      grant=await renewMail(grant)
-      if(secret(spec.id,grantsFile())!==saved)throw Error('Connection changed during refresh. Retry.')
-      writeSecrets({...readSecrets(grantsFile()),[spec.id]:seal(JSON.stringify(grant))},grantsFile())
-    }
-    auth={user:a.user,accessToken:grant.access}
-  }else {
-    if(!pass)throw Error('Sign in or enter an app password.')
-    auth={user:a.user,pass}
+  const grant = await accountGrant(spec.id)
+  let auth: { user: string; pass: string } | { user: string; accessToken: string }
+  if (grant) {
+    if ((a.port || 993) !== 993 || !matchesMail(grant, a.host, a.user)) throw Error('Sign in again for this mailbox.')
+    auth = { user: a.user, accessToken: grant.access }
+  } else {
+    if (!pass) throw Error('Connect this mailbox to load mail.')
+    auth = { user: a.user, pass }
   }
   const client = new ImapFlow({ host: a.host, port: a.port || 993, secure: true, auth, logger: false, connectionTimeout: 20000, greetingTimeout: 20000, socketTimeout: 60000 })
   client.on('error', () => { /* reported through the calls below */ })
   try {
     await client.connect()
   } catch (e: any) {
-    if (e?.authenticationFailed) throw new Error('The server did not accept the address and app password.')
+    if (e?.authenticationFailed) throw new Error(grant ? 'The mail provider declined this authorization. Sign in again.' : 'The mail server rejected these credentials. Check whether IMAP access is enabled.')
     const msg = String(e?.message ?? '')
     throw new Error(e?.code === 'ENOTFOUND' ? `Could not find the server ${a.host}.` : e?.code === 'ECONNREFUSED' ? `${a.host} refused the connection.` : /SSL|TLS|certificate/i.test(msg) ? `${a.host} did not answer over a secure connection on port ${a.port || 993}.` : e?.code === 'ETIMEDOUT' || /timeout/i.test(msg) ? `${a.host} did not answer in time.` : msg || 'Could not connect to the mail server.')
   }
@@ -182,6 +195,8 @@ async function todoistClose(id: string, task: string): Promise<void> {
 async function fetchSpec(spec: ConnSpec): Promise<FeedResult> {
   try {
     if (spec.kind === 'calendar') {
+      const grant = await accountGrant(spec.id)
+      if (grant?.provider === 'calendar') return googleCalendar(grant.access)
       const body = await text(feedUrl(spec.url))
       if (!/BEGIN:VCALENDAR/i.test(body)) throw new Error('That address is not a calendar (ICS) feed.')
       const now = Date.now()
@@ -288,6 +303,40 @@ export function registerConnections(): void {
       return savedConnectionIds()
     }finally{if(attempts.get(id)===attempt)attempts.delete(id)}
   })
+  ipcMain.handle('conn:browserAvailability', () => ({
+    gmail: safeStorage.isEncryptionAvailable() && !!browserClient('gmail'),
+    outlook: safeStorage.isEncryptionAvailable() && !!browserClient('outlook'),
+    calendar: safeStorage.isEncryptionAvailable() && !!browserClient('calendar')
+  }))
+  ipcMain.handle('conn:authorizeAccount', async (_e, id: string, provider: MailProvider, email = '') => {
+    if (!['gmail', 'outlook', 'calendar'].includes(provider) || !/^[\w-]{1,128}$/.test(id) || !safeStorage.isEncryptionAvailable()) {
+      throw Error('Secure browser sign-in is unavailable.')
+    }
+    const client = browserClient(provider)
+    if (!client) throw Error('This build does not have browser sign-in configured for this provider.')
+    managedAttempts.get(id)?.abort()
+    const controller = new AbortController()
+    managedAttempts.set(id, controller)
+    const attempt = Symbol()
+    attempts.set(id, attempt)
+    try {
+      const grant = await authorizeMail(provider, provider === 'outlook' ? String(email).trim() : '', client, '', controller.signal)
+      if (attempts.get(id) !== attempt) throw Error('Connection changed during sign-in.')
+      writeSecrets({ ...readSecrets(grantsFile()), [id]: seal(JSON.stringify(grant)) }, grantsFile())
+      const passwords = readSecrets()
+      if (Object.hasOwn(passwords, id)) { delete passwords[id]; writeSecrets(passwords) }
+      for (const key of [...cache.keys()]) if (key.startsWith(JSON.stringify([id]).slice(0, -1))) cache.delete(key)
+      return { user: grant.user, secrets: savedConnectionIds() }
+    } finally {
+      if (attempts.get(id) === attempt) attempts.delete(id)
+      if (managedAttempts.get(id) === controller) managedAttempts.delete(id)
+    }
+  })
+  ipcMain.handle('conn:cancelAccount', (_e, id: string) => {
+    managedAttempts.get(id)?.abort()
+    managedAttempts.delete(id)
+    attempts.delete(id)
+  })
   ipcMain.handle('conn:mailGrant',(_e,id:string)=>Boolean(readSecrets(grantsFile())[id]))
   ipcMain.handle('conn:authorizeMail',async (_e,id:string,provider:MailProvider,user:string,client:string,clientSecret:string)=>{
     if(!safeStorage.isEncryptionAvailable()||!/^[\w-]{1,128}$/.test(id))throw Error('Secure connection storage unavailable')
@@ -309,9 +358,10 @@ export function registerConnections(): void {
     if (value && value.trim()) s[key] = seal(value.trim())
     else delete s[key]
     writeSecrets(s, location)
+    managedAttempts.get(id)?.abort()
     attempts.delete(id)
     const grants=readSecrets(providerFile());if(Object.hasOwn(grants,id)){delete grants[id];writeSecrets(grants,providerFile())}
-    if(kind==='mail'){
+    if(kind==='mail' || kind==='calendar'){
       attempts.delete(id)
       const grants=readSecrets(grantsFile());delete grants[id];writeSecrets(grants,grantsFile())
     }

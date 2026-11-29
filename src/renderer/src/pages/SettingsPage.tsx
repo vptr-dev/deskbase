@@ -1,6 +1,6 @@
 import { confirmAction } from '../lib/confirmation'
 import { RoutineHistory } from '../components/ButtonActions'
-import { useFeeds } from '../lib/connections'
+import { clearSavedFeeds, useFeeds } from '../lib/connections'
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { openView, flushSave, replaceData, setOverlay, setSettings, toast, useApp, useData, act } from '../store'
 import { WorkspacePassword } from '../components/WorkspacePassword'
@@ -56,6 +56,78 @@ function StorageBreakdown() {
       <dl className="storage-breakdown">{Object.entries({'Local records':stats.records,Attachments:stats.attachments,'Page history':stats.history,Backups:stats.backups,'Feed cache (current session)':feeds}).map(([label,size])=>
         <div key={label}><dt>{label}</dt><dd>{format(size)}</dd></div>)}</dl>}
   </details>
+}
+
+const CLEANUP_OPTIONS = [
+  { kind: 'backups', name: 'Older backups', detail: 'Keep your five most recent backups.' },
+  { kind: 'history', name: 'Page history', detail: 'Remove saved revisions. Your current pages stay.' },
+  { kind: 'attachments', name: 'Unused attachments', detail: 'Keep files referenced by pages, backups, or history.' }
+] as const
+
+function StorageCleanup(): JSX.Element {
+  const completed = useData(d => Object.values(d.tasks).filter(task => task.done).length)
+  const clearCompleted = (): void => {
+    const ids = Object.values(useApp.getState().data.tasks).filter(task => task.done).map(task => task.id)
+    if (!ids.length) return
+    confirmAction({
+      title: 'Delete completed tasks?',
+      message: 'Remove ' + ids.length + ' completed tasks across the workspace. Unfinished tasks and their recurrence stay.',
+      action: 'Delete completed tasks',
+      confirm: () => {
+        setBusy(true)
+        void (async () => {
+          await flushSave()
+          if (useApp.getState().saving === 'error' || (isDesktop && !await api.createBackup())) throw Error('Could not save a backup before deleting tasks.')
+          act(data => { for (const id of ids) if (data.tasks[id]?.done) delete data.tasks[id] })
+          toast('Completed tasks removed', { undo: true })
+        })().catch(e => toast(e instanceof Error ? e.message : 'Could not remove tasks', { kind: 'error' })).finally(() => setBusy(false))
+      }
+    })
+  }
+  const [busy, setBusy] = useState(false)
+  const preview = async (option: (typeof CLEANUP_OPTIONS)[number]): Promise<void> => {
+    setBusy(true)
+    try {
+      await flushSave()
+      if (useApp.getState().saving === 'error') throw Error('Save your current changes before cleaning storage.')
+      const selection = await api.previewCleanup(option.kind)
+      if (!selection.count) { toast('There is nothing to remove'); return }
+      const size = new Intl.NumberFormat(undefined, { style: 'unit', unit: 'megabyte', maximumFractionDigits: 2 }).format(selection.bytes / 1048576)
+      confirmAction({
+        title: 'Remove ' + option.name.toLowerCase() + '?',
+        message: 'Permanently remove ' + selection.count + ' files (' + size + '). ' + option.detail,
+        action: 'Remove files',
+        confirm: () => {
+          setBusy(true)
+          void api.cleanStorage(option.kind, selection.token).then(count => toast('Removed ' + count + ' files'))
+            .catch(e => toast(e instanceof Error ? e.message : 'Cleanup did not finish', { kind: 'error' }))
+            .finally(() => setBusy(false))
+        }
+      })
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not check the files', { kind: 'error' })
+    } finally { setBusy(false) }
+  }
+  return <PreferenceGroup label="Storage and cleanup">
+    {isDesktop && <>
+      <StorageBreakdown />
+      {CLEANUP_OPTIONS.map(option => <Row key={option.kind} label={option.name} sub={option.detail}>
+        <Button small disabled={busy} onClick={() => void preview(option)}>Review</Button>
+      </Row>)}
+    </>}
+    <Row label="Saved feed cache" sub="Clear downloaded feed snapshots. The connections can refresh again.">
+      <Button small onClick={() => confirmAction({
+        title: 'Clear saved feed data?', message: 'This removes downloaded copies from this workspace.', action: 'Clear feed cache',
+        confirm: () => { clearSavedFeeds(); toast('Saved feed cache cleared') }
+      })}>Clear cache</Button>
+    </Row>
+    <Row label="Completed tasks" sub={completed + ' completed across all planners'}>
+      <Button small disabled={busy || !completed} onClick={clearCompleted}>Review</Button>
+    </Row>
+    <Row label="Deleted pages" sub="Review, restore, or permanently remove pages in Trash.">
+      <Button small onClick={() => openView('@trash')}>Open Trash</Button>
+    </Row>
+  </PreferenceGroup>
 }
 
 export function SettingsPage(): JSX.Element {
@@ -194,7 +266,6 @@ export function SettingsPage(): JSX.Element {
             <PreferenceGroup label="Workspace tools">
               <TagManager />
               <RoutineHistory />
-              {isDesktop && <StorageBreakdown />}
               {isDesktop && <details><summary>Workspace password</summary>
                 <p className="muted small">Protects local pages, images, history and backups. Exported files are readable without it.</p>
                 <WorkspacePassword mode={protectedFiles ? 'disable' : 'enable'} onDone={() => setProtectedFiles(value => !value)} />
@@ -226,6 +297,7 @@ export function SettingsPage(): JSX.Element {
                   <Button disabled={restoring} kind="primary" onClick={()=>void restoreBackup()}>{restoring?'Restoring…':'Restore backup'}</Button></div>
               </div>
             </Modal>}
+            <StorageCleanup />
             <PreferenceGroup label="Erase workspace">
             <Row label="Erase all data" sub="Starts fresh. A backup is made first.">
               <Button small kind="ghost" icon="trash" onClick={() => setConfirmErase(true)}>Erase</Button>

@@ -9,7 +9,7 @@
 
 import { emojiToIcon, isEmoji } from '../shared/emoji-icons'
 
-export const CURRENT_SCHEMA = 34
+export const CURRENT_SCHEMA = 35
 
 type Raw = Record<string, any>
 
@@ -271,6 +271,9 @@ migrations[31] = d => d
 migrations[32] = d => d
 // Page panels and connection view options are optional and coexist with linked widget blocks.
 migrations[33] = d => d
+// Theme picker metadata and workspace switch rules are optional. Legacy daily
+// schedules continue to work until they are edited.
+migrations[34] = d => d
 
 export function migrate(input: Raw): { data: Raw; from: number; changed: boolean } {
   let data: Raw = input && typeof input === 'object' ? input : {}
