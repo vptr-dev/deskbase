@@ -2,6 +2,7 @@ import { getData, pageItems, toast } from '../store'
 import type { Block } from '../types'
 import { api } from './api'
 import { today } from './util'
+import { workflowBlockText } from './workflowBlocks'
 
 function blockToMd(b: Block, n: number): string {
   const ind = '  '.repeat(b.indent ?? 0)
@@ -24,8 +25,19 @@ function blockToMd(b: Block, n: number): string {
       const line = (r: string[]): string => '| ' + r.map((c) => c.replace(/\|/g, '\\|').replace(/\n/g, ' ')).join(' | ') + ' |'
       return [line(rows[0]), '| ' + rows[0].map(() => '---').join(' | ') + ' |', ...rows.slice(1).map(line)].join('\n')
     }
+    case 'panel': return workflowBlockText(b.panelType ?? '', b.text, b.panelConfig) ?? b.text
+    case 'columns': return (b.cols ?? []).map(blocksToMarkdown).filter(Boolean).join('\n\n')
+    case 'tabs': return (b.cols ?? []).map((col, index) => `### ${b.labels?.[index] || `Tab ${index + 1}`}\n\n${blocksToMarkdown(col)}`).join('\n\n')
     default: return b.text
   }
+}
+
+function blocksToMarkdown(blocks: Block[]): string {
+  let n = 0
+  return blocks.map(block => {
+    n = block.type === 'number' ? n + 1 : 0
+    return blockToMd(block, n)
+  }).filter(Boolean).join('\n')
 }
 
 export function pageToMarkdown(id: string): string {
@@ -33,11 +45,7 @@ export function pageToMarkdown(id: string): string {
   const p = d.pages[id]
   if (!p) return ''
   const out: string[] = [`# ${p.icon ? p.icon + ' ' : ''}${p.title || 'Untitled'}`, '']
-  let n = 0
-  for (const b of p.blocks) {
-    n = b.type === 'number' ? n + 1 : 0
-    if (b.text || b.type === 'divider' || b.type === 'table' || b.type === 'tool') out.push(blockToMd(b, n))
-  }
+  out.push(blocksToMarkdown(p.blocks))
   const tasks = pageItems(d.tasks, id)
   if (tasks.length) {
     out.push('', '## Tasks')

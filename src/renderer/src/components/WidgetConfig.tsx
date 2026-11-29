@@ -1,3 +1,5 @@
+import { isWorkflowType } from '../lib/workflowBlocks'
+import { WorkflowBlockSettings } from './WorkflowBlock'
 import { api, isDesktop } from '../lib/api'
 import { NamedSourceFields } from './NamedSources'
 import { ButtonActionFields, CopyRoutine, defaultAction } from './ButtonActions'
@@ -156,6 +158,7 @@ export function WidgetConfigFields({ w, set, patch, selfPageId }: {
         <button type="button" className="icon-btn" aria-label={'Remove view '+v.name} onClick={()=>setSettings(s=>{s.panelViews=s.panelViews?.filter(i=>i.type!==w.type||i.name!==v.name)})}>×</button></span>)}
         <input className="input input-sm" value={viewName} placeholder="View name" onChange={e=>setViewName(e.target.value)}/>
         <button type="button" className="btn btn-sm" disabled={!viewName.trim()} onClick={()=>{const config=structuredClone(c);for(const key of ['endsAt','startedAt','elapsed','pinnedEverywhere','visibleInSpaces'])delete config[key];setSettings(s=>{s.panelViews=[...(s.panelViews??[]).filter(v=>v.type!==w.type||v.name!==viewName.trim()),{name:viewName.trim(),type:w.type,config}]});setViewName('')}}>Save current view</button></div></details>
+      {isWorkflowType(w.type) && <div className="workflow-config"><WorkflowBlockSettings type={w.type} config={c} set={set} patch={recipe => patch(widget => recipe(widget.config))} /></div>}
       <NamedSourceFields key={w.id+w.type} w={w} patch={patch} />
       {w.type === 'button' && editButton(c, changes => patch(widget => { Object.assign(widget.config, changes) }))}
       {w.type === 'wishlist' && <Field label="Wishlist"><PagePicker value={c.pageId ?? ''} pages={live.filter(p => p.type === 'wishlist')} empty="First wishlist" onChange={v => set('pageId', v)} /></Field>}
@@ -206,7 +209,7 @@ export function WidgetConfigFields({ w, set, patch, selfPageId }: {
         <Field label="Label"><input className="input input-sm" placeholder="Default" value={c.label ?? ''} onChange={(e) => set('label', e.target.value)} /></Field>
       </>}
       {w.type === 'tasks' && <>
-        <Field label="Show"><Segmented small value={c.filter ?? 'today'} onChange={(v) => set('filter', v)} options={[{ value: 'today', label: 'Today' }, { value: 'overdue', label: 'Overdue' }, { value: 'upcoming', label: 'Next 7 days' }, { value: 'all', label: 'All open' }]} /></Field>
+        <Field label="Show"><Segmented small value={c.filter ?? 'today'} onChange={(v) => set('filter', v)} options={[{ value: 'today', label: 'Today' }, { value: 'overdue', label: 'Overdue' }, { value: 'upcoming', label: 'Next 7 days' }, { value: 'all', label: 'All open' }, { value: 'recurring', label: 'Recurring' }]} /></Field>
         <Field label="Quick add"><Toggle checked={c.quickAdd !== false} onChange={(v) => set('quickAdd', v)} /></Field>
       </>}
       {w.type === 'agenda' && <><Field label="Days"><Segmented small value={c.days ?? 5} onChange={(v) => set('days', v)} options={[3, 5, 7, 14].map((n) => ({ value: n, label: String(n) }))} /></Field>

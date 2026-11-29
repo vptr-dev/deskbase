@@ -1,3 +1,4 @@
+import { WORKFLOW_BLOCKS, type WorkflowType } from '../lib/workflowBlocks'
 import { InlinePanel } from '../components/InlinePanel'
 import { InlineConnection } from '../components/InlineConnection'
 import { confirmAction } from '../lib/confirmation'
@@ -59,10 +60,13 @@ const SLASH: SlashItem[] = [
   { type: 'columns', label: '3 columns', icon: 'columns', hint: '', cols: 3 },
   ...[4, 5, 6, 8, 12].map(cols => ({ type: 'columns' as const, label: cols + ' columns', icon: 'columns', hint: '', cols })),
   { type: 'tabs', label: 'Tabs', icon: 'tabs', hint: '' },
-  { type: 'database', label: 'Database', icon: 'database', hint: '', category: 'Databases' },
   ...PAGE_TYPES.filter(p => p.type !== 'doc' && p.type !== 'database' && p.type !== 'list').map(p => ({
     type: 'tool' as const, tool: p.type, icon: p.icon, label: p.type === 'calendar' ? 'Planner calendar' : p.name,
     hint: 'Inline', category: pageGroup(p.type), keywords: p.type + (p.type === 'calendar' ? ' schedule' : '')
+  })),
+  ...Object.entries(WORKFLOW_BLOCKS).map(([type, block]) => ({
+    type: 'panel' as const, panel: type as WorkflowType, label: block.name, icon: block.icon,
+    hint: '', category: block.group, keywords: block.description.toLowerCase()
   })),
   ...creativeOptions.map(item => ({ type: 'studio' as const, creative: item.name, label: item.name, icon:item.icon, hint:'Inline',category:item.group,keywords:'creative project' })),
   { type: 'tool', label: 'Existing tool', icon: 'pageLink', hint: 'Linked view', category: 'Utilities' },
@@ -196,11 +200,14 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
     return ()=>destination.classList.remove('drop-above','drop-below')
   },[move,destination])
   const [request, setRequest] = useState<EditorRequest | null>(null)
+  const slashMenu = useRef<HTMLDivElement>(null)
   const [slash, setSlash] = useState<{ id: string; el: HTMLElement; q: string } | null>(null)
   const [mention, setMention] = useState<MentionState | null>(null)
   const [handleMenu, setHandleMenu] = useState<{ id: string; el: HTMLElement | { x: number; y: number } } | null>(null)
   const [dragOver, setDragOver] = useState<string | null>(null)
   const selectionAnchor = useRef<string | null>(null)
+  const [insertQuery, setInsertQuery] = useState('')
+  const [browseBlocks, setBrowseBlocks] = useState(false)
   const [insertMenu, setInsertMenu] = useState<{ x: number; y: number } | null>(null)
   const columnBlock = col?.block
   const columnIndex = col?.index
@@ -358,8 +365,16 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
     changeType(id, s.type, s.cols)
   }
 
+  const openBlockPicker = (x: number, y: number): void => {
+    setSlash(null)
+    setInsertQuery('')
+    setBrowseBlocks(false)
+    setInsertMenu({ x, y })
+  }
+
   const slashMatches = (q: string): SlashItem[] => {
     const ql = q.toLowerCase().trim()
+    if (!ql) return SLASH.filter(item => !item.category || item.label === 'Panel')
     return SLASH.filter((s) => s.label.toLowerCase().includes(ql) || s.type.includes(ql) || s.keywords?.includes(ql))
   }
 
@@ -393,12 +408,15 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
       return
     }
     if (slash && ['ArrowUp', 'ArrowDown', 'Enter', 'Escape'].includes(e.key)) {
+      e.preventDefault()
       if (e.key === 'Escape') setSlash(null)
-      if (e.key === 'Enter') {
-        e.preventDefault()
+      else if (e.key === 'Enter') {
         const match = slashMatches(slash.q)[0]
         if (match) applySlash(b.id, match)
         setSlash(null)
+      } else {
+        const choices = slashMenu.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+        if (choices?.length) choices[e.key === 'ArrowDown' ? 0 : choices.length - 1].focus()
       }
       return
     }
@@ -635,12 +653,24 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
         const index=bs.findIndex(x=>x.id===request.id)
         if(index>=0)bs.splice(index+1,0,...copies)
       })} replace={replacement=>{edit(bs=>{const i=bs.findIndex(x=>x.id===request.id);if(i>=0)bs.splice(i,1,replacement)});lineAfter(replacement.id)}}/>}
-        {insertMenu && <Popover anchor={insertMenu} onClose={() => setInsertMenu(null)} width={242}>
-          <Menu onClose={() => setInsertMenu(null)} items={groupedBlockItems(SLASH, item => {
+        {insertMenu && <Popover anchor={insertMenu} onClose={() => setInsertMenu(null)} width={300} className="block-catalog" stablePoint>
+          <div className="row gap-xs block-catalog-search">
+            <input className="input input-sm grow" autoFocus type="search" aria-label="Find a block" placeholder="Find a block" value={insertQuery} onChange={event => setInsertQuery(event.target.value)} onKeyDown={event => {
+              if (event.key !== 'ArrowDown' && event.key !== 'Enter') return
+              const first = event.currentTarget.closest('.block-catalog')?.querySelector<HTMLButtonElement>('[role="menuitem"]')
+              if (!first) return
+              event.preventDefault()
+              if (event.key === 'Enter') first.click()
+              else first.focus()
+            }} />
+            <Button small onClick={() => setBrowseBlocks(!browseBlocks)}>{browseBlocks ? 'Essentials' : 'Browse all'}</Button>
+          </div>
+          <Menu onClose={() => setInsertMenu(null)} items={groupedBlockItems(browseBlocks && !insertQuery.trim() ? SLASH : slashMatches(insertQuery), item => {
               const tail = current().at(-1)
               const id = tail?.type === 'p' && !tail.text ? tail.id : insertAfter(tail?.id ?? '')
               applySlash(id, item)
             })} />
+          {insertQuery.trim() && !slashMatches(insertQuery).length && <p className="pad small muted">No matching blocks</p>}
         </Popover>}
       {blocks.map((b, idx) => {
         if (hidden.has(b.id)) return null
@@ -782,16 +812,22 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
       })}
       {!locked && <div className="blocks-tail" onContextMenu={e => {
         e.preventDefault(); e.stopPropagation()
-        setInsertMenu({ x: e.clientX, y: e.clientY })
+        openBlockPicker(e.clientX, e.clientY)
       }} onClick={() => {
         const last = blocks[blocks.length - 1]
         if (!last || last.text || last.type !== 'p') insertAfter(last?.id ?? '')
         else focusBlock(last.id)
-      }} />}
+      }}>
+        <button type="button" className="chip-btn add-block" onClick={event => {
+          event.stopPropagation()
+          const anchor = event.currentTarget.getBoundingClientRect()
+          openBlockPicker(anchor.left, anchor.bottom)
+        }}><Icon name="plus" size={14} /> Add block</button>
+      </div>}
 
       {slash && (
         <Popover anchor={slash.el} onClose={() => setSlash(null)} width={250}>
-          <div className="slash-menu">
+          <div className="slash-menu" ref={slashMenu}>
             <Menu
               onClose={() => setSlash(null)}
               items={groupedBlockItems(slashMatches(slash.q), item => applySlash(slash.id, item))}
@@ -880,17 +916,10 @@ function InlineDatabase({ block, pageId, locked, set }: { block: Block; pageId: 
   const [picking, setPicking] = useState(false)
   if (!block.ref || !target || target.deletedAt || target.type !== 'database') {
     if (locked) return <div />
-    const make = (): void => {
-      const db = newPage('database', 'Untitled database', pageId)
-      db.inlineTool = true
-      act((d) => { db.title = availablePageTitle(d.pages, db); d.pages[db.id] = db; d.pages[pageId]?.children.push(db.id) })
-      set((b) => { b.ref = db.id })
-    }
     return (
       <div className="block-empty">
         <Icon name="database" size={16} />
         <span>{block.ref ? 'This database was deleted' : 'Database'}</span>
-        <Button small onClick={make}>New database</Button>
         {dbs > 0 && <Button small kind="ghost" onClick={() => setPicking((v) => !v)}>Show an existing one</Button>}
         {picking && <PagePicker exclude={pageId} only="database" onPick={(id) => set((b) => { b.ref = id })} />}
       </div>
@@ -1193,6 +1222,7 @@ export function DocPage({ pageId }: { pageId: string }): JSX.Element {
   const locked = useData((d) => d.pages[pageId]?.locked)
   const root = useRef<HTMLDivElement>(null)
   const box = useBlockSelection(pageId, root, locked)
+  const showWords = useData(d => d.pages[pageId]?.view?.wordCount !== false)
   const words = useData((d) => (d.pages[pageId]?.blocks ?? []).reduce((a, b) => a + (b.text.trim() ? b.text.trim().split(/\s+/).length : 0), 0))
   useEffect(() => {
     // Focus the first block of a fresh empty page.
@@ -1205,7 +1235,7 @@ export function DocPage({ pageId }: { pageId: string }): JSX.Element {
   return (
     <div className="doc" ref={root}>
       <BlockEditor pageId={pageId} locked={locked} />
-      {words > 0 && <div className="doc-foot">{words} {words === 1 ? 'word' : 'words'}</div>}
+      {showWords && words > 0 && <div className="doc-foot">{words} {words === 1 ? 'word' : 'words'}</div>}
       {box && createPortal(<div className="select-box" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />, document.body)}
     </div>
   )

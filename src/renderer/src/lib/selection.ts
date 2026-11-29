@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { Block } from '../types'
+import { workflowBlockText } from './workflowBlocks'
 
 export interface ColumnRef { block: string; index: number }
 
@@ -32,6 +33,7 @@ export function blocksToText(blocks: Block[]): string {
       case 'columns': for (const c of b.cols ?? []) lines.push(blocksToText(c)); break
       case 'tabs': (b.cols ?? []).forEach((c, i) => lines.push('### ' + (b.labels?.[i] || `Tab ${i + 1}`), blocksToText(c))); break
       case 'bookmark': case 'embed': case 'image': lines.push(b.url ? (b.text ? `${b.text} ${b.url}` : b.url) : ''); break
+      case 'panel': lines.push(workflowBlockText(b.panelType ?? '', b.text, b.panelConfig) ?? pad + b.text); break
       default: lines.push(pad + b.text)
     }
     if (b.body) lines.push(pad + '  ' + b.body)

@@ -1,3 +1,5 @@
+import { WORKFLOW_BLOCKS, isWorkflowType, type WorkflowType } from '../lib/workflowBlocks'
+import { WorkflowBlock } from './WorkflowBlock'
 import { CustomButton, TrackerWidget, WishlistWidget } from './PersonalWidgets'
 import { filterTasks, groupTasks, sortTasks } from '../pages/TasksPage'
 import { defaultAction, runButtonAction } from './ButtonActions'
@@ -14,9 +16,10 @@ import { formatValue, valueNow, valueSeries } from '../lib/values'
 import { habitDayTarget, habitDoneOn, habitDueToday } from '../lib/habits'
 import { DAYS_SHORT, addDays, dayKey, diffDays, friendlyDay, longDate, parseDay, today, weekStartOf } from '../lib/util'
 import { countRows, datedRows, rowsOf, setRowDone, type DatedRow } from '../lib/db'
-import { BarChart, Checkbox, Progress, Ring, Sparkline, useDoc } from './ui'
+import { BarChart, Button, Checkbox, Progress, Ring, Sparkline, useDoc } from './ui'
 import { cycleSpace, switchSpace } from '../lib/desktop'
 import { Glyph, Icon } from './Icon'
+import { TaskSnooze } from "./TaskTiming"
 import { TaskRepeatEditor } from './TaskRepeatEditor'
 import { QuickAdd, TaskRow, useTaskDrawer } from './TaskItems'
 import { adjustValue } from './Values'
@@ -41,7 +44,7 @@ import { eventsByDay, useCalendarEvents } from '../lib/connections'
 export type AnyWidget = Pick<Widget, 'id' | 'type' | 'config' | 'title'>
 export type SetConfig = (key: string, value: any) => void
 
-export const WIDGETS: { type: WidgetType; name: string; icon: string; desc: string; w: number; h: number; config?: Record<string, any>; group: 'Work' | 'Plan' | 'Track' | 'More' | 'Connections' }[] = [
+export const WIDGETS: { type: WidgetType; name: string; icon: string; desc: string; w: number; h: number; config?: Record<string, any>; group: 'Work' | 'Plan' | 'Track' | 'More' | 'Connections' | 'Blocks' }[] = [
   { type: 'list', name:'List tracker', icon:'list-checks', desc:'Track a named list and its quantities', w:4,h:4,group:'Track' },
   {type:'reading',name:'Reading list',icon:'book-open',desc:'Books and reading progress',w:4,h:4,group:'Plan'},
   {type:'workout',name:'Workout log',icon:'activity',desc:'Exercise sessions and sets',w:4,h:4,group:'Plan'},
@@ -98,6 +101,9 @@ export const WIDGETS: { type: WidgetType; name: string; icon: string; desc: stri
   { type: 'recent', name: 'Recent pages', icon: 'history', desc: 'Favorites and the pages you opened last', w: 3, h: 3, group: 'Work', config: { count: 8, favorites: true } },
   { type: 'text', name: 'Heading', icon: 'type', desc: 'A title, rule or reminder in big type', w: 4, h: 2, group: 'More', config: { text: '', size: 28, weight: 650 } },
   { type: 'image', name: 'Picture', icon: 'image', desc: 'A reference image or photo', w: 3, h: 3, group: 'More', config: { src: null, fit: 'cover' } },
+  ...Object.entries(WORKFLOW_BLOCKS).map(([type, block]) => ({
+    type: type as WorkflowType, name: block.name, icon: block.icon, desc: block.description, w: 5, h: 5, group: 'Blocks' as const
+  })),
   ...serviceIds.map(type => ({ type, name: SERVICES[type].name, icon: SERVICES[type].icon, desc: SERVICES[type].desc,
     w: 4, h: 4, group: 'Connections' as const, config: { count: 8, summary: true } }))
 
@@ -244,6 +250,7 @@ function TasksWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const saved = pages[listId]?.view?.taskViews?.find((v: { id: string }) => v.id === cfg.taskViewId)?.options
   const openTask = (id: string): void => { if (inDesk) { const t = tasks[id]; if (t) openPage(t.pageId) } else setOpen(id) }
   const drawer = inDesk ? null : drawerEl
+  const [snoozeId, setSnoozeId] = useState<string | null>(null)
   const [repeatId, setRepeatId] = useState<string | null>(null)
   const t = today()
   const list = useMemo(() => {
@@ -255,25 +262,29 @@ function TasksWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
     const f = cfg.filter ?? 'today'
     const pick = f === 'overdue' ? all.filter((x) => !x.done && x.due && x.due < t)
       : f === 'upcoming' ? all.filter((x) => !x.done && x.due && x.due > t && x.due <= addDays(t, 7))
+      : f === 'recurring' ? filterTasks(all, 'recurring', '', null)
       : f === 'all' ? all.filter((x) => !x.done)
       : all.filter((x) => (!x.done && x.due && x.due <= t) || (x.done && x.doneAt && dayKey(new Date(x.doneAt)) === t))
     return pick.sort((a, b) => Number(a.done) - Number(b.done) || (a.due ?? '9').localeCompare(b.due ?? '9') || b.priority - a.priority)
   }, [tasks, pages, cfg.filter, listId, saved, showCompleted, t])
   // Rows of databases with a date and a checkbox or status count as tasks too.
   const rows = useMemo(() => {
-    if (listId) return []
+    if (listId || cfg.filter === 'recurring' || saved?.filter === 'recurring') return []
     const f = cfg.filter ?? 'today'
     return datedRows(pages).filter((r) => r.doable && (f === 'overdue' ? !r.done && r.due < t
       : f === 'upcoming' ? !r.done && r.due > t && r.due <= addDays(t, 7)
       : f === 'all' ? !r.done
       : r.due === t || (!r.done && r.due < t))).sort((a, b) => Number(a.done) - Number(b.done) || a.due.localeCompare(b.due))
-  }, [pages, cfg.filter, listId, t])
+  }, [pages, cfg.filter, listId, saved, t])
   const listPage = listId || Object.values(pages).find((p) => !p.deletedAt && p.type === 'tasks')?.id
   return (
     <div className="w-tasks" data-hide-fields={(saved?.hiddenFields ?? []).join(' ')}>
       {cfg.quickAdd !== false && <QuickAdd schedulePicker submitButton pageId={listPage ?? ''} resolvePage={() => ensureTaskPlanner(listPage)} defaults={cfg.filter === 'today' || !cfg.filter ? { due: t } : {}} placeholder="Add a task" />}
       <div className="w-scroll">
-         {groupTasks(list, saved?.group ?? 'none').map(group => <div key={group.key}>{group.label && <div className="section-label">{group.label}</div>}{group.items.map((x) => <div key={x.id}><TaskRow task={x} onOpen={openTask} onRepeat={setRepeatId} />
+         {groupTasks(list, saved?.group ?? 'none').map(group => <div key={group.key}>{group.label && <div className="section-label">{group.label}</div>}{group.items.map((x) => <div key={x.id}><TaskRow task={x} onOpen={openTask}
+          onRepeat={id => { setSnoozeId(null); setRepeatId(old => old === id ? null : id) }}
+          onSnooze={id => { setRepeatId(null); setSnoozeId(old => old === id ? null : id) }} />
+          {snoozeId === x.id && <div className="panel-repeat"><TaskSnooze task={x} /><Button small onClick={() => setSnoozeId(null)}>Done</Button></div>}
           {repeatId === x.id && <div className="panel-repeat"><TaskRepeatEditor task={x} /><button className="btn btn-sm" onClick={() => setRepeatId(null)}>Done</button></div>}</div>)}</div>)}
         {rows.map((r) => <RowTask key={r.id} r={r} />)}
       </div>
@@ -457,7 +468,7 @@ function Missing({ text, action, actionLabel }: { text: string; action?: () => v
   return <div className="w-missing"><span>{text}</span>{action && <button className="link small" onClick={action}>{actionLabel}</button>}</div>
 }
 
-type WidgetBodyProps = { w: AnyWidget; setConfig: SetConfig }
+type WidgetBodyProps = { w: AnyWidget; setConfig: SetConfig; locked?: boolean }
 
 const RenderingWidgets = createContext<string[]>([])
 
@@ -476,8 +487,9 @@ export function WidgetBody(props: WidgetBodyProps): JSX.Element {
   return <RenderingWidgets.Provider value={[...ancestors,props.w.id]}><WidgetScope.Provider value={scope}><WidgetContent {...props} /></WidgetScope.Provider>{button && props.w.type !== 'button' && <div className="widget-action"><CustomButton config={button} /></div>}</RenderingWidgets.Provider>
 }
 
-function WidgetContent({ w, setConfig }: WidgetBodyProps): JSX.Element {
+function WidgetContent({ w, setConfig, locked }: WidgetBodyProps): JSX.Element {
   const c = w.config
+  if (isWorkflowType(w.type)) return <WorkflowBlock type={w.type} config={c} set={setConfig} locked={locked} />
   if (isService(w.type)) return <ListPanel cfg={c} kind={w.type} />
   switch (w.type) {
     case 'button': return <CustomButton config={c} />

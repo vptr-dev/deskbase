@@ -249,6 +249,14 @@ export function createPage(type: PageType, parentId: string | null = null, title
   return insertPage(page, index)
 }
 
+export function createFolder(parentId: string | null, title?: string): string {
+  const folder = newPage('doc', title?.trim() || 'New folder', parentId)
+  folder.icon = 'folder'
+  folder.view = { folder: true, wordCount: false }
+  folder.expanded = true
+  return insertPage(folder, undefined, undefined, false)
+}
+
 /** A tool created from New page starts inside an editable document. */
 export function createToolDocument(type: PageType, parentId: string | null, title?: string): string {
   if (type === 'doc') return createPage(type, parentId, title)
@@ -267,7 +275,7 @@ export function createCreativePage(kind: string, parentId: string | null, title:
   return insertPage(page,undefined,source)
 }
 
-function insertPage(page: Page, index?: number, source?: Page): string {
+function insertPage(page: Page, index?: number, source?: Page, navigate = true): string {
   const parentId = page.parentId
   act((d) => {
     if (source) {
@@ -282,7 +290,7 @@ function insertPage(page: Page, index?: number, source?: Page): string {
     else list.splice(index, 0, page.id)
     if (parentId) d.pages[parentId].expanded = true
   })
-  openPage(page.id)
+  if (navigate) openPage(page.id)
   return page.id
 }
 
@@ -530,7 +538,10 @@ export function updateTask(id: string, fn: (t: Task) => void, key?: string): voi
     const oldRemindAt = task.remindAt
     const repeat = task.repeat
     fn(task)
-    if (repeat !== task.repeat) delete task.scheduledFor
+    if (repeat !== task.repeat) {
+      delete task.scheduledFor
+      delete task.scheduledTime
+    }
     if (task.due !== oldDue) {
       if (repeat === task.repeat && task.repeat !== 'none' && validDay(oldDue) && !task.scheduledFor) task.scheduledFor = oldDue
       if (task.remindAt === oldRemindAt && validDay(oldDue) && validDay(task.due)) task.remindAt = shiftTaskReminder(task.remindAt,oldDue,task.due)
@@ -570,7 +581,7 @@ export function setTaskDone(id: string, done: boolean): void {
           const people = typeof t.repeat === 'object' ? t.repeat.rotation : undefined
           const assignee = people?.length ? people[(people.indexOf(t.assignee || '')+1)%people.length] : t.assignee
           d.tasks[nid] = {
-            ...t, assignee, id: nid, done: false, status: 'todo', doneAt: null, due: next, createdAt: Date.now(),
+            ...t, assignee, id: nid, time: t.scheduledTime === undefined ? t.time : t.scheduledTime, scheduledTime: undefined, done: false, status: 'todo', doneAt: null, due: next, createdAt: Date.now(),
             remindAt: shiftTaskReminder(t.remindAt, due, next), reminded: false, remindedFor: undefined, scheduledFor: undefined,
             tags: [...t.tags], repeat: normalizeRepeat(typeof t.repeat==='object'&&t.repeat.remaining?{...t.repeat,remaining:t.repeat.remaining-1}:t.repeat),
             subtasks: t.subtasks.map(s => ({ ...s, done: false, startedAt: undefined, elapsedMs: undefined }))
@@ -578,6 +589,7 @@ export function setTaskDone(id: string, done: boolean): void {
         }
         t.repeat = 'none'
         delete t.scheduledFor
+        delete t.scheduledTime
       }
     } else {
       unemit(d, 'task:' + t.id)
@@ -605,9 +617,18 @@ export function moveOverdueToToday(pageId?: string): number {
   return ids.length
 }
 
-export function snoozeTask(id: string, due: string): void {
+export function snoozeTask(id: string, due: string, time?: string | null): void {
+  const task = getData().tasks[id]
+  if (!task || task.done) return
+  if (!validDay(due) || due < today() || (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time))) return
   updateTask(id,t=>{
     if (t.remindAt && !t.due) t.remindAt = shiftTaskReminder(t.remindAt,dayKey(new Date(t.remindAt)),due)
+    if (time !== undefined && time !== t.time) {
+      if (t.repeat !== 'none' && t.scheduledTime === undefined) t.scheduledTime = t.time ?? null
+      t.time = time
+      t.reminded = false
+      delete t.remindedFor
+    }
     t.due = due
   })
   toast(`Snoozed to ${friendlyDay(due).toLowerCase() === 'tomorrow' ? 'tomorrow' : friendlyDay(due)}`, { undo: true })

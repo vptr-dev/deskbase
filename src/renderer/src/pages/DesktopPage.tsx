@@ -445,9 +445,9 @@ function PanelRow({ w, open, displays }: { w: DeskWidget; open: boolean; display
 
 // ---------- adding panels ----------
 
-type Cat = 'All' | 'Work' | 'Plan' | 'Track' | 'More' | 'Connections' | 'Sets'
+type Cat = 'All' | 'Work' | 'Plan' | 'Track' | 'More' | 'Connections' | 'Blocks' | 'Sets'
 const CATS: { id: Cat; icon: string }[] = [
-  { id: 'All', icon: 'layout-grid' }, { id: 'Work', icon: 'briefcase' }, { id: 'Plan', icon: 'calendar' }, { id: 'Track', icon: 'chart-column' }, { id: 'More', icon: 'shapes' }, { id: 'Connections', icon: 'plug' }, { id: 'Sets', icon: 'layout' }
+  { id: 'All', icon: 'layout-grid' }, { id: 'Work', icon: 'briefcase' }, { id: 'Plan', icon: 'calendar' }, { id: 'Track', icon: 'chart-column' }, { id: 'More', icon: 'shapes' }, { id: 'Blocks', icon: 'box' }, { id: 'Connections', icon: 'plug' }, { id: 'Sets', icon: 'layout' }
 ]
 const SIZES = [{ value: 0.75, label: 'Small' }, { value: 1, label: 'Medium' }, { value: 1.35, label: 'Large' }]
 
@@ -470,7 +470,7 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
   const [count, setCount] = useState(0)
   const [addingSet, setAddingSet] = useState(false)
   const patch: Patch = (fn) => setDraft((d) => { const c: DeskWidget = JSON.parse(JSON.stringify(d)); fn(c); return c })
-  const list = WIDGETS.filter((w) => w.type !== 'dashboard' && (cat === 'All' || w.group === cat) && (!q.trim() || (w.name + ' ' + w.desc).toLowerCase().includes(q.trim().toLowerCase())))
+  const list = WIDGETS.filter((w) => !['dashboard', 'database', 'dbchart'].includes(w.type) && (cat !== 'All' || q.trim() || w.group !== 'Blocks') && (cat === 'All' || w.group === cat) && (!q.trim() || (w.name + ' ' + w.desc).toLowerCase().includes(q.trim().toLowerCase())))
   const pick = (type: WidgetType): void => { setDraft(draftOf(type, scale)); setTab('content') }
   const resize = (k: number): void => { setScale(k); const [w, h] = panelSize(draft.type); patch((x) => { x.w = Math.round(w * k); x.h = Math.round(h * k) }) }
   const add = async (d: DeskWidget, close: boolean): Promise<void> => {
@@ -488,7 +488,7 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
           {CATS.map((c) => (
             <button key={c.id} className={cat === c.id ? 'active' : ''} onClick={() => setCat(c.id)}>
               <Icon name={c.icon} size={14} /><span className="grow">{c.id}</span>
-              <span className="muted small">{c.id === 'Sets' ? DESK_SETS.length : WIDGETS.filter((w) => w.type !== 'dashboard' && (c.id === 'All' || w.group === c.id)).length}</span>
+              <span className="muted small">{c.id === 'Sets' ? DESK_SETS.length : WIDGETS.filter((w) => !['dashboard', 'database', 'dbchart'].includes(w.type) && (c.id !== 'All' || q.trim() || w.group !== 'Blocks') && (c.id === 'All' || w.group === c.id)).length}</span>
             </button>
           ))}
         </nav>

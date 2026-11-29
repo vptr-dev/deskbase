@@ -21,6 +21,7 @@ export const PRIORITY = [
 
 export function QuickAdd({ pageId, initialTitle, submitButton, resolvePage, defaults = {}, placeholder = 'Add a task', autoFocus, onAdded, onEscape, schedulePicker }: { initialTitle?: string; submitButton?: boolean; resolvePage?: () => string; schedulePicker?: boolean; pageId: string; defaults?: Partial<Task>; placeholder?: string; autoFocus?: boolean; onAdded?: (id: string) => void; onEscape?: () => void }): JSX.Element {
   const [expanded,setExpanded]=useState(!!autoFocus||!!initialTitle||!!submitButton),[due,setDue]=useState(''),[time,setTime]=useState(''),[priority,setPriority]=useState('')
+  const [showOptions, setShowOptions] = useState(false)
   const scheduleId = useId()
   const [v, setV] = useState(initialTitle ?? '')
   const weekStart = useData(d => d.settings.weekStart)
@@ -41,6 +42,7 @@ export function QuickAdd({ pageId, initialTitle, submitButton, resolvePage, defa
     })
     setV('');setDue('');setTime('');setPriority('');if(!submitButton&&!autoFocus)setExpanded(false)
     setSchedule(null)
+    setShowOptions(false)
     onAdded?.(id)
   }
   if(!expanded)return <button className="btn btn-sm" style={{borderRadius:24}} onClick={()=>setExpanded(true)}><Icon name="plus" size={16}/>Add task</button>
@@ -57,19 +59,24 @@ export function QuickAdd({ pageId, initialTitle, submitButton, resolvePage, defa
         onKeyDown={(e) => { if (e.key === 'Enter') submit(); if (e.key === 'Escape') { if (!v && onEscape) onEscape(); else setV('') } }}
       />
       {<button type="button" className="btn btn-primary btn-sm" disabled={!parsed?.title || (!!schedule && !first)} onClick={submit}>Add</button>}
-      {<button type="button" className="icon-btn" title="Repeat schedule" aria-label="Repeat schedule" aria-pressed={!!schedule} onClick={() => {
-        const start = due || parsed?.due || defaults.due || today()
-        setSchedule(schedule ? null : { unit: 'week', interval: 1, start, days: [new Date(start + 'T12:00:00').getDay()], weekStart })
-      }}><Icon name="repeat" size={15} /></button>}
+      <button type="button" className="icon-btn" title={schedule ? repeatLabel(schedule) : 'Task settings · date, priority and repeat'} aria-label="Task settings"
+        aria-expanded={showOptions} onClick={() => setShowOptions(!showOptions)}><Icon name="settings" size={15} /></button>
+      {!submitButton && !autoFocus && <button type="button" className="icon-btn" title="Collapse quick add" aria-label="Collapse quick add" onClick={() => setExpanded(false)}><Icon name="x" size={14} /></button>}
     </div>
-    <div className="row wrap gap-sm"><label>Due<input className="input input-sm" type="date" value={due||defaults.due||''} onChange={e=>setDue(e.target.value)} disabled={!!schedule}/></label><label>Time<input className="input input-sm" type="time" value={time} onChange={e=>setTime(e.target.value)}/></label><label>Priority<select className="input input-sm" value={priority} onChange={e=>setPriority(e.target.value)}><option value="">Default</option>{PRIORITY.map(p=><option key={p.v} value={p.v}>{p.label}</option>)}</select></label>{!submitButton&&<button onClick={()=>setExpanded(false)}>Collapse</button>}</div>
-    {schedule && <div className="panel-repeat"><ScheduleFields taskLimit id={scheduleId} draft={schedule} onChange={setSchedule} />
-      <Button small kind="primary" disabled={!first || !parsed?.title} onClick={submit}>Add repeating task</Button></div>}</>
+    {showOptions && <div className="panel-repeat">
+    <div className="row wrap gap-sm"><label>Due<input className="input input-sm" type="date" value={due||defaults.due||''} onChange={e=>setDue(e.target.value)} disabled={!!schedule}/></label><label>Time<input className="input input-sm" type="time" value={time} onChange={e=>setTime(e.target.value)}/></label><label>Priority<select className="input input-sm" value={priority} onChange={e=>setPriority(e.target.value)}><option value="">Default</option>{PRIORITY.map(p=><option key={p.v} value={p.v}>{p.label}</option>)}</select></label><Button small icon="repeat" onClick={() => {
+      const start = due || parsed?.due || defaults.due || today()
+      setSchedule(schedule ? null : { unit: 'week', interval: 1, start, days: [new Date(start + 'T12:00:00').getDay()], weekStart })
+    }}>{schedule ? 'Remove recurrence' : 'Repeat schedule'}</Button></div>
+    {schedule && <><ScheduleFields taskLimit id={scheduleId} draft={schedule} onChange={setSchedule} />
+      <Button small kind="primary" disabled={!first || !parsed?.title} onClick={submit}>Add repeating task</Button></>}
+    </div>}</>
   )
 }
 
-export function TaskRow({ task, showPage, onOpen, draggable, onDragStart, onDropOn, selected, onSelect, onRepeat }: {
+export function TaskRow({ task, showPage, onOpen, draggable, onDragStart, onDropOn, selected, onSelect, onRepeat, onSnooze }: {
   onRepeat?: (id: string) => void
+  onSnooze?: (id: string) => void
   task: Task; showPage?: boolean; onOpen: (id: string) => void; draggable?: boolean; onDragStart?: () => void; onDropOn?: () => void
   selected?: boolean; onSelect?: (id: string, range: boolean) => void
 }): JSX.Element {
@@ -87,7 +94,8 @@ export function TaskRow({ task, showPage, onOpen, draggable, onDragStart, onDrop
     { label: task.done ? 'Mark not done' : 'Complete', icon: 'check', onClick: () => setTaskDone(task.id, !task.done) },
     { divider: true, label: '' },
     { label: 'Due today', icon: 'calendar', disabled: task.due === today(), onClick: () => updateTask(task.id, (t) => { t.due = today() }) },
-    ...snoozeOptions().slice(0, 4).map((o) => ({ label: `Snooze: ${o.label.toLowerCase()}`, icon: 'snooze', hint: friendlyDay(o.due), onClick: () => snoozeTask(task.id, o.due) })),
+    ...(onSnooze && !task.done ? [{ label: "Choose snooze date…", icon: "snooze", onClick: () => onSnooze(task.id) }] : []),
+    ...(task.done ? [] : snoozeOptions().slice(0, 4).map((o) => ({ label: `Snooze: ${o.label.toLowerCase()}`, icon: 'snooze', hint: friendlyDay(o.due), onClick: () => snoozeTask(task.id, o.due) }))),
     ...(task.due ? [{ label: 'Remove date', icon: 'x', onClick: () => updateTask(task.id, (t) => { t.due = null; t.time = null }) }] : []),
     { divider: true, label: '' },
     ...PRIORITY.slice(1).map((p) => ({ label: `${p.label} priority`, checked: task.priority === p.v, onClick: () => updateTask(task.id, (t) => { t.priority = (t.priority === p.v ? 0 : p.v) as Task['priority'] }) })),
@@ -163,6 +171,8 @@ export function TaskDetail({ id, onClose }: { id: string; onClose: () => void })
         <Button kind="ghost" small icon="x" title="Close" onClick={onClose} />
       </div>
       <div className="drawer-body">
+        <details className="task-detail-settings">
+          <summary><Icon name="settings" size={14} /> Task settings</summary>
         <div className="field-grid">
           <label>Due</label>
           <div className="row gap-sm wrap">
@@ -222,6 +232,8 @@ export function TaskDetail({ id, onClose }: { id: string; onClose: () => void })
             {listPages.map((p) => <option key={p.id} value={p.id}>{p.title || 'Untitled'}</option>)}
           </select>
         </div>
+
+        </details>
 
         <div className="drawer-section">
           <div className="section-label">Subtasks</div>

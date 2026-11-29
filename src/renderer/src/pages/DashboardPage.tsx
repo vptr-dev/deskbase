@@ -44,15 +44,24 @@ const patchWidget = (pageId: string, id: string, fn: (w: Widget) => void, key?: 
 
 /** Widget picker grouped by kind. Used by dashboards and the desktop. */
 export function WidgetGallery({ onPick, extra }: { onPick: (type: WidgetType) => void; extra?: JSX.Element }): JSX.Element {
-  const groups = [...new Set(WIDGETS.map((w) => w.group))]
+  const [query, setQuery] = useState('')
+  const [showBlocks, setShowBlocks] = useState(false)
+  const term = query.trim().toLowerCase()
+  const available = WIDGETS.filter(widget => !['dashboard', 'database', 'dbchart'].includes(widget.type) &&
+    (showBlocks || term || widget.group !== 'Blocks') && (widget.name + ' ' + widget.desc).toLowerCase().includes(term))
+  const groups = [...new Set(available.map(widget => widget.group))]
   return (
     <div className="widget-gallery-groups">
       {extra}
+      <div className="row gap-sm widget-gallery-search">
+        <input className="input input-sm grow" type="search" aria-label="Find a widget" placeholder="Find a widget" value={query} onChange={event => setQuery(event.target.value)} />
+        <Button small onClick={() => setShowBlocks(!showBlocks)}>{showBlocks ? 'Hide workflow blocks' : 'Show workflow blocks'}</Button>
+      </div>
       {groups.map((g) => (
         <div key={g}>
           <div className="section-label">{g}</div>
           <div className="widget-gallery">
-            {WIDGETS.filter((w) => w.group === g && w.type !== 'dashboard').map((w) => (
+            {available.filter((w) => w.group === g).map((w) => (
               <button key={w.type} className="widget-pick glass" onClick={() => onPick(w.type)}>
                 <span className="widget-pick-icon"><Icon name={w.icon} size={18} /></span>
                 <span className="strong">{w.name}</span>

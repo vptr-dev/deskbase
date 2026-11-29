@@ -6,13 +6,17 @@
 
 ## Install
 
-Download **`Deskbase-Setup-1.0.0.exe`** from the [latest release](https://github.com/vptr-dev/deskbase/releases/latest), then run the installer and follow the prompts. If Deskbase is already installed, check for the update from Settings and choose **Restart to install** when it is ready.
+Download **`Deskbase-Setup-1.0.1.exe`** from the [latest release](https://github.com/vptr-dev/deskbase/releases/latest), then run the installer and follow the prompts. If Deskbase is already installed, check for the update from Settings and choose **Restart to install** when it is ready.
 
 ## Pages and panels
 
 Press **Ctrl+K** to search pinned pages, recent pages, tasks, and text inside page blocks. The sidebar supports arrow keys and Enter. In databases with many views, use the compact view picker.
 
 Use **New page** to start blank or browse tools by category. In a regular page, type `/panel` to add a panel, `/calendar panel` for a compact calendar, or `/connection` for a live connection. Add separate blocks to show different views of the same service, such as GitHub issues and pull requests. Calendar pages and panels can display one, several, or all planners and connected feeds. A new inline tool stays inside the page where you added it.
+
+Use **New folder** in the sidebar and drag pages into it. In a document, choose **Add block** to browse essentials or search for a workflow such as a meeting brief, packing list or study session. Use a block’s gear to customize its fields. The same workflow blocks are available as dashboard and desktop widgets. Use **Page settings → Show word count** to choose whether a document displays its counter.
+
+In a task list or widget, use the gear to set up repeating tasks. Snooze an item to a date and time or for a period in days, weeks or months. A recurring task keeps its future schedule.
 
 **Trash** has its own page with search and restore. **Settings** and **Appearance** group advanced options under expandable sections. Choose **Windows accent** in Appearance to use the system color.
 

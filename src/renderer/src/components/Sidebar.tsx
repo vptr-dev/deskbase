@@ -17,13 +17,13 @@ function PageRow({ id, depth, pinned = false }: { id: string; depth: number; pin
   const page = useData((d) => d.pages[id])
   const current = useApp((s) => s.current)
   const childIds = useData((d) => (d.pages[id]?.children ?? []).filter((c) => d.pages[c] && !d.pages[c].deletedAt && !d.pages[c].inlineTool).join(','))
-  const [menu, setMenu] = useState<{ x: number; y: number } | HTMLElement | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; keyboard?: boolean } | null>(null)
   const [renaming, setRenaming] = useState(false)
   const [drop, setDrop] = useState<DropPos | null>(null)
   const rowRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   useEffect(() => {
-    if (menu && 'getBoundingClientRect' in menu) {
+    if (menu?.keyboard) {
       document.querySelector<HTMLButtonElement>('.sidebar-context-menu [role="menuitem"]:not(:disabled)')?.focus({ preventScroll: true })
     }
   }, [menu])
@@ -31,7 +31,17 @@ function PageRow({ id, depth, pinned = false }: { id: string; depth: number; pin
   if (!page || page.deletedAt || page.inlineTool) return null
   const children = !pinned && childIds ? childIds.split(',') : []
   const title = page.title || 'Untitled'
-  const icon = page.icon || typeInfo(page.type).icon
+  const folder = !!page.view?.folder
+  const icon = folder ? 'folder' : page.icon || typeInfo(page.type).icon
+  const expand = (): void => updatePage(id, p => { p.expanded = !p.expanded })
+  const showMenu = (keyboard = false): void => {
+    const row = rowRef.current?.getBoundingClientRect()
+    if (row) setMenu({ x: Math.max(row.left, row.right - 48), y: row.bottom - 4, keyboard })
+  }
+  const activate = (event: React.MouseEvent | React.KeyboardEvent): void => {
+    if (folder && !pinned && !event.ctrlKey && !event.metaKey) expand()
+    else openFromClick(id, event)
+  }
 
   const onDragOver = (e: React.DragEvent): void => {
     if (pinned || !dragId || dragId === id) return
@@ -59,6 +69,7 @@ function PageRow({ id, depth, pinned = false }: { id: string; depth: number; pin
   const items = [
     { label: 'Open in new tab', icon: 'app-window', hint: 'Ctrl click', onClick: () => newTab(id) },
     { label: 'Add subpage', icon: 'plus', onClick: () => setOverlay('newPage', { parentId: id }) },
+    { label: 'Add folder', icon: 'folder', onClick: () => setOverlay('newPage', { parentId: id, folder: true }) },
     { label: 'Rename', icon: 'edit', onClick: () => setRenaming(true), hint: 'F2' },
     { label: page.favorite ? 'Unpin page' : 'Pin page', icon: 'star', onClick: () => updatePage(id, (p) => { p.favorite = !p.favorite }) },
     { label: 'Duplicate', icon: 'copy', onClick: () => duplicatePage(id) },
@@ -72,7 +83,7 @@ function PageRow({ id, depth, pinned = false }: { id: string; depth: number; pin
   return (
     <>
       <div
-        className={`tree-row ${pinned ? 'fav' : ''} ${current === id ? 'active' : ''} ${drop ? 'drop-' + drop : ''}`}
+        className={`tree-row ${menu ? 'menu-open' : ''} ${pinned ? 'fav' : ''} ${current === id ? 'active' : ''} ${drop ? 'drop-' + drop : ''}`}
         style={{ paddingLeft: 8 + depth * 14 }}
         draggable={!renaming && !pinned}
         onDragStart={(e) => { dragId = id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id) }}
@@ -80,11 +91,11 @@ function PageRow({ id, depth, pinned = false }: { id: string; depth: number; pin
         onDragOver={onDragOver}
         onDragLeave={() => setDrop(null)}
         onDrop={onDrop}
-        onClick={(e) => openFromClick(id, e)}
+        onClick={activate}
         onMouseDown={(e) => { if (e.button === 1) e.preventDefault() }}
         onAuxClick={(e) => { if (e.button === 1) openFromClick(id, e) }}
         onDoubleClick={() => setRenaming(true)}
-        onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY }) }}
+        onContextMenu={(e) => { e.preventDefault(); showMenu() }}
         ref={rowRef}
         onKeyDown={e => {
           if (e.target !== e.currentTarget) return
@@ -95,13 +106,13 @@ function PageRow({ id, depth, pinned = false }: { id: string; depth: number; pin
           const parent = rows.slice(0, currentIndex).reverse().find(item => Number(item.getAttribute('aria-level')) < depth + 1)
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault()
-            openFromClick(id, e)
+            activate(e)
           } else if (e.key === 'F2') {
             e.preventDefault()
             setRenaming(true)
           } else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
             e.preventDefault()
-            setMenu(row)
+            showMenu(true)
           } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
             e.preventDefault()
             if (e.key === 'ArrowRight') {
@@ -120,10 +131,10 @@ function PageRow({ id, depth, pinned = false }: { id: string; depth: number; pin
         role="treeitem"
         aria-level={depth + 1}
         aria-current={current === id ? 'page' : undefined}
-        aria-expanded={children.length ? !!page.expanded : undefined}
+        aria-expanded={folder || children.length ? !!page.expanded : undefined}
       >
         <button
-          className={`tree-chevron ${children.length ? '' : 'invisible'} ${page.expanded ? 'open' : ''}`}
+          className={`tree-chevron ${folder || children.length ? '' : 'invisible'} ${page.expanded ? 'open' : ''}`}
           onClick={(e) => { e.stopPropagation(); updatePage(id, (p) => { p.expanded = !p.expanded }) }}
           tabIndex={-1}
           aria-label={page.expanded ? 'Collapse' : 'Expand'}
@@ -147,12 +158,12 @@ function PageRow({ id, depth, pinned = false }: { id: string; depth: number; pin
           <span className={`tree-title ${page.title ? '' : 'muted'}`}>{title}</span>
         )}
         <span className="tree-actions">
-          <button title="More" onClick={(e) => { e.stopPropagation(); setMenu(e.currentTarget) }}><Icon name="more" size={14} stroke={2.4} /></button>
+          <button title="More" onClick={(e) => { e.stopPropagation(); showMenu(e.detail === 0) }} aria-expanded={!!menu}><Icon name="more" size={14} stroke={2.4} /></button>
           <button title="Add subpage" onClick={(e) => { e.stopPropagation(); setOverlay('newPage', { parentId: id }) }}><Icon name="plus" size={14} stroke={2} /></button>
         </span>
       </div>
       {menu && <Popover anchor={menu} className="sidebar-popover sidebar-context-menu"
-        stablePoint={!('getBoundingClientRect' in menu)} onClose={reason => {
+        stablePoint onClose={reason => {
           if (reason === 'escape') rowRef.current?.focus()
           setMenu(null)
         }}><Menu items={items} onClose={() => setMenu(null)} /></Popover>}
@@ -302,7 +313,10 @@ export function Sidebar({ pageActions }: { pageActions?: ReactNode }): JSX.Eleme
         )}
         <div className="sidebar-section row between drag">
           <span className="ellipsis">{data.settings.look.pagesSubtitle?.trim() || 'Pages'}</span>
+          <div className="row gap-xs no-drag">
+            <button className="section-btn" title="New folder" aria-label="New folder" onClick={() => setOverlay('newPage', { parentId: null, folder: true })}><Icon name="folder" size={13} /></button>
           <button className="section-btn" title="Filter pages" onClick={() => setFilter(filter === null ? '' : null)}><Icon name={filter === null ? 'filter' : 'x'} size={12} stroke={2} /></button>
+          </div>
         </div>
         {filter !== null && (
           <input id="sidebar-filter" autoFocus className="input input-sm sidebar-filter" placeholder="Filter pages" value={filter}

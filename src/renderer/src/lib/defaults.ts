@@ -553,6 +553,9 @@ export function normalize(raw: any): AppData {
     }
     t.repeat = normalizeRepeat(t.repeat)
     if (!validDay(t.scheduledFor) || t.repeat === 'none') delete t.scheduledFor
+    if (t.repeat === 'none' || (t.scheduledTime !== null && !/^([01]\d|2[0-3]):[0-5]\d$/.test(t.scheduledTime ?? ''))) {
+      delete t.scheduledTime
+    }
     const lead = t.reminderBeforeMinutes
     if (lead != null && (!Number.isSafeInteger(lead) || lead < 0 || lead > 525600)) delete t.reminderBeforeMinutes
     t.status = t.status ?? (t.done ? 'done' : 'todo')

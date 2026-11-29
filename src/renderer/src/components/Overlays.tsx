@@ -1,11 +1,10 @@
 import { focusBlock, plainText } from '../lib/links'
 import type { Block } from '../types'
-import { isCreativeDatabase } from '../lib/creativeProjects'
 import { pageCatalog, pageGroups, type PageGroup } from '../lib/pageCatalog'
 import { sourceNameTaken } from '../lib/pageNames'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { newTab, reopenTab } from '../lib/tabs'
-import { updatePage, createCreativePage, createToolDocument, createPage, getData, openPage, openSettings, openView, setOverlay, setSettings, setAppearance, toast, useApp, useData, undo, redo } from '../store'
+import { updatePage, createFolder, createCreativePage, createToolDocument, createPage, getData, openPage, openSettings, openView, setOverlay, setSettings, setAppearance, toast, useApp, useData, undo, redo } from '../store'
 import { PAGE_TYPES, typeInfo } from '../lib/defaults'
 import { useFeeds } from '../lib/connections'
 import { api, isDesktop } from '../lib/api'
@@ -48,7 +47,7 @@ export function QuickAddDialog(): JSX.Element {
 
 // ---------- New page ----------
 export function NewPageDialog(): JSX.Element {
-  const arg = useApp((s) => s.overlayArg) as { parentId: string | null } | null
+  const arg = useApp((s) => s.overlayArg) as { parentId: string | null; folder?: boolean } | null
   const [title, setTitle] = useState('')
   const [mode, setMode] = useState<TemplateMode>('linked')
   const [group, setGroup] = useState<PageGroup | null>(null)
@@ -74,6 +73,17 @@ export function NewPageDialog(): JSX.Element {
     openPage(id)
     setOverlay(null)
   }
+  const makeFolder = (): void => {
+    createFolder(arg?.parentId ?? null, title)
+    setOverlay(null)
+  }
+  if (arg?.folder) return <Modal title="New folder" width={400} onClose={() => setOverlay(null)}>
+    <form className="modal-body creation-fields" onSubmit={event => { event.preventDefault(); makeFolder() }}>
+      <label htmlFor="folder-title">Folder name</label>
+      <input autoFocus id="folder-title" className="input" value={title} placeholder="New folder" onChange={event => setTitle(event.target.value)} />
+      <Button kind="primary" type="submit" icon="folder">Create folder</Button>
+    </form>
+  </Modal>
   return (
     <Modal onClose={() => setOverlay(null)} width={820} title="New page" className="creation-dialog">
       <div className="creation-fields">
@@ -82,6 +92,7 @@ export function NewPageDialog(): JSX.Element {
           <input id="newpage-title" className="input" autoFocus placeholder="Untitled" value={title}
             onChange={e => { setTitle(e.target.value); setNameError('') }} onKeyDown={e => { if (e.key === 'Enter') make('doc') }} />
           <Button small kind="primary" icon="plus" onClick={() => make('doc')}>Blank page</Button>
+          <Button small icon="folder" onClick={makeFolder}>Folder</Button>
         </div>
         {nameError && <p className="source-error" role="alert">{nameError}</p>}
       </div>
@@ -105,7 +116,6 @@ export function NewPageDialog(): JSX.Element {
             <div className="type-grid">{items.map(item => (
               <button key={item.name} type="button" className="type-card" onClick={() => {
                 if (!item.creative) { make(item.type); return }
-                if (isCreativeDatabase(item.name) && rejectDuplicate('database')) return
                 createCreativePage(item.name,arg?.parentId ?? null,title)
                 setOverlay(null)
               }}>
@@ -247,7 +257,7 @@ export function CommandPalette(): JSX.Element {
       { id: 'c-undo', icon: 'undo', title: 'Undo', sub: 'Ctrl Z', run: undo },
       { id: 'c-redo', icon: 'redo', title: 'Redo', sub: 'Ctrl Shift Z', run: redo },
       { id: 'c-keys', icon: 'keyboard', title: 'Keyboard shortcuts', sub: 'Ctrl /', run: () => setOverlay('shortcuts') },
-      ...PAGE_TYPES.filter(t => t.type !== 'list').map((t) => ({ id: 'c-new-' + t.type, icon: t.icon, title: `New ${t.name.toLowerCase()} page`, run: () => { createToolDocument(t.type, null); setOverlay(null) } }))
+      ...PAGE_TYPES.filter(t => t.type !== 'list' && t.type !== 'database').map((t) => ({ id: 'c-new-' + t.type, icon: t.icon, title: `New ${t.name.toLowerCase()} page`, run: () => { createToolDocument(t.type, null); setOverlay(null) } }))
     ]
     out.push(...cmds.filter((c) => !ql || matches(c.title)).slice(0, ql ? 6 : 4).map(c => ({ ...c, group: 'Commands' })))
     return out

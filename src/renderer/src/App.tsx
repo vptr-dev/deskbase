@@ -480,6 +480,7 @@ function MainApp(): JSX.Element {
               <MenuButton key={page.id} align="start" popoverClass="sidebar-popover" title="Page settings" icon="sliders-horizontal" items={[
                 { label: page.favorite ? 'Unpin page' : 'Pin page', icon: 'star', onClick: () => updatePage(page.id, (p) => { p.favorite = !p.favorite }) },
                 { label: page.cover ? 'Remove cover' : 'Add cover', icon: 'grid', onClick: () => updatePage(page.id, (p) => { p.cover = p.cover ? null : randomCover() }) },
+                ...(page.type === 'doc' ? [{ label: 'Show word count', checked: page.view?.wordCount !== false, onClick: () => updatePage(page.id, p => { (p.view ??= {}).wordCount = p.view?.wordCount === false }) }] : []),
                 { label: 'Full width', checked: !!page.fullWidth, onClick: () => updatePage(page.id, (p) => { p.fullWidth = !p.fullWidth }) },
                 { label: 'Lock page', checked: !!page.locked, onClick: () => updatePage(page.id, (p) => { p.locked = !p.locked }) },
                 { label: page.rowOf ? 'Template for new rows' : 'Use as a template', checked: !!page.template, onClick: () => updatePage(page.id, (p) => { p.template = !p.template || undefined }) },

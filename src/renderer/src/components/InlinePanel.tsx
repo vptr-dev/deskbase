@@ -7,7 +7,7 @@ import { WidgetActionHost } from './WidgetActionHost'
 import { WidgetConfigFields } from './WidgetConfig'
 import { WIDGETS, WidgetBody } from './Widgets'
 
-const desktopOnly = new Set(['list', 'dashboard', 'media', 'workspaces', 'network', 'battery', 'system'])
+const desktopOnly = new Set(['list', 'dashboard', 'media', 'workspaces', 'network', 'battery', 'system', 'database', 'dbchart'])
 const panels = WIDGETS.filter(definition => !desktopOnly.has(definition.type))
 
 export function InlinePanel({ block, pageId, locked, patch }: {
@@ -49,7 +49,7 @@ export function InlinePanel({ block, pageId, locked, patch }: {
       <Icon name={definition.icon} size={15} /><strong className="grow">{name}</strong>
       {!locked && <Button small kind="ghost" icon="settings" title="Panel settings" onClick={() => setConfiguring(true)} />}
     </header>
-    <PanelBody><WidgetBody w={widget} setConfig={set} /></PanelBody>
+    <PanelBody><WidgetBody w={widget} setConfig={set} locked={locked} /></PanelBody>
     {configuring && !locked && <Modal title="Panel settings" width={660} onClose={() => setConfiguring(false)}>
       <div className="modal-body inline-panel-settings">
         <div className="inline-panel-fields">

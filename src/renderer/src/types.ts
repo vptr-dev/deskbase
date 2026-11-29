@@ -342,6 +342,7 @@ export interface DbSchema { props: DbProp[]; views: DbView[] }
 
 // ---------- dashboards ----------
 export type WidgetType =
+  | import('./lib/workflowBlocks').WorkflowType
   | import('../../shared/services').ServiceId
   | 'value' | 'chart' | 'progress' | 'tasks' | 'habits' | 'database' | 'calendar' | 'clock'
   | 'note' | 'countdown' | 'focus' | 'quickadd' | 'stat' | 'page' | 'goals'
@@ -565,6 +566,7 @@ export type StatKey = 'str' | 'int' | 'wis' | 'cha' | 'vit' | 'cre'
 export interface Subtask { id: string; title: string; done: boolean; minutes?: number; startedAt?: number; elapsedMs?: number }
 
 export interface Task {
+  scheduledTime?: string | null
   scheduledFor?: string
   assignee?: string
   energy?: 1 | 2 | 3

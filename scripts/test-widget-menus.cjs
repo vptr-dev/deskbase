@@ -47,6 +47,13 @@ if (!process.versions.electron) {
     try { return await win.webContents.executeJavaScript(code) }
     catch (cause) { throw new Error('Renderer command failed in ' + win.getTitle() + ': ' + code, { cause }) }
   }
+  async function setInput(win, selector, value) {
+    await evaluate(win, `(() => {
+      const input = document.querySelector(${JSON.stringify(selector)})
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)})
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
+  }
   async function rightClick(win, selector) {
     const code = 'document.querySelector(' + JSON.stringify(selector) + ').dispatchEvent(new MouseEvent("contextmenu", {bubbles:true,cancelable:true,clientX:24,clientY:22}))'
     await evaluate(win, code)
@@ -141,6 +148,27 @@ if (!process.versions.electron) {
     await waitFor('completed task', () => evaluate(main, 'Object.values(__desk.getData().tasks).some(t => t.done)'))
     console.log('Locked task entry, item menu and compact scrolling passed.')
 
+    await rightClick(tasks.win, '.task-title')
+    await choose(tasks.win, 'Choose snooze date…')
+    await waitFor('snooze panel', () => evaluate(tasks.win, `!!document.querySelector('.panel-repeat')`))
+    await evaluate(tasks.win, `[...document.querySelectorAll('.panel-repeat button')].find(button => button.innerText.includes('Choose date or interval')).click()`)
+    await waitFor('date and time fields', () => evaluate(tasks.win, `!!document.querySelector('[aria-label="Snooze date"]')`))
+    await setInput(tasks.win, '[aria-label="Snooze date"]', '2038-06-14')
+    await setInput(tasks.win, '[aria-label="Snooze time"]', '18:30')
+    await evaluate(tasks.win, `[...document.querySelectorAll('.panel-repeat button')].find(button => button.innerText.startsWith('Snooze to')).click()`)
+    await waitFor('custom date without losing recurrence', () => evaluate(main, `Object.values(__desk.getData().tasks).some(task =>
+      !task.done && task.title === 'Water plants' && task.due === '2038-06-14' && task.time === '18:30' && task.repeat === 'weekly' && task.scheduledFor)`))
+    console.log('Custom snooze date and time preserve the weekly series.')
+
+    const workflow = await createPanel(main, 'meeting-brief', {})
+    await waitFor('meeting workflow', () => evaluate(workflow.win, '!!document.querySelector(\'[aria-label="Add to Agenda"]\')'))
+    await setInput(workflow.win, '[aria-label="Add to Agenda"]', 'Confirm handover')
+    await evaluate(workflow.win, `document.querySelector('[aria-label="Add item to Agenda"]').click()`)
+    await waitFor('desktop workflow data saved into the workspace', () => evaluate(main, `__desk.getData().desktop.widgets.find(w => w.id === ${JSON.stringify(workflow.id)})
+      ?.config.values['field-1']?.[0]?.text === 'Confirm handover'`))
+    await evaluate(main, `__desk.act(d => { d.desktop.widgets = d.desktop.widgets.filter(w => w.id !== ${JSON.stringify(workflow.id)}) })`)
+    console.log('The shared workflow block saves content from a real desktop widget.')
+
     await evaluate(main, `(() => {
       __desk.act(d => {
         const id = 'native-linked-planner'
@@ -165,6 +193,77 @@ if (!process.versions.electron) {
       await evaluate(main, '!!document.querySelector(".embedded-widget") && !document.querySelector(".embedded-widget .task-title")') &&
       await evaluate(tasks.win, '!document.querySelector(".dw .task-title")'))
     console.log('The desktop panel and linked inline block share their filter.')
+
+    await evaluate(main, `document.querySelector('button[aria-label="New folder"]').click()`)
+    await waitFor('folder name input', () => evaluate(main, `!!document.querySelector('#folder-title')`))
+    await setInput(main, '#folder-title', 'Private projects')
+    await evaluate(main, `[...document.querySelectorAll('button')].find(button => button.innerText === 'Create folder').click()`)
+    await waitFor('folder in the sidebar', () => evaluate(main, `[...document.querySelectorAll('.tree-row')].some(row => row.innerText.trim() === 'Private projects')`))
+    await evaluate(main, `[...document.querySelectorAll('.tree-row')].find(row => row.innerText.trim() === 'Private projects').querySelector('[title="More"]').click()`)
+    const location = await waitFor('sidebar menu positioned beside its row', () => evaluate(main, `(() => {
+      const menu = document.querySelector('.sidebar-context-menu')
+      const row = document.querySelector('.tree-row.menu-open')
+      if (!menu || !row) return false
+      const bounds = menu.getBoundingClientRect()
+      return bounds.x >= row.getBoundingClientRect().right - 55 && { x: Math.round(bounds.x), y: Math.round(bounds.y) }
+    })()`))
+    main.webContents.sendInputEvent({ type: 'mouseMove', x: location.x + 18, y: location.y + 15 })
+    await waitFor('menu stays anchored while hovered', () => evaluate(main, `(() => {
+      const bounds = document.querySelector('.sidebar-context-menu').getBoundingClientRect()
+      return Math.abs(bounds.x - ${location.x}) < 2 && Math.abs(bounds.y - ${location.y}) < 2
+    })()`))
+    await evaluate(main, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+
+    await evaluate(main, `(async () => {
+      const row = title => [...document.querySelectorAll('.tree-row')].find(el => el.innerText.trim() === title)
+      const page = row('Native linked planner')
+      const folder = row('Private projects')
+      const dataTransfer = new DataTransfer()
+      const middle = folder.getBoundingClientRect()
+      const init = { bubbles: true, cancelable: true, dataTransfer, clientY: middle.y + middle.height / 2 }
+      page.dispatchEvent(new DragEvent('dragstart', init))
+      folder.dispatchEvent(new DragEvent('dragover', init))
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      folder.dispatchEvent(new DragEvent('drop', init))
+    })()`)
+    await waitFor('page moves into the folder', () => evaluate(main, `(() => {
+      const data = __desk.getData()
+      const folder = data.pages[data.pages['native-linked-planner'].parentId]
+      return folder?.title === 'Private projects' && folder.children.includes('native-linked-planner')
+    })()`))
+    const clickFolder = `[...document.querySelectorAll('.tree-row')].find(el => el.innerText.trim() === 'Private projects').click()`
+    const childVisible = `[...document.querySelectorAll('.tree-row')].some(el => el.innerText.trim() === 'Native linked planner')`
+    await evaluate(main, clickFolder)
+    await waitFor('collapsing a folder hides its child page', () => evaluate(main, '!' + childVisible))
+    await evaluate(main, clickFolder)
+    await waitFor('expanding a folder shows its child page', () => evaluate(main, childVisible))
+
+    await evaluate(main, `(() => {
+      __desk.act(d => { d.pages['native-linked-planner'].blocks.push({ id: 'word-count-test', type:'p', text:'Count these words' }) })
+      document.querySelector('button[aria-label="Page settings"]').click()
+    })()`)
+    await waitFor('word count on document', () => evaluate(main, `document.querySelector('.doc-foot')?.innerText.trim().endsWith(' words')`))
+    await evaluate(main, `[...document.querySelectorAll('.sidebar-popover button')].find(button => button.innerText === 'Show word count').click()`)
+    await waitFor('word count hidden in page settings', () => evaluate(main, `!document.querySelector('.doc-foot') && __desk.getData().pages['native-linked-planner'].view?.wordCount === false`))
+    console.log('Sidebar menu anchoring, folder creation and page word-count settings passed.')
+
+    await evaluate(main, `document.querySelector('.blocks-tail .add-block').click()`)
+    await waitFor('block picker search', () => evaluate(main, `document.activeElement === document.querySelector('.block-catalog input')`))
+    await setInput(main, '.block-catalog input', 'database')
+    await waitFor('database is absent from the block catalog', () => evaluate(main, `document.querySelector('.block-catalog p')?.innerText === 'No matching blocks'`))
+    await setInput(main, '.block-catalog input', 'game asset register')
+    await waitFor('asset database example is absent', () => evaluate(main, `!document.querySelector('.block-catalog [role="menuitem"]')`))
+    await setInput(main, '.block-catalog input', 'Meeting brief')
+    await waitFor('meeting brief in block picker', () => evaluate(main, `[...document.querySelectorAll('.block-catalog button')].some(button => button.textContent.includes('Meeting brief'))`))
+    await evaluate(main, `document.querySelector('.block-catalog input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`)
+    await waitFor('meeting brief inserted with its settings closed', () => evaluate(main, `!!document.querySelector('.inline-panel.wt-meeting-brief') && !document.querySelector('.inline-panel-settings')`))
+    await evaluate(main, `document.querySelector('.wt-meeting-brief button[aria-label="Panel settings"]').click()`)
+    await waitFor('workflow fields in Panel settings', () => evaluate(main, `!!document.querySelector('.inline-panel-settings .workflow-settings')`))
+    await evaluate(main, `[...document.querySelectorAll('.workflow-settings button')].find(button => button.innerText.trim() === 'Add field').click()`)
+    await setInput(main, '.workflow-settings input[aria-label="Label for field 5"]', 'Facilitator')
+    await evaluate(main, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+    await waitFor('edited field rendered in the block', () => evaluate(main, `[...document.querySelectorAll('.wt-meeting-brief .workflow-field')].some(field => field.innerText.trim() === 'Facilitator')`))
+    console.log('A workflow block can be found, inserted, and customized in the page editor.')
 
 
     const timer = await createPanel(main, 'timer', { minutes: 5, endsAt: Date.now() + 60000 })

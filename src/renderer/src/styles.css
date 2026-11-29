@@ -290,7 +290,7 @@ code { font-family: var(--font-mono); font-size: 0.9em; background: var(--hover)
 .tree-title.muted { color: var(--muted); }
 .tree-rename { flex: 1; min-width: 0; border: 1px solid var(--accent); border-radius: 5px; background: var(--input); padding: 2px 5px; outline: none; }
 .tree-actions { display: none; gap: 1px; }
-.tree-row:hover .tree-actions { display: flex; }
+.tree-row:is(:hover, :focus-within, .menu-open) .tree-actions { display: flex; }
 .tree-actions button { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 5px; color: var(--muted); }
 .tree-actions button:hover { background: var(--active); color: var(--fg); }
 .add-row { color: var(--muted); }
@@ -526,6 +526,8 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .block-divider { padding-top: 8px; padding-bottom: 8px; }
 .block-divider hr { flex: 1; border: 0; border-top: 1px solid var(--line-strong); margin: 4px 0; }
 .blocks-tail { min-height: 120px; cursor: text; }
+.blocks-tail .add-block { display: inline-flex; align-items: center; gap: 5px; margin-top: 7px; }
+.blocks.nested .blocks-tail .add-block:not(:focus-visible) { opacity: .65; }
 .blocks.locked .autotext { pointer-events: none; }
 
 /* ---------- tasks ---------- */
@@ -3017,3 +3019,30 @@ select option, select optgroup { color: CanvasText; background-color: Canvas; }
 
 :root[data-surface] .modal .btn-primary > .icon { color: inherit; }
 :root[data-surface="clear"] .app > .sidebar.floating { background: color-mix(in srgb,var(--tint-base) 58%,transparent); }
+
+
+.task-detail-settings > summary { display: flex; align-items: center; gap: 7px; cursor: pointer; font-weight: 600; }
+.task-detail-settings[open] > summary { margin-bottom: 12px; }
+
+
+.workflow-block { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; padding: 8px; }
+.workflow-block.compact { gap: 6px; }
+.workflow-field { min-width: 0; display: grid; align-content: start; gap: 4px; }
+.workflow-field > span, .workflow-list strong { font-size: 12px; font-weight: 600; }
+.workflow-field :is(input, textarea) { width: 100%; min-width: 0; }
+.workflow-note, .workflow-list { grid-column: 1 / -1; }
+.workflow-list { display: grid; gap: 5px; min-width: 0; }
+.workflow-list header { display: flex; align-items: center; justify-content: space-between; }
+.workflow-list ul { display: grid; gap: 3px; padding: 0; margin: 0; list-style: none; }
+.workflow-list li, .workflow-list form { display: flex; align-items: center; gap: 6px; }
+.workflow-list :is(li, form) input:not([type="checkbox"]) { min-width: 0; flex: 1; }
+.workflow-config { grid-column: 1 / -1; }
+.workflow-settings { display: grid; gap: 8px; }
+.workflow-settings h3 { margin: 0; font-size: 13px; }
+.workflow-field-settings { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(90px, auto) repeat(3, auto); gap: 5px; }
+.task-detail-settings { margin-bottom: 18px; }
+
+.block-catalog { overflow: auto; }
+.block-catalog-search { position: sticky; top: 0; z-index: 1; padding: 5px; background: var(--card-strong); }
+.block-catalog-search input { min-width: 0; }
+.widget-gallery-search { margin-bottom: 10px; }

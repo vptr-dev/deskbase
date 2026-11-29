@@ -7,7 +7,7 @@ import { QuickAdd, TaskRow, PRIORITY, useTaskDrawer } from '../components/TaskIt
 import { Button, MenuButton, Progress, Segmented } from '../components/ui'
 import { Icon } from '../components/Icon'
 
-type Filter = 'all' | 'today' | 'upcoming' | 'overdue' | 'nodate' | 'done'
+type Filter = 'all' | 'today' | 'upcoming' | 'overdue' | 'nodate' | 'done' | 'recurring'
 type Sort = 'manual' | 'due' | 'priority' | 'created' | 'title'
 type Group = 'none' | 'due' | 'priority' | 'tag'
 
@@ -23,6 +23,7 @@ export function filterTasks(tasks: Task[], filter: Filter, q: string, tag: strin
       case 'upcoming': return !x.done && !!x.due && x.due > t
       case 'overdue': return !x.done && !!x.due && x.due < t
       case 'nodate': return !x.done && !x.due
+      case 'recurring': return !x.done && x.repeat !== 'none'
       case 'done': return x.done
       default: return true
     }
@@ -156,13 +157,24 @@ export function TasksPage({ pageId }: { pageId: string }): JSX.Element {
           <Icon name="search" size={14} />
           <input id={`task-search-${pageId}`} placeholder="Filter" value={q} onChange={(e) => setView('query', e.target.value)} />
         </div>
-        <MenuButton icon="sort" title="Sort" items={(['manual', 'due', 'priority', 'created', 'title'] as Sort[]).map((s) => ({ label: 'Sort: ' + s, checked: sort === s, onClick: () => setView('sort', s) }))} />
-        <MenuButton icon="list" title="Group" items={(['none', 'due', 'priority', 'tag'] as Group[]).map((g) => ({ label: 'Group: ' + g, checked: group === g, onClick: () => setView('group', g) }))} />
-        <MenuButton title="Visible fields" icon="columns-3" items={['date','repeat','tags','priority','details'].map(field => ({
-          label: field[0].toUpperCase() + field.slice(1), checked: !(view.hiddenFields ?? []).includes(field),
-          onClick: () => { const hidden: string[] = view.hiddenFields ?? []; setView('hiddenFields', hidden.includes(field) ? hidden.filter(v => v !== field) : [...hidden, field]) }
-        }))} />
-        <MenuButton title="More" items={[
+        <MenuButton title="Task list settings" icon="settings" items={[
+          { label: 'View', heading: true },
+          { label: 'Recurring tasks', icon: 'repeat', checked: filter === 'recurring', onClick: () => setView('filter', filter === 'recurring' ? 'all' : 'recurring') },
+          ...(['manual', 'due', 'priority', 'created', 'title'] as Sort[]).map(value => ({
+            label: 'Sort by ' + value, checked: sort === value, onClick: () => setView('sort', value)
+          })),
+          ...(['none', 'due', 'priority', 'tag'] as Group[]).map(value => ({
+            label: value === 'none' ? 'No groups' : 'Group by ' + value, checked: group === value, onClick: () => setView('group', value)
+          })),
+          { label: 'Visible fields', heading: true },
+          ...['date', 'repeat', 'tags', 'priority', 'details'].map(field => ({
+            label: field[0].toUpperCase() + field.slice(1), checked: !(view.hiddenFields ?? []).includes(field),
+            onClick: () => {
+              const hidden: string[] = view.hiddenFields ?? []
+              setView('hiddenFields', hidden.includes(field) ? hidden.filter(value => value !== field) : [...hidden, field])
+            }
+          })),
+          { label: 'List actions', heading: true },
           { label: hideDone ? 'Show completed' : 'Hide completed', icon: hideDone ? 'eye' : 'eyeOff', onClick: () => setView('hideDone', !hideDone) },
           { label: 'Clear completed', icon: 'trash', danger: true, disabled: !mine.some(t => t.done), onClick: () => {
             const ids = mine.filter(t => t.done).map(t => t.id)

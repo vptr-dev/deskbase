@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.0.1 - 2026-11-29
+
+- Kept sidebar page menus beside their rows and added collapsible folders for organizing pages by drag and drop.
+- Made repeat schedules easy to find in task settings, and added custom snooze dates, times and periods.
+- Added 20 customizable workflow blocks for pages, dashboards and desktop widgets, plus a searchable block picker.
+- Added a per-page word count toggle and retired database creation options from the block, page and widget catalogs.
+
 ## 1.0.0 - 2026-11-29
 
 - Unified app, menu, dialog, and desktop panel surfaces around Clear, Glass, and Solid. Desktop panels can also hide their background.
