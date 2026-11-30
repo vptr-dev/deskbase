@@ -26,6 +26,7 @@ export const WORKFLOW_BLOCKS = {
   'event-run-sheet': { name: 'Event run sheet', description: 'Capture a start time, key contacts and setup, live and wrap-up steps.', icon: 'calendarClock', group: 'Community', fields: [['Event date', 'date'], ['Start time', 'time'], ['Key contacts', 'note'], ['Run of show', 'checklist']] },
   'care-handover': { name: 'Care handover', description: 'Share a clear list of routines, handover notes and supplies.', icon: 'heart', group: 'Community', fields: [['Handover date', 'date'], ['Things to know', 'note'], ['Routines', 'checklist'], ['Supplies to replenish', 'checklist']] },
   'volunteer-shift': { name: 'Volunteer shift', description: 'Plan your arrival, role, supplies and follow-up.', icon: 'users', group: 'Community', fields: [['Role or location', 'text'], ['Shift date', 'date'], ['Arrive at', 'time'], ['Before the shift', 'checklist'], ['Follow-up notes', 'note']] },
+  'custom-tracker': { name: 'Custom tracker', description: 'Choose your own fields, dates, numbers and checklists.', icon: 'activity', group: 'Tracking', fields: [['Name', 'text'], ['Date', 'date'], ['Notes', 'note'], ['Next steps', 'checklist']] },
   'game-session': { name: 'Game session plan', description: 'Get a group ready to play with a time and a short setup list.', icon: 'dice', group: 'Community', fields: [['Game or group', 'text'], ['Start time', 'time'], ['Setup', 'checklist'], ['Ideas for next time', 'note']] }
 } as const satisfies Record<string, Definition>
 

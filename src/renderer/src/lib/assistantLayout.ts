@@ -1,3 +1,4 @@
+import { isDesktopLauncher } from '../../../shared/desktop-launcher'
 import { availablePageTitle } from './pageNames'
 import type { AiAction, AssistantPanelEdit } from '../../../shared/ai-core'
 import { WIDGETS, widgetDef } from '../components/Widgets'
@@ -181,7 +182,7 @@ export function editAssistantLayout(action:Extract<AiAction,{type:'edit_layout'}
     if(op!=='add' && !old)return false
     if(op==='remove'){widgets.splice(at,1);continue}
     const type=old?.type ?? WIDGETS.find(w=>w.type===edit.kind)?.type
-    if(!type)return false
+    if(!type || isDesktopLauncher(type))return false
     const config=configure(data,type,edit,old?.config,grid.id)
     if(!config)return false
     if(doc && config.pageId===doc.id)return false

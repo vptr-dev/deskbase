@@ -1,3 +1,5 @@
+import { useContext } from 'react'
+import { LayoutViewContext } from './ModeSwitch'
 import { selectRoutineItem } from '../lib/routines'
 import { useState } from 'react'
 import { parseCsv } from '../../../shared/markdown'
@@ -5,7 +7,7 @@ import type { ListEntry, Page } from '../types'
 import { toast, updatePage } from '../store'
 import { api } from '../lib/api'
 import { today, uid } from '../lib/util'
-import { Button, Modal } from './ui'
+import { Button, MenuButton, Modal, PreferenceGroup, SourceSelect } from './ui'
 
 interface ListOptions { statuses:string[]; fields:string[] }
 const presets:Record<string,ListOptions>={
@@ -112,6 +114,7 @@ function CollectionExport({page,close}:{page:Page;close:()=>void}) {
 }
 
 export function Collection({page}:{page:Page}):JSX.Element{
+  const viewing = useContext(LayoutViewContext) || !!page.locked
   const rows=page.entries ?? []
   const categories=[...new Set(rows.map(r=>r.category||'Unsorted'))]
   const options=listOptions(page)
@@ -141,16 +144,21 @@ export function Collection({page}:{page:Page}):JSX.Element{
     updatePage(page.id,p=>{(p.entries??=[]).push(item)});clear()
   }
   return <section className="list-tracker">
-    <div className="row wrap gap-sm"><label>Show category<select className="input input-sm" value={filter} onChange={e=>setFilter(e.target.value)}><option value="">All categories</option>{categories.map(c=><option key={c}>{c}</option>)}</select></label>
-      {!!options.statuses.length && <label>Status<select className="input input-sm" value={status} onChange={e=>setStatus(e.target.value)}><option value="">All statuses</option>{options.statuses.map(v=><option key={v}>{v}</option>)}</select></label>}
-      <Button small onClick={()=>setModal('fields')}>Fields</Button><Button small onClick={()=>setModal('csv')}>Import CSV</Button><Button small onClick={()=>setModal('export')}>Export</Button>
+    <div className="row wrap gap-sm">
+      <SourceSelect label="Category" value={filter} onChange={setFilter} options={[{value:'',label:'All categories'},...categories.map(value=>({value,label:value}))]} />
+      {!!options.statuses.length && <SourceSelect label="Status" value={status} onChange={setStatus} options={[{value:'',label:'All statuses'},...options.statuses.map(value=>({value,label:value}))]} />}
+      <MenuButton title="Collection options" icon="ellipsis" items={[
+        ...(viewing ? [] : [{ label: 'Edit fields', icon: 'settings', onClick: () => setModal('fields') }]),
+        { label: 'Import CSV', icon: 'upload', onClick: () => setModal('csv') },
+        { label: 'Export', icon: 'download', onClick: () => setModal('export') },
+        { label: 'Group by series', checked: group, onClick: () => groupBySeries(!group) }
+      ]} />
     </div>
-    <details><summary>Pick something to try</summary><div className="row wrap gap-xs">
+    <PreferenceGroup label="Pick something to try"><div className="row wrap gap-xs">
       <input className="input input-sm w-80" type="number" aria-label="Available minutes" min="1" placeholder="Min" value={time} onChange={e=>setTime(e.target.value)}/>
       <Button small disabled={!visible.length} onClick={()=>pick(visible[Math.floor(Math.random()*visible.length)].id)}>Pick an entry</Button>
       {visible.some(r=>r.id===picked) && <strong>{visible.find(r=>r.id===picked)?.name}</strong>}
-    </div></details>
-    <label><input type="checkbox" checked={group} onChange={e=>groupBySeries(e.target.checked)}/> Group by series</label>
+    </div></PreferenceGroup>
     <form className="tracker-add" onSubmit={e=>{e.preventDefault();saveEntry()}}>
       <label>Title<input className="input" aria-label="List item" required value={title} onChange={e=>{setTitle(e.target.value);confirm(false)}}/></label>
       <label>Category<input className="input" list={'categories-'+page.id} placeholder="e.g. To play" value={category} onChange={e=>setCategory(e.target.value)}/></label>
@@ -183,7 +191,7 @@ export function Collection({page}:{page:Page}):JSX.Element{
         if(!p.entries?.some(r=>r.id===row.id))(p.entries??=[]).push(row)
         p.removedEntries=p.removedEntries?.filter(r=>r.id!==row.id)
       })}>Restore {row.name}</Button></div>)}</details>}
-    {modal==='fields' && <CollectionSettings page={page} close={()=>setModal(null)}/>}
+    {modal==='fields' && !viewing && <CollectionSettings page={page} close={()=>setModal(null)}/>}
     {modal==='csv' && <CollectionCsv page={page} close={()=>setModal(null)}/>}
     {modal==='export' && <CollectionExport page={page} close={()=>setModal(null)}/>}
   </section>

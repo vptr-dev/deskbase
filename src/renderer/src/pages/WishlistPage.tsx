@@ -1,3 +1,5 @@
+import { useContext } from 'react'
+import { LayoutViewContext } from '../components/ModeSwitch'
 import { WishlistExport } from '../components/WishlistExport'
 import { WishlistItemDetails } from '../components/WishlistItemDetails'
 import { WishlistCategories, WishlistFilters } from '../components/WishlistCategories'
@@ -12,6 +14,7 @@ import { Button, Segmented } from '../components/ui'
 import { Icon } from '../components/Icon'
 
 export function WishlistPage({ page, compact = false }: { page: Page; compact?: boolean }): JSX.Element {
+  const viewing = useContext(LayoutViewContext) || !!page.locked
   const [tab, setTab] = useState<'wishlist' | 'purchased'>('wishlist')
   const [name, setName] = useState('')
   const [cost, setCost] = useState('')
@@ -69,7 +72,7 @@ export function WishlistPage({ page, compact = false }: { page: Page; compact?: 
       {!bought && list.items.some(item=>item.skipUntil && item.skipUntil>today()) && <label><input type="checkbox" checked={showHidden} onChange={e=>setShowHidden(e.target.checked)}/> Show hidden</label>}
       {categories.some(c=>c.archived) && <label><input type="checkbox" checked={archives} onChange={e=>setArchives(e.target.checked)}/> Show archived</label>}
     </div>
-    <WishlistCategories categories={categories} change={change} selected={category} onSelect={setCategory}/>
+    {!viewing && <WishlistCategories categories={categories} change={change} selected={category} onSelect={setCategory}/>}
     <WishlistFilters list={list} current={{tab,category: selected?.id || '',priority}} change={change} apply={view=>{setTab(view.tab);setCategory(view.category);setPriority(view.priority)}}/>
     {!!list.trash?.length && <details className="wish-category-settings"><summary>Recently removed ({list.trash.length})</summary>
       {list.trash.map(({item})=><div key={item.id} className="row between"><span>{item.name}</span><Button small onClick={()=>change(data=>{

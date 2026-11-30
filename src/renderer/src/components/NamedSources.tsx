@@ -1,5 +1,7 @@
+import { isWorkflowType } from '../lib/workflowBlocks'
+import { RenameSource } from './RenameSource'
 import { CalendarSources } from './CalendarSources'
-import { SourceSelect } from './ui'
+import { Button, SourceSelect } from './ui'
 import { sourceNameTaken, unusedName } from '../lib/pageNames'
 import { useState } from 'react'
 import { act, useData } from '../store'
@@ -15,6 +17,12 @@ const types: Partial<Record<WidgetType,PageType>> = {
   database:'database',dbchart:'database',tracker:'tracker',dashboard:'dashboard',page:'doc',progress:'database'
 }
 export const panelUsesNamedSource = (type: WidgetType): boolean => !!types[type] || type === 'value'
+export type PanelCategory = 'Page data' | 'Utilities' | 'Connections' | 'Custom workflows'
+export function panelCategory(type: WidgetType, group: string): PanelCategory {
+  if (group === 'Connections' || ['events', 'feed', 'github', 'mail', 'todoist'].includes(type)) return 'Connections'
+  if (isWorkflowType(type)) return 'Custom workflows'
+  return panelUsesNamedSource(type) ? 'Page data' : 'Utilities'
+}
 export const aggregateWidgets = new Set<WidgetType>(['week','agenda','calendar','activity','deadlines','stat','chart'])
 function createSource(type: PageType, title: string, prepare?: (page: import('../types').Page) => void): string | undefined {
   let id: string | undefined
@@ -42,6 +50,7 @@ export function NamedToolWidget({type,id,setId}:{type:'study'|'list'|'reading'|'
 export function NamedSourceFields({w,patch}:{w:AnyWidget;patch:(fn:(w:AnyWidget)=>void)=>void}):JSX.Element|null {
   const [name,setName]=useState(''),[adding,setAdding]=useState(false)
   const pages=useData(d=>d.pages)
+  const [renaming, setRenaming] = useState(false)
   const c=w.config
   const taskPages:PageType[]=['tasks','board','project','calendar']
   const databaseCount=w.type==='stat'&&c.stat==='rows'
@@ -65,6 +74,7 @@ export function NamedSourceFields({w,patch}:{w:AnyWidget;patch:(fn:(w:AnyWidget)
   const taken=sourceNameTaken(pages,type,name)
   const sources=Object.values(pages).filter(p => !p.deletedAt && !p.rowOf && !p.template && allowed.includes(p.type))
     .sort((a,b) => a.title.localeCompare(b.title))
+  const selected = sources.find(p => p.id === c[field]) ?? (!c[field] && ['study','list','reading','workout','wishlist'].includes(w.type) ? sources[0] : undefined)
   return <div className="named-source">
     {calendar && <CalendarSources
       local={c.calendarSourceIds ?? ((c.sourcePageId || c.extraSources?.length) ?
@@ -88,6 +98,8 @@ export function NamedSourceFields({w,patch}:{w:AnyWidget;patch:(fn:(w:AnyWidget)
       ]}/>
     </div>}
     {grouped && !calendar && <details><summary>Overlay more sources</summary>{Object.values(pages).filter(p=>!p.deletedAt&&!p.rowOf&&p.id!==c[field]&&allowed.includes(p.type)).map(p=><label key={p.id} className="row gap-sm"><input type="checkbox" checked={(c.extraSources??[]).includes(p.id)} onChange={e=>patch(x=>{const ids:string[]=x.config.extraSources??[];x.config.extraSources=e.target.checked?[...ids,p.id]:ids.filter(id=>id!==p.id)})}/>{p.title}</label>)}</details>}
+    {selected && !selected.locked && <Button small kind="ghost" icon="edit" onClick={() => setRenaming(true)}>Rename source</Button>}
+    {renaming && selected && <RenameSource key={selected.id} page={selected} onClose={() => setRenaming(false)} />}
     {adding?<form className="source-create" onSubmit={e=>{e.preventDefault();if(!name.trim() || sourceNameTaken(pages,type,name))return
       const p=newPage(type,name.trim());const metricId=uid()
       if(w.type==='table')p.blocks=[{id:uid(),type:'table',text:name.trim(),rows:[['Item','Amount'],['','']]}]

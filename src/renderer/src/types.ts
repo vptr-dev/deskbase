@@ -274,6 +274,7 @@ export interface Page {
   blocks: Block[]
   expanded?: boolean
   fullWidth?: boolean
+  /** View mode for the page layout. Existing items remain interactive. */
   locked?: boolean
   cover?: string | null
   /** per-page view preferences (filters, sort, layout) */
@@ -348,7 +349,7 @@ export type WidgetType =
   | 'note' | 'countdown' | 'focus' | 'quickadd' | 'stat' | 'page' | 'goals'
   | 'pageview' | 'checklist' | 'dashboard' | 'image' | 'text' | 'agenda' | 'week'
   | 'weather' | 'daylight' | 'system' | 'timer' | 'sections' | 'table'
-  | 'worldclock' | 'stopwatch' | 'timeleft' | 'moon' | 'workspaces' | 'launcher' | 'search' | 'quote' | 'battery'
+  | 'game-launcher' | 'app-launcher' | 'desktop-mode' | 'worldclock' | 'stopwatch' | 'timeleft' | 'moon' | 'workspaces' | 'launcher' | 'search' | 'quote' | 'battery'
   | 'tracker' | 'wishlist' | 'button' | 'list' | 'study' | 'reading' | 'workout'
   | 'network' | 'calculator' | 'recent' | 'dbchart' | 'activity' | 'deadlines' | 'events' | 'feed' | 'github' | 'mail' | 'todoist' | 'media'
 export interface Widget {
@@ -487,6 +488,7 @@ export interface Look {
   /** letter spacing in hundredths of an em */
   letterSpacing: number
   motion: Motion
+  controlStyle?: 'simple' | 'soft'
   pageTransition: 'fade' | 'slide' | 'rise' | 'none'
   sidebarIconColor?: string
   sidebarSubtitleColor?: string

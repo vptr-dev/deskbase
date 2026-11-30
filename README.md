@@ -6,7 +6,7 @@
 
 ## Install
 
-Download **`Deskbase-Setup-1.0.1.exe`** from the [latest release](https://github.com/vptr-dev/deskbase/releases/latest), then run the installer and follow the prompts. If Deskbase is already installed, check for the update from Settings and choose **Restart to install** when it is ready.
+Download **`Deskbase-Setup-1.1.0.exe`** from the [latest release](https://github.com/vptr-dev/deskbase/releases/latest), then run the installer and follow the prompts. If Deskbase is already installed, check for the update from Settings and choose **Restart to install** when it is ready.
 
 ## Pages and panels
 
@@ -19,6 +19,8 @@ Use **New folder** in the sidebar and drag pages into it. In a document, choose 
 In a task list or widget, use the gear to set up repeating tasks. Snooze an item to a date and time or for a period in days, weeks or months. A recurring task keeps its future schedule.
 
 **Trash** has its own page with search and restore. **Settings** and **Appearance** group advanced options under expandable sections. Choose **Windows accent** in Appearance to use the system color.
+
+Use **Desktop → Edit → Add panel → Launchers** for installed games, Windows apps and custom shortcuts. Star favourites to keep them within reach.
 
 ## Money, people and trips
 

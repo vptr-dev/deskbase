@@ -1,3 +1,5 @@
+import { LayoutViewContext } from '../components/ModeSwitch'
+import { editLinkedPanel, linkedPanel, type WidgetSource } from './widgetSources'
 import { scheduledSwitch } from './workspaceSchedule'
 import { confirmAction } from './confirmation'
 import { rememberWorkspaceNavigation, showWorkspaceNavigation } from './tabs'
@@ -8,7 +10,7 @@ import { create } from 'zustand'
 import { act, getData, openView, toast, useApp, useData } from '../store'
 import type { DeskWidget, WidgetStyle, WidgetType } from '../types'
 import { api, type DeskSpec, type Backdrop, type DisplayInfo, isDesktop } from './api'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { uid } from './util'
 import { refreshFromNotion } from './importer'
 import { fullStyle, surfaceMaterial, widgetClass, widgetVars } from './widgetStyle'
@@ -87,7 +89,8 @@ function Frost({ doc, w, material, radius, amount: blur }: { doc: Document; w: D
 }
 
 export function setDeskEditing(on: boolean): void {
-  useDesk.setState({ editing: on })
+  if (useDesk.getState().editing === on) return
+  useDesk.setState(on ? { editing: true } : { editing: false, adding: false })
   api.desk.edit(on).catch(() => {})
 }
 
@@ -239,6 +242,7 @@ async function freePlace(w: number, h: number, display?: number): Promise<{ x: n
 }
 
 const SIZE: Partial<Record<WidgetType, [number, number]>> = {
+  'desktop-mode': [192, 72], 'game-launcher': [420, 340], 'app-launcher': [360, 320],
   clock: [260, 260], countdown: [220, 170], stat: [220, 170], progress: [220, 220], value: [300, 190], quickadd: [380, 76], page: [260, 80],
   focus: [300, 170], text: [420, 150], image: [320, 320], week: [560, 150], calendar: [560, 270], chart: [380, 260],
   weather: [560, 270], daylight: [260, 260], system: [260, 260], timer: [128, 128], sections: [320, 420], table: [440, 260], tasks: [320, 300],
@@ -272,18 +276,14 @@ export function runCommand(id: string, cmd: string): void {
   if (cmd === 'toggle') { act((d) => { d.desktop.enabled = !d.desktop.enabled }); return }
   if (cmd === 'arrange') { setDeskEditing(!useDesk.getState().editing); return }
   if (cmd === 'open') { openView('@desktop'); return }
-  if (cmd === 'add') { useDesk.setState({ adding: true }); openView('@desktop'); void api.showMain(); return }
+  if (cmd === 'add') { setDeskEditing(true); useDesk.setState({ adding: true }); openView('@desktop'); void api.showMain(); return }
   if (cmd.startsWith('space:')) { switchSpace(cmd.slice(6)); return }
   if (cmd === 'next-space') { cycleSpace(1); return }
-  if (cmd === 'lock-all') {
-    act((d) => { for (const x of activePanels(d.desktop)) x.locked = true })
-    return
-  }
+  if (cmd === 'lock-all' || cmd === 'lock') { setDeskEditing(false); return }
   if (!w) return
   switch (cmd) {
-    case 'edit': useDesk.setState({ selected: id }); openView('@desktop'); break
+    case 'edit': setDeskEditing(true); useDesk.setState({ selected: id }); openView('@desktop'); break
     case 'look:shared': patchDesk(id, (x) => { x.style = {} }); break
-    case 'lock': patchDesk(id, (x) => { x.locked = !x.locked }); break
     case 'header': {
       const on = fullStyle(getData().desktop.style, w.style).header
       patchDesk(id, (x) => { x.style = { ...x.style, header: !on } })
@@ -362,48 +362,49 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
   const data = useData((d) => d)
   const editing = useDesk((s) => s.editing)
   const selected = useDesk((s) => s.selected === id)
+  const endDrag = useRef<(() => void) | null>(null)
+  useEffect(() => () => endDrag.current?.(), [id, doc, editing])
   if (!w) return null
   const st = fullStyle(base, w.style, auto)
-  const title = widgetTitle(w, data)
-  const movable = !w.locked
-
-  // Drag anywhere on a panel. On buttons and links it starts once the pointer has moved a little,
-  // so a plain click still clicks; text fields never drag.
+  const link = w.config.deskLink as WidgetSource | undefined
+  const source = link ? linkedPanel(data, link) : undefined
+  const widget = source ? { ...w, ...source, id: w.id } : w
+  const title = w.title ?? widgetTitle(widget, data)
+  const setContent = (edit: (config: Record<string, any>) => void, key?: string): void => {
+    if (link) act(d => editLinkedPanel(d, link, edit), { key })
+    else patchDesk(id, x => edit(x.config), key)
+  }
   const drag = (e: React.PointerEvent, mode: 'move' | 'resize'): void => {
-    if (e.button !== 0 || !movable) return
-    const t = e.target as HTMLElement
-    if (mode === 'move' && !editing && t.closest('input, textarea, select, [contenteditable="true"]')) return
-    const soft = mode === 'move' && !editing && !!t.closest('button, a, label, .check, .mb-todo, .task-row, [role="button"]')
+    if (e.button !== 0 || !e.isPrimary || !useDesk.getState().editing) return
+    endDrag.current?.()
     e.stopPropagation()
     const sx = e.screenX
     const sy = e.screenY
     const pid = e.pointerId
     const el = e.currentTarget as HTMLElement
     const win = doc.defaultView ?? window
-    let started = false
     const begin = (alt: boolean): void => {
-      started = true
       try { el.setPointerCapture(pid) } catch { /* pointer already gone */ }
       api.desk.drag(id, 'start', sx, sy, mode, alt, grid)
       doc.documentElement.classList.add('dw-dragging')
     }
-    if (!soft) { e.preventDefault(); begin(e.altKey) }
+    e.preventDefault()
+    begin(e.altKey)
     const move = (ev: PointerEvent): void => {
-      if (!started) { if (Math.hypot(ev.screenX - sx, ev.screenY - sy) < 5) return; begin(ev.altKey) }
+      if (ev.pointerId !== pid) return
+      if (!useDesk.getState().editing) return
       api.desk.drag(id, 'move', ev.screenX, ev.screenY, mode, ev.altKey, grid)
     }
     const up = async (): Promise<void> => {
       win.removeEventListener('pointermove', move)
-      win.removeEventListener('pointerup', up)
-      win.removeEventListener('pointercancel', up)
-      if (!started) return
+      win.removeEventListener('pointerup', finish)
+      win.removeEventListener('pointercancel', finish)
+      win.removeEventListener('blur', interrupted)
+      el.removeEventListener('lostpointercapture', finish)
+      endDrag.current = null
+      if (el.hasPointerCapture(pid)) el.releasePointerCapture(pid)
       doc.documentElement.classList.remove('dw-dragging')
-      if (soft) {
-        const swallow = (ce: Event): void => { ce.stopPropagation(); ce.preventDefault() }
-        win.addEventListener('click', swallow, { capture: true, once: true })
-        setTimeout(() => win.removeEventListener('click', swallow, { capture: true }), 60)
-      }
-      const moved = await api.desk.dragEnd(id)
+      const moved = await api.desk.dragEnd(id).catch(() => [])
       if (moved.length) {
         act((d) => {
           for (const b of moved) {
@@ -413,23 +414,30 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
         })
       }
     }
+    const finish = (ev: PointerEvent): void => { if (ev.pointerId === pid) void up() }
+    const interrupted = (): void => { void up() }
+    endDrag.current = interrupted
     win.addEventListener('pointermove', move)
-    win.addEventListener('pointerup', up)
-    win.addEventListener('pointercancel', up)
+    win.addEventListener('pointerup', finish)
+    win.addEventListener('pointercancel', finish)
+    win.addEventListener('blur', interrupted)
+    el.addEventListener('lostpointercapture', finish)
   }
 
   return (
     <DocContext.Provider value={doc}>
       <Frost doc={doc} w={w} material={st.material} radius={st.radius} amount={st.blur} />
-      <WidgetActionHost widget={w} name={widgetDef(w.type).name} source={{page:null,id}} desktopId={id}
-        resetTimer={() => runCommand(id,'timer-reset')}
+      <WidgetActionHost widget={widget} name={title || widgetDef(widget.type).name} source={link?.block ? undefined : link ?? {page:null,id}} ownerPage={link?.page ?? undefined} desktopId={id}
+        resetTimer={() => setContent(config => { config.endsAt = null; config.left = null })}
+        layoutReadOnly={!editing}
         globalActions={[
-          { label: w.locked ? 'Position locked' : 'Lock panel', icon: 'lock', disabled: !!w.locked, onClick: () => runCommand(id,'lock') },
-          { label: 'Lock all panels', icon: 'lock', disabled: activePanels().every(x => x.locked), onClick: () => runCommand(id,'lock-all') },
+          { label: editing ? 'Switch to desktop View' : 'Switch to desktop Edit', icon: editing ? 'eye' : 'edit', onClick: () => setDeskEditing(!editing) },
+          ...(editing ? [
           { label: 'Duplicate panel', icon: 'copy', onClick: () => runCommand(id,'duplicate') },
           { label: 'Hide panel', icon: 'eyeOff', onClick: () => runCommand(id,'hide') }
+          ] : [])
         ]}
-        className={`dw wt-${w.type} ${widgetClass(st)} ${editing && movable ? 'editing' : ''} ${selected && editing ? 'selected' : ''} ${w.locked ? 'locked' : ''}`}
+        className={`dw wt-${w.type} ${widgetClass(st)} ${editing ? 'editing' : ''} ${selected && editing ? 'selected' : ''}`}
         data-theme={st.theme === 'auto' ? undefined : st.theme}
         style={widgetVars(st)}
         onPointerDown={(e) => {
@@ -439,22 +447,27 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
             const field = e.target as HTMLElement
             api.desk.focus(id).then(() => field.focus()).catch(() => {})
           }
-          drag(e, 'move')
         }}
       >
+        {editing && <div className="dw-mode-grip" title="Drag to move panel" aria-hidden onPointerDown={e => drag(e, 'move')}>
+          <Icon name="grip" size={14} />
+        </div>}
         {st.header && title && (
           <div className="dw-head">
             <span className="widget-title ellipsis">{title}</span>
           </div>
         )}
-        <PanelBody desktop><WidgetBody w={w} setConfig={(k, v) => patchDesk(id, (x) => { x.config[k] = v }, 'dcfg:' + id + k)} /></PanelBody>
-        {editing && movable && (
+        <PanelBody desktop><LayoutViewContext.Provider value={!editing}>{link && !source ? <div className="w-missing">Source unavailable</div> :
+          <WidgetBody desktop w={widget} patchConfig={setContent}
+            setConfig={(key, value) => setContent(config => { config[key] = value }, 'dcfg:' + id + key)} />}
+        </LayoutViewContext.Provider></PanelBody>
+        {editing && (
           <div className="dw-edit">
-            <span className="dw-edit-label">{widgetDef(w.type).name}{w.locked ? ' · locked' : ''}</span>
+            <span className="dw-edit-label">{widgetDef(w.type).name}</span>
             <span className="dw-edit-size">{Math.round(w.w)} × {Math.round(w.h)}</span>
           </div>
         )}
-        {movable && <div className="dw-resize" title="Resize" onPointerDown={(e) => drag(e, 'resize')}><Icon name="resize" size={11} /></div>}
+        {editing && <div className="dw-resize" title="Resize" onPointerDown={(e) => drag(e, 'resize')}><Icon name="resize" size={11} /></div>}
       </WidgetActionHost>
     </DocContext.Provider>
   )

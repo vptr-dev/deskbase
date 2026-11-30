@@ -110,6 +110,7 @@ export function InlineText({ locked, ...props }: AutoTextProps & { locked?: bool
       {rich && <RichView text={props.value} className={props.className ?? ''} onPlace={(pos) => { const el = ta.current; if (!el || locked) return; el.focus(); el.setSelectionRange(pos, pos) }} />}
       <AutoText
         {...props}
+        readOnly={locked || props.readOnly}
         inputRef={(el) => { ta.current = el; props.inputRef?.(el) }}
         onFocus={() => { setEditing(true); props.onFocus?.() }}
         onBlur={() => { setEditing(false); props.onBlur?.() }}
@@ -310,7 +311,7 @@ export function ButtonBlock({ block, locked, set, addTodos }: { block: Block; lo
         <Icon name={a.kind === 'link' ? 'external' : a.kind === 'page' ? 'pageLink' : 'checkSquare'} size={14} /> {block.text || 'Button'}
       </button>
       {!locked && <button className="icon-btn button-cfg" title="Edit button" onClick={(e) => setCfg(e.currentTarget)}><Icon name="settings" size={14} /></button>}
-      {cfg && (
+      {cfg && !locked && (
         <Popover anchor={cfg} onClose={() => setCfg(null)} width={300}>
           <div className="button-form">
             <label>Label<input className="input input-sm" autoFocus value={block.text} placeholder="Button" onChange={(e) => set((b) => { b.text = e.target.value }, 'btn:' + block.id)} /></label>

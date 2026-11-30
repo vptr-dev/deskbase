@@ -17,13 +17,13 @@ export function pageGroup(type: PageType): PageGroup {
   return pageGroups.find(group => (groups[group] as PageType[]).includes(type)) ?? 'Miscellaneous'
 }
 
-export const creativeOptions = creativeNames.filter(name => !isCreativeDatabase(name)).map(name => {
-  const group: PageGroup = ['Draft comparison','Sketch practice'].includes(name) ? 'Writing'
-    : ['Reference sheet','Experiments','Voice ideas'].includes(name) ? 'Utilities' : 'Miscellaneous'
-  return {name,group,icon:name==='Voice ideas'?'mic':'palette', desc:'Creative panel'}
+export const creativeOptions = creativeNames.map(name => {
+  const group: PageGroup = name === 'Activity log' ? 'Tracking' : ['Draft comparison','Sketch practice'].includes(name) ? 'Writing'
+    : ['Reference sheet','Voice ideas'].includes(name) ? 'Utilities' : 'Miscellaneous'
+  return {name,group,icon:name==='Voice ideas'?'mic':'palette', desc:isCreativeDatabase(name) ? 'A database with dates, outcomes and editable fields' : 'Creative panel'}
 })
 
 export const pageCatalog = [
-  ...PAGE_TYPES.filter(item => item.type !== 'list' && item.type !== 'database').map(item => ({...item,group:pageGroup(item.type),creative:false as const})),
+  ...PAGE_TYPES.filter(item => item.type !== 'database').map(item => ({...item,group:pageGroup(item.type),creative:false as const})),
   ...creativeOptions.map(item => ({...item,creative:true as const}))
 ]

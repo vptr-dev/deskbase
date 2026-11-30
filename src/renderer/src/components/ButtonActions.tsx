@@ -258,12 +258,11 @@ function executeRoutine(steps:ButtonAction[], event?:React.MouseEvent, addTodos?
   const page = data.pages[a.kind === 'page' ? a.target : a.pageId ?? '']
   const missing = (): never => { throw new Error('Choose a valid target in the button settings.') }
   if(!event && (a.kind==='link'||a.kind==='page'))throw Error('Timers can only change local data.')
-  if(page?.locked && a.kind!=='page')throw Error('The target page is locked.')
   switch (a.kind) {
     case 'selectedItem': {
       const item=useRoutineSelection.getState().item
       const scope=item && data.pages[item.pageId]
-      if(!item || !scope || scope.deletedAt || scope.locked)throw Error('Choose an editable collection entry or database row.')
+      if(!item || !scope || scope.deletedAt)throw Error('Choose an editable collection entry or database row.')
       if(item.kind==='list'){
         const entry=scope.entries?.find(row=>row.id===item.id)
         if(!entry)throw Error('That entry was removed.')
@@ -271,7 +270,7 @@ function executeRoutine(steps:ButtonAction[], event?:React.MouseEvent, addTodos?
       } else {
         const row=data.pages[item.id]
         const prop=scope.db?.props.find(p=>p.type==='checkbox' || p.type==='status')
-        if(!row || row.deletedAt || row.locked || row.rowOf!==scope.id || !prop)throw Error('Add a status or checkbox property to this database.')
+        if(!row || row.deletedAt || row.rowOf!==scope.id || !prop)throw Error('Add a status or checkbox property to this database.')
         const done=prop.type==='checkbox'?true:prop.options?.at(-1)?.id
         if(done==null)throw Error('Add a completion option to the status property.')
         setRowProp(row.id,prop.id,done)

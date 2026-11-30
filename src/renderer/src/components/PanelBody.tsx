@@ -1,13 +1,13 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 
 /** Measure in the panel's document so detached desktop windows use their own viewport. */
-export function PanelBody({ desktop, children }: { desktop?: boolean; children: ReactNode }): JSX.Element {
+export function PanelBody({ desktop, fitToBounds = true, children }: { desktop?: boolean; fitToBounds?: boolean; children: ReactNode }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const body = ref.current
     const panel = body?.parentElement
     const win = body?.ownerDocument.defaultView
-    if (!body || !panel || !win) return
+    if (!fitToBounds || !body || !panel || !win) return
     let frame = 0
     const fit = (): void => {
       frame = 0
@@ -44,6 +44,6 @@ export function PanelBody({ desktop, children }: { desktop?: boolean; children: 
       body.removeEventListener('load', schedule, true)
       body.ownerDocument.fonts.removeEventListener('loadingdone', schedule)
     }
-  }, [])
+  }, [fitToBounds])
   return <div ref={ref} className={desktop ? 'dw-body fit-panel' : 'widget-body fit-panel'}>{children}</div>
 }

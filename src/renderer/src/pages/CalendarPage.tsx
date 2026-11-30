@@ -1,3 +1,4 @@
+import { useDropHighlight } from '../components/ui'
 import { CalendarSources, isCalendarSource } from '../components/CalendarSources'
 import { conflictingEvents, freeRanges, locationTravel, minuteOf, sourceTime, timetableWeek, timeLabel } from '../lib/calendarPlanning'
 import { calendarOptions, CalendarPreferences, type CalendarOptions } from './CalendarPreferences'
@@ -44,7 +45,7 @@ function Agenda({ byDay, evBy, onOpen, days, onDays }: { days: number; onDays: (
   )
 }
 
-export function CalendarPage({ pageId }: { pageId: string }): JSX.Element {
+export function CalendarPage({ pageId, layoutReadOnly }: { pageId: string; layoutReadOnly?: boolean }): JSX.Element {
   const pages=useData(d=>d.pages)
   const feeds:string[]|undefined=pages[pageId]?.view?.calendarFeeds
   const sources:string[]|undefined=pages[pageId]?.view?.sourceIds
@@ -69,10 +70,10 @@ export function CalendarPage({ pageId }: { pageId: string }): JSX.Element {
   const [cursor, setCursor] = useState(initial||today())
   const mode: 'month' | 'week' | 'agenda' = useData((d) => d.pages[pageId]?.view?.mode ?? 'month')
   const setMode = (m: 'month' | 'week' | 'agenda'): void => updatePage(pageId, (p) => { p.view = { ...(p.view ?? {}), mode: m } })
-  const [dropOn, setDropOn] = useState<string | null>(null)
+  const [dropOn, setDropOn] = useDropHighlight<string>()
   const dropProps = (k: string): React.HTMLAttributes<HTMLDivElement> => ({
     onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes('text/task')) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (dropOn !== k) setDropOn(k) } },
-    onDragLeave: () => setDropOn((x) => (x === k ? null : x)),
+    onDragLeave: e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropOn(x => x === k ? null : x) },
     onDrop: (e: React.DragEvent) => {
       e.preventDefault()
       setDropOn(null)
@@ -153,7 +154,7 @@ export function CalendarPage({ pageId }: { pageId: string }): JSX.Element {
           </div>
         })}
       </details>}
-      <CalendarSources local={sources} feeds={feeds}
+      <CalendarSources local={sources} feeds={feeds} hideRename={layoutReadOnly}
         setLocal={ids => updatePage(pageId, p => { p.view = { ...p.view, sourceIds: ids } })}
         setFeeds={ids => updatePage(pageId, p => { p.view = { ...p.view, calendarFeeds: ids } })} />
       {timetableWeek(cursor,options.timetableStart,options.timetablePattern) && <div className="calendar-week-cycle">
@@ -163,7 +164,7 @@ export function CalendarPage({ pageId }: { pageId: string }): JSX.Element {
         <h2 className="cal-title">{mode === 'agenda' ? 'Agenda' : mode === 'month' ? `${MONTHS_LONG[d.getMonth()]} ${d.getFullYear()}` : `Week of ${longDate(gridStart)}`}</h2>
         <div className="spacer" />
         <Segmented small value={mode} onChange={setMode} options={[{ value: 'month', label: 'Month' }, { value: 'week', label: 'Week' }, { value: 'agenda', label: 'Agenda' }]} />
-        <Button small kind="ghost" icon="sliders-horizontal" title="Customize calendar view" onClick={() => setEditing(true)}>View options</Button>
+        {!layoutReadOnly && <Button small kind="ghost" icon="sliders-horizontal" title="Customize calendar view" onClick={() => setEditing(true)}>View options</Button>}
         {mode !== 'agenda' && <>
           <Button small kind="ghost" icon="left" title="Previous" onClick={() => move(-1)} />
           <Button small onClick={() => { setCursor(today()); setSelected(today()) }}>Today</Button>
@@ -238,7 +239,7 @@ export function CalendarPage({ pageId }: { pageId: string }): JSX.Element {
       </div>
       )}
       {drawer}
-      {editing && <CalendarPreferences options={options} onClose={() => setEditing(false)} onSave={value => { saveOptions(value); setEditing(false) }} />}
+      {editing && !layoutReadOnly && <CalendarPreferences options={options} onClose={() => setEditing(false)} onSave={value => { saveOptions(value); setEditing(false) }} />}
     </div>
   )
 }

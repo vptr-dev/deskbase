@@ -125,8 +125,11 @@ if (!process.versions.electron) {
 
     const tasks = await createPanel(main, 'tasks', { filter: 'all', quickAdd: false })
     await rightClick(tasks.win, '.dw')
-    await choose(tasks.win, 'Lock panel')
-    await waitFor('locked task panel', () => evaluate(tasks.win, '!!document.querySelector(".dw.locked")'))
+    await choose(tasks.win, 'Switch to desktop Edit')
+    await waitFor('desktop Edit mode', () => evaluate(tasks.win, '!!document.querySelector(".dw.editing")'))
+    await rightClick(tasks.win, '.dw')
+    await choose(tasks.win, 'Switch to desktop View')
+    await waitFor('desktop View mode', () => evaluate(tasks.win, '!!document.querySelector(".dw:not(.editing)")'))
 
     await rightClick(tasks.win, '.dw')
     await choose(tasks.win, 'Add a task')
@@ -146,7 +149,7 @@ if (!process.versions.electron) {
     })()`))
     await choose(tasks.win, 'Complete')
     await waitFor('completed task', () => evaluate(main, 'Object.values(__desk.getData().tasks).some(t => t.done)'))
-    console.log('Locked task entry, item menu and compact scrolling passed.')
+    console.log('Task entry in desktop View, item menu and compact scrolling passed.')
 
     await rightClick(tasks.win, '.task-title')
     await choose(tasks.win, 'Choose snooze date…')
@@ -178,6 +181,8 @@ if (!process.versions.electron) {
         if (prior) d.tasks['native-linked-task'] = { ...prior, id:'native-linked-task', title:'Linked filter probe', due:null, done:false, doneAt:undefined }
       })
     })()`)
+    await rightClick(tasks.win, '.dw')
+    await choose(tasks.win, 'Switch to desktop Edit')
     await rightClick(tasks.win, '.dw')
     await choose(tasks.win, 'Embed widget in page')
     await waitFor('linked planner in page picker', () => evaluate(tasks.win, `(() => {
@@ -247,7 +252,7 @@ if (!process.versions.electron) {
     await waitFor('word count hidden in page settings', () => evaluate(main, `!document.querySelector('.doc-foot') && __desk.getData().pages['native-linked-planner'].view?.wordCount === false`))
     console.log('Sidebar menu anchoring, folder creation and page word-count settings passed.')
 
-    await evaluate(main, `document.querySelector('.blocks-tail .add-block').click()`)
+    await evaluate(main, `document.querySelector('.blocks-tail').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`)
     await waitFor('block picker search', () => evaluate(main, `document.activeElement === document.querySelector('.block-catalog input')`))
     await setInput(main, '.block-catalog input', 'database')
     await waitFor('database is absent from the block catalog', () => evaluate(main, `document.querySelector('.block-catalog p')?.innerText === 'No matching blocks'`))
@@ -257,7 +262,8 @@ if (!process.versions.electron) {
     await waitFor('meeting brief in block picker', () => evaluate(main, `[...document.querySelectorAll('.block-catalog button')].some(button => button.textContent.includes('Meeting brief'))`))
     await evaluate(main, `document.querySelector('.block-catalog input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`)
     await waitFor('meeting brief inserted with its settings closed', () => evaluate(main, `!!document.querySelector('.inline-panel.wt-meeting-brief') && !document.querySelector('.inline-panel-settings')`))
-    await evaluate(main, `document.querySelector('.wt-meeting-brief button[aria-label="Panel settings"]').click()`)
+    await evaluate(main, `document.querySelector('.wt-meeting-brief button[aria-label="Panel options"]').click()`)
+    await evaluate(main, `[...document.querySelectorAll('button')].find(button => button.innerText.trim() === 'Panel settings').click()`)
     await waitFor('workflow fields in Panel settings', () => evaluate(main, `!!document.querySelector('.inline-panel-settings .workflow-settings')`))
     await evaluate(main, `[...document.querySelectorAll('.workflow-settings button')].find(button => button.innerText.trim() === 'Add field').click()`)
     await setInput(main, '.workflow-settings input[aria-label="Label for field 5"]', 'Facilitator')
@@ -268,12 +274,12 @@ if (!process.versions.electron) {
 
     const timer = await createPanel(main, 'timer', { minutes: 5, endsAt: Date.now() + 60000 })
     await rightClick(timer.win, '.dw')
-    await choose(timer.win, 'Lock panel')
-    await waitFor('locked timer', () => evaluate(timer.win, '!!document.querySelector(".dw.locked")'))
+    await choose(timer.win, 'Switch to desktop View')
+    await waitFor('timer in desktop View', () => evaluate(timer.win, '!!document.querySelector(".dw:not(.editing)")'))
     await rightClick(timer.win, '.dw')
     await choose(timer.win, 'Reset timer')
     await waitFor('reset timer', () => evaluate(main, '__desk.getData().desktop.widgets.find(w => w.id === ' + JSON.stringify(timer.id) + ').config.endsAt === null'))
-    console.log('Locked timer reset passed.')
+    console.log('Timer reset in desktop View passed.')
     const probe=await evaluate(main,'__desk.addDesktopWidget("note",{title:"Size probe",x:52,y:70,w:72,h:44})')
     await waitFor('actual bounds before restart',async()=>{
       const b=await evaluate(main,'__desk.api.desk.bounds('+JSON.stringify(probe)+')')

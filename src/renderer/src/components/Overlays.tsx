@@ -27,7 +27,7 @@ export function QuickAddDialog(): JSX.Element {
     <Modal onClose={close} width={560} className="quickadd-modal">
       <div className="modal-body form">
         {lists.length === 0 ? (
-          <div className="row between"><span className="muted">No to-do list yet.</span><Button small kind="primary" onClick={() => { setOverlay(null); createPage('tasks', null, 'To-do') }}>Create one</Button></div>
+          <div className="row between"><span className="muted">No task planner yet.</span><Button small kind="primary" onClick={() => { setOverlay(null); createPage('tasks', null, 'Task planner') }}>Create one</Button></div>
         ) : (
           <>
             <QuickAdd key={pageId} pageId={pageId} autoFocus placeholder="Add a task  ·  Enter to save, Esc to close" onAdded={(id) => { added.current++; const t = getData().tasks[id]; toast(`Added “${t?.title ?? 'task'}”`) }} onEscape={close} />

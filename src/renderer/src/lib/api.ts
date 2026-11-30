@@ -1,3 +1,4 @@
+import type { InstalledEntry, LauncherKind, LauncherPickMode, LaunchRequest } from '../../../shared/desktop-launcher'
 import type { CleanupKind } from '../../../main/storage'
 import type { LauncherFile } from '../../../main/launcher-files'
 import { isService } from '../../../shared/services'
@@ -54,8 +55,12 @@ export interface Bridge {
   displays(): Promise<DisplayInfo[]>
   onOpenPage(cb: (id: string) => void): () => void
   showMain(): Promise<void>
+  desktopLaunchers: {
+    catalog(kind: LauncherKind, refresh?: boolean): Promise<InstalledEntry[]>
+    open(request: LaunchRequest): Promise<boolean>
+  }
   launcherFiles: {
-    pick(mode:'file'|'folder'): Promise<string|null>
+    pick(mode: LauncherPickMode): Promise<string|null>
     list(directory:string, mode:'browse'|'recent'|'shortcuts', excluded:string[]): Promise<LauncherFile[]>
   }
   launch(target: string): Promise<boolean>
@@ -324,6 +329,7 @@ const browserBridge: Bridge = {
   },
   onOpenPage: () => () => {},
   showMain: async () => {},
+  desktopLaunchers: { catalog: async () => [], open: async () => false },
   launcherFiles: {pick:async()=>null,list:async()=>[]},
   launch: async (t) => { if (/^https?:/i.test(t)) window.open(t, '_blank'); return true },
   linkInfo: async (u) => { try { const h = new URL(u).hostname; return { site: h.replace(/^www\./, ''), icon: `https://${h}/favicon.ico` } } catch { return {} } },

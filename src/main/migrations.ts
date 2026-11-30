@@ -9,7 +9,7 @@
 
 import { emojiToIcon, isEmoji } from '../shared/emoji-icons'
 
-export const CURRENT_SCHEMA = 36
+export const CURRENT_SCHEMA = 39
 
 type Raw = Record<string, any>
 
@@ -292,6 +292,15 @@ migrations[35] = d => {
   }
   return d
 }
+
+// Control styling, dashboard spacing and linked desktop panels use optional settings.
+migrations[36] = d => d
+
+// The desktop mode panel uses the existing panel records. Existing positions and saved page modes are preserved.
+migrations[37] = d => d
+
+// Desktop libraries use new panel types and optional local configuration.
+migrations[38] = d => d
 
 export function migrate(input: Raw): { data: Raw; from: number; changed: boolean } {
   let data: Raw = input && typeof input === 'object' ? input : {}

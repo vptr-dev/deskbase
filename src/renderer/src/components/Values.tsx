@@ -6,37 +6,38 @@ import type { AppData, RuleTrigger, TrackedValue, ValueRule } from '../types'
 import { COLORS } from '../lib/defaults'
 import { TRIGGERS, formatValue, valueNow, valueSeries } from '../lib/values'
 import { timeAgo, uid } from '../lib/util'
-import { Button, ColorDots, IconPickerButton, Modal, Progress, Segmented, Sparkline, Toggle } from './ui'
+import { Button, ColorDots, IconPickerButton, Modal, PreferenceGroup, Progress, Segmented, Sparkline, Toggle } from './ui'
 import { Glyph, Icon } from './Icon'
 
 export function newValue(order: number, name = ''): TrackedValue {
   return { id: uid(), name, icon: 'gem', color: COLORS[order % COLORS.length], unit: '', base: 0, goal: null, decimals: 0, reset: 'never', log: [], order, createdAt: Date.now() }
 }
 
-export function createValue(name = 'New value'): string {
+export function createValue(name = 'New value', options?: Pick<TrackedValue, 'unit'|'reset'|'decimals'>): string {
   const id = uid()
   act(d => {
     const values = Object.values(d.values)
-    d.values[id] = { ...newValue(values.length, unusedName(name, values.map(value => value.name))), id }
+    d.values[id] = { ...newValue(values.length, unusedName(name, values.map(value => value.name))), ...options, id }
   })
   return id
 }
 
 /** Change a value by hand (+/- buttons, widgets). */
 export function adjustValue(id: string, delta: number, note = 'Manual'): void {
-  if (!delta) return
+  if (!delta || !Number.isFinite(delta)) return
   act((d) => {
     const v = d.values[id]
     if (v) v.log.push({ id: uid(), at: Date.now(), delta, note })
   })
 }
 
-export function setValueTo(id: string, target: number): void {
+export function setValueTo(id: string, target: number, note = 'Set value'): void {
+  if (!Number.isFinite(target)) return
   act((d) => {
     const v = d.values[id]
     if (!v) return
     const delta = target - valueNow(v, d.settings.weekStart)
-    if (delta) v.log.push({ id: uid(), at: Date.now(), delta, note: 'Set' })
+    if (delta && Number.isFinite(delta)) v.log.push({ id: uid(), at: Date.now(), delta, note })
   })
 }
 
@@ -120,6 +121,10 @@ function ValueDetail({ v }: { v: TrackedValue }): JSX.Element {
   const weekStart = useData((d) => d.settings.weekStart)
   const rules = useData((d) => d.rules.filter((r) => r.valueId === v.id))
   const [step, setStep] = useState(1)
+  const [amount, setAmount] = useState('')
+  const [note, setNote] = useState('')
+  const [operation, setOperation] = useState<'add' | 'subtract' | 'set'>('add')
+  const number = Number(amount)
   const now = valueNow(v, weekStart)
   const series = valueSeries(v, 30, v.reset === 'never').map((x) => x.value)
   const recent = [...v.log].sort((a, b) => b.at - a.at).slice(0, 30)
@@ -148,12 +153,29 @@ function ValueDetail({ v }: { v: TrackedValue }): JSX.Element {
         </div>
         <Sparkline values={series} width={160} height={46} color={v.color} />
         <div className="value-steps">
-          <button className="btn btn-default btn-sm" onClick={() => adjustValue(v.id, -step)}><Icon name="minus" size={14} /></button>
+          <button className="btn btn-default btn-sm" aria-label="Subtract step" onClick={() => adjustValue(v.id, -step)}><Icon name="minus" size={14} /></button>
           <input className="input input-sm w-60" type="number" step="any" value={step} onChange={(e) => setStep(Math.abs(Number(e.target.value)) || 1)} title="Step" />
-          <button className="btn btn-primary btn-sm" onClick={() => adjustValue(v.id, step)}><Icon name="plus" size={14} /></button>
+          <button className="btn btn-primary btn-sm" aria-label="Add step" onClick={() => adjustValue(v.id, step)}><Icon name="plus" size={14} /></button>
         </div>
       </div>
 
+      <form className="values-entry-form" onSubmit={event => {
+        event.preventDefault()
+        if (!amount.trim() || !Number.isFinite(number)) return
+        const description = note.trim()
+        if (operation === 'set') setValueTo(v.id, number, description || undefined)
+        else adjustValue(v.id, operation === 'subtract' ? -Math.abs(number) : Math.abs(number), description || undefined)
+        setAmount('')
+        setNote('')
+      }}>
+        <label>Action<select className="input input-sm" value={operation} onChange={event => setOperation(event.target.value as typeof operation)}>
+          <option value="add">Add</option><option value="subtract">Subtract</option><option value="set">Set total</option>
+        </select></label>
+        <label>Amount<input className="input input-sm w-80" type="number" step="any" value={amount} onChange={event => setAmount(event.target.value)} required /></label>
+        <label>Note<input className="input input-sm" maxLength={180} value={note} placeholder="Optional" onChange={event => setNote(event.target.value)} /></label>
+        <Button small type="submit" kind="primary" disabled={!amount.trim() || !Number.isFinite(number)}>Record change</Button>
+      </form>
+      <PreferenceGroup label="How this value is tracked">
       <div className="form-grid">
         <label>Unit</label><input className="input input-sm" placeholder="pts, $, km, h…" value={v.unit} onChange={(e) => patchValue(v.id, (x) => { x.unit = e.target.value }, 'vunit:' + v.id)} />
         <label>Counts</label>
@@ -164,11 +186,15 @@ function ValueDetail({ v }: { v: TrackedValue }): JSX.Element {
         <label>Color</label><ColorDots value={v.color} colors={COLORS} onChange={(c) => patchValue(v.id, (x) => { x.color = c })} />
       </div>
 
-      <div className="row between mt"><div className="section-label">Automatic changes</div>
+      </PreferenceGroup>
+
+      <PreferenceGroup label="Automatic changes" description={rules.length ? String(rules.length) : undefined}>
+      <div className="row between mt">
         <Button small kind="ghost" icon="plus" onClick={() => act((d) => { d.rules.push({ id: uid(), valueId: v.id, on: 'task', scope: null, tag: null, mode: 'add', amount: 1, enabled: true }) })}>Add rule</Button>
       </div>
-      {rules.length === 0 ? <div className="muted small">Only changes when you use the + and − buttons.</div> : <div className="rules">{rules.map((r) => <RuleRow key={r.id} r={r} />)}</div>}
+      {rules.length === 0 ? <div className="muted small">Add a rule to update this value automatically from a task, habit or other event.</div> : <div className="rules">{rules.map((r) => <RuleRow key={r.id} r={r} />)}</div>}
 
+      </PreferenceGroup>
       {recent.length > 0 && <>
         <div className="section-label mt">History</div>
         <div className="history">
@@ -203,24 +229,50 @@ export function ValuesDialog(): JSX.Element {
   const weekStart = useData((d) => d.settings.weekStart)
   const arg = useApp((s) => s.overlayArg)
   const [sel, setSel] = useState<string | null>(typeof arg === 'string' ? arg : values[0]?.id ?? null)
-  const cur = values.find((v) => v.id === sel) ?? values[0]
+  const [search, setSearch] = useState('')
+  const [name, setName] = useState('')
+  const [kind, setKind] = useState('Custom')
+  const [adding, setAdding] = useState(false)
+  const visible = values.filter(value => nameKey(value.name + ' ' + value.unit).includes(nameKey(search)))
+  const cur = visible.find(value => value.id === sel) ?? visible[0]
+  const presets: Record<string, Pick<TrackedValue, 'unit'|'reset'|'decimals'>> = {
+    Points: { unit: 'pts', reset: 'never', decimals: 0 },
+    Inventory: { unit: 'items', reset: 'never', decimals: 0 },
+    'Daily tally': { unit: '', reset: 'day', decimals: 0 },
+    Balance: { unit: '', reset: 'never', decimals: 2 }
+  }
+
   return (
     <Modal onClose={() => setOverlay(null)} width={860} className="values-modal">
       <div className="values-layout">
         <nav className="values-nav">
           <div className="section-label">Values</div>
-          {values.map((v) => (
+          {values.length > 0 && <input type="search" className="input input-sm" aria-label="Find values" placeholder="Find a value" value={search} onChange={event => setSearch(event.target.value)} />}
+          {visible.map((v) => (
             <button key={v.id} className={`values-item ${cur?.id === v.id ? 'active' : ''}`} onClick={() => setSel(v.id)}>
               <span className="values-dot" style={{ background: v.color }}><Glyph value={v.icon} fallback="gem" size={13} /></span>
               <span className="grow ellipsis">{v.name || 'Untitled'}</span>
               <span className="muted small tabular">{formatValue(v, valueNow(v, weekStart), false)}</span>
             </button>
           ))}
-          <button className="values-item add" onClick={() => setSel(createValue())}><Icon name="plus" size={14} /> New value</button>
+          <button className="values-item add" onClick={() => setAdding(true)}><Icon name="plus" size={14} /> New value</button>
         </nav>
         <div className="values-body">
-          {cur ? <ValueDetail key={cur.id} v={cur} /> : (
-            <div className="empty"><div className="empty-icon"><Icon name="gem" size={26} /></div><div className="empty-title">No values yet</div><Button kind="primary" small icon="plus" onClick={() => setSel(createValue())}>New value</Button></div>
+          {adding ? <form className="doc-tool-dialog" onSubmit={event => {
+            event.preventDefault()
+            const title = name.trim()
+            if (!title) return
+            setSel(createValue(title, presets[kind]))
+            setAdding(false)
+            setSearch('')
+            setName('')
+          }}>
+            <h3>New value</h3>
+            <label>Name<input className="input" autoFocus placeholder="e.g. Reading points" value={name} onChange={event => setName(event.target.value)} required /></label>
+            <label>Start with<select className="input" value={kind} onChange={event => setKind(event.target.value)}>{['Custom', ...Object.keys(presets)].map(option => <option key={option}>{option}</option>)}</select></label>
+            <div className="row gap-sm"><Button onClick={() => setAdding(false)}>Cancel</Button><Button type="submit" kind="primary" disabled={!name.trim()}>Create value</Button></div>
+          </form> : cur ? <ValueDetail key={cur.id} v={cur} /> : (
+            <div className="empty"><div className="empty-icon"><Icon name="gem" size={26} /></div><div className="empty-title">{search ? "No matching values" : "No values yet"}</div><Button kind="primary" small icon="plus" onClick={() => setAdding(true)}>New value</Button></div>
           )}
         </div>
       </div>

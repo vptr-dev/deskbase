@@ -1,3 +1,5 @@
+import { isDesktopLauncher } from '../../../shared/desktop-launcher'
+import { LauncherLibrarySettings } from './LauncherLibrarySettings'
 import { isWorkflowType } from '../lib/workflowBlocks'
 import { WorkflowBlockSettings } from './WorkflowBlock'
 import { api, isDesktop } from '../lib/api'
@@ -15,7 +17,7 @@ const setFahrenheit = (f: boolean): void => setSettings((s) => { s.fahrenheit = 
 import type { DeskMaterial, Page, WidgetStyle } from '../types'
 import { STATS, type AnyWidget, flatBlocks, sectionNames, widgetTitle } from './Widgets'
 import { createValue } from './Values'
-import { Button, Segmented, SourceSelect, Toggle } from './ui'
+import { Button, PreferenceGroup, Segmented, SourceSelect, Toggle } from './ui'
 import { Icon } from './Icon'
 import { chartGroupable } from './DbChart'
 import { pickImageData } from '../lib/image'
@@ -65,14 +67,14 @@ function PanelMenuPreferences({ type }: { type:AnyWidget['type'] }) {
       if(mode==='hide')next.hidden.push(label)
     })
   }
-  return <details><summary>Action menu for this panel type</summary>
+  return <PreferenceGroup label="Panel actions">
     <div className="doc-tool-dialog">{choices.map(label=>{
       const pinned=pref?.pinned.includes(label)
       return <label key={label}>{label}<select className="input input-sm" aria-label={label+' menu placement'} value={pinned?'pin':pref?.hidden.includes(label)?'hide':'show'} onChange={e=>set(label,e.target.value)}>
         <option value="show">Show</option><option value="pin" disabled={!pinned && (pref?.pinned.length || 0)>=3}>Pin to top</option><option value="hide">More actions</option>
       </select></label>
     })}</div>
-  </details>
+  </PreferenceGroup>
 }
 
 export function WidgetConfigFields({ w, set, patch, selfPageId }: {
@@ -152,12 +154,12 @@ export function WidgetConfigFields({ w, set, patch, selfPageId }: {
   </>
   return (
     <div className="form-grid">
-      <Field label="Reduce motion on this panel"><Toggle checked={!!w.config.reduceMotion} onChange={value=>set('reduceMotion',value)}/></Field>
+      <PreferenceGroup label="Panel preferences"><div className="form-grid"><Field label="Reduce motion on this panel"><Toggle checked={!!w.config.reduceMotion} onChange={value=>set('reduceMotion',value)}/></Field>
       <PanelMenuPreferences type={w.type}/>
-      <details><summary>Named panel views</summary><div className="row wrap gap-sm">{(d.settings.panelViews??[]).filter(v=>v.type===w.type).map(v=><span key={v.name}><button type="button" className="btn btn-sm" onClick={()=>patch(x=>{x.config={...structuredClone(v.config),pinnedEverywhere:x.config.pinnedEverywhere,visibleInSpaces:x.config.visibleInSpaces}})}>{v.name}</button>
+      <PreferenceGroup label="Saved panel layouts"><div className="row wrap gap-sm">{(d.settings.panelViews??[]).filter(v=>v.type===w.type).map(v=><span key={v.name}><button type="button" className="btn btn-sm" onClick={()=>patch(x=>{x.config={...structuredClone(v.config),pinnedEverywhere:x.config.pinnedEverywhere,visibleInSpaces:x.config.visibleInSpaces}})}>{v.name}</button>
         <button type="button" className="icon-btn" aria-label={'Remove view '+v.name} onClick={()=>setSettings(s=>{s.panelViews=s.panelViews?.filter(i=>i.type!==w.type||i.name!==v.name)})}>×</button></span>)}
         <input className="input input-sm" value={viewName} placeholder="View name" onChange={e=>setViewName(e.target.value)}/>
-        <button type="button" className="btn btn-sm" disabled={!viewName.trim()} onClick={()=>{const config=structuredClone(c);for(const key of ['endsAt','startedAt','elapsed','pinnedEverywhere','visibleInSpaces'])delete config[key];setSettings(s=>{s.panelViews=[...(s.panelViews??[]).filter(v=>v.type!==w.type||v.name!==viewName.trim()),{name:viewName.trim(),type:w.type,config}]});setViewName('')}}>Save current view</button></div></details>
+        <button type="button" className="btn btn-sm" disabled={!viewName.trim()} onClick={()=>{const config=structuredClone(c);for(const key of ['endsAt','startedAt','elapsed','pinnedEverywhere','visibleInSpaces'])delete config[key];setSettings(s=>{s.panelViews=[...(s.panelViews??[]).filter(v=>v.type!==w.type||v.name!==viewName.trim()),{name:viewName.trim(),type:w.type,config}]});setViewName('')}}>Save current view</button></div></PreferenceGroup></div></PreferenceGroup>
       {isWorkflowType(w.type) && <div className="workflow-config"><WorkflowBlockSettings type={w.type} config={c} set={set} patch={recipe => patch(widget => recipe(widget.config))} /></div>}
       <NamedSourceFields key={w.id+w.type} w={w} patch={patch} />
       {w.type === 'button' && editButton(c, changes => patch(widget => { Object.assign(widget.config, changes) }))}
@@ -395,6 +397,9 @@ export function WidgetConfigFields({ w, set, patch, selfPageId }: {
         {String(c.lines ?? '').trim() && <Field label="Mix in built-in lines"><Toggle checked={!!c.builtIn} onChange={(v) => set('builtIn', v)} /></Field>}
       </>}
       {w.type==='workspaces'&&<Field label="Switch with"><Segmented small value={c.look??'cycle'} onChange={v=>set('look',v)} options={[{value:'tabs',label:'Tabs'},{value:'picker',label:'Dropdown'},{value:'cycle',label:'Stepper'}]}/></Field>}
+      {isDesktopLauncher(w.type) && <LauncherLibrarySettings key={w.id + w.type}
+        kind={w.type === 'game-launcher' ? 'games' : 'apps'} config={c} set={set}
+        patch={recipe => patch(widget => recipe(widget.config))} />}
       {w.type === 'launcher' && <>
         <Field label="Look"><Segmented small value={c.look ?? 'grid'} onChange={(v) => set('look', v)} options={[{ value: 'grid', label: 'Grid' }, { value: 'row', label: 'Row' }, { value: 'list', label: 'List' },{value:'folders',label:'Folders'},{value:'search',label:'Search'}]} /></Field>
         <Field label="Labels"><Toggle checked={c.labels !== false} onChange={(v) => set('labels', v)} /></Field>

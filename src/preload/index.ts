@@ -1,3 +1,4 @@
+import type { LauncherKind, LauncherPickMode, LaunchRequest } from '../shared/desktop-launcher'
 import { contextBridge, ipcRenderer } from 'electron'
 
 const api = {
@@ -32,8 +33,12 @@ const api = {
   alwaysOnTop: (on: boolean) => ipcRenderer.invoke('app:alwaysOnTop', on),
   loginItem: (on?: boolean) => ipcRenderer.invoke('app:loginItem', on),
   openExternal: (url: string) => ipcRenderer.invoke('app:openExternal', url),
+  desktopLaunchers: {
+    catalog: (kind: LauncherKind, refresh?: boolean) => ipcRenderer.invoke('desktop-launcher:catalog', kind, refresh),
+    open: (request: LaunchRequest) => ipcRenderer.invoke('desktop-launcher:open', request)
+  },
   launcherFiles: {
-    pick: (mode: 'file' | 'folder') => ipcRenderer.invoke('launcher:pick',mode),
+    pick: (mode: LauncherPickMode) => ipcRenderer.invoke('launcher:pick', mode),
     list: (directory: string, mode: string, excluded: string[]) => ipcRenderer.invoke('launcher:list',directory,mode,excluded)
   },
   launch: (target: string) => ipcRenderer.invoke('app:launch', target),

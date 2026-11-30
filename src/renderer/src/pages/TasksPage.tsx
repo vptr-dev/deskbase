@@ -1,6 +1,10 @@
+import { useContext } from 'react'
+import { LayoutViewContext } from '../components/ModeSwitch'
+import { useDropHighlight } from '../components/ui'
 import { confirmAction } from '../lib/confirmation'
+import { taskQuickAddDefaults } from '../lib/quickAdd'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { act, getData, moveOverdueToToday, setTaskDone, toast, updatePage, useData } from '../store'
+import { act, batchButtonEdits, getData, moveOverdueToToday, setTaskDone, toast, updatePage, updateTask, useData } from '../store'
 import type { Task, TaskStatus } from '../types'
 import { addDays, friendlyDay, today } from '../lib/util'
 import { QuickAdd, TaskRow, PRIORITY, useTaskDrawer } from '../components/TaskItems'
@@ -73,7 +77,8 @@ export function groupTasks(tasks: Task[], group: Group): { key: string; label: s
   return [...map.entries()].sort((a, b) => a[1].rank.localeCompare(b[1].rank)).map(([key, v]) => ({ key, label: v.label, items: v.items }))
 }
 
-export function TasksPage({ pageId }: { pageId: string }): JSX.Element {
+export function TasksPage({ pageId, layoutReadOnly }: { pageId: string; layoutReadOnly?: boolean }): JSX.Element {
+  const viewing = useContext(LayoutViewContext) || layoutReadOnly
   const all = useData((d) => d.tasks)
   const pages = useData(d => d.pages)
   const page = pages[pageId]
@@ -133,16 +138,17 @@ export function TasksPage({ pageId }: { pageId: string }): JSX.Element {
   const dropOn = (target: Task): void => {
     const from = dragId.current
     dragId.current = null
-    if (!from || from === target.id) return
+    if (!from || from === target.id || viewing) return
     act((d) => {
       const list = Object.values(d.tasks).filter((t) => t.pageId === pageId).sort((a, b) => a.order - b.order)
       const fi = list.findIndex((t) => t.id === from)
+      if (fi < 0 || !list.some(t => t.id === target.id)) return
       const [m] = list.splice(fi, 1)
       const ti = list.findIndex((t) => t.id === target.id)
       list.splice(ti, 0, m)
       list.forEach((t, i) => { d.tasks[t.id].order = i })
     })
-    if (sort !== 'manual') setView('sort', 'manual')
+    if (sort !== 'manual' && !viewing) setView('sort', 'manual')
   }
 
   return (
@@ -160,6 +166,7 @@ export function TasksPage({ pageId }: { pageId: string }): JSX.Element {
         <MenuButton title="Task list settings" icon="settings" items={[
           { label: 'View', heading: true },
           { label: 'Recurring tasks', icon: 'repeat', checked: filter === 'recurring', onClick: () => setView('filter', filter === 'recurring' ? 'all' : 'recurring') },
+          ...(!viewing ? [
           ...(['manual', 'due', 'priority', 'created', 'title'] as Sort[]).map(value => ({
             label: 'Sort by ' + value, checked: sort === value, onClick: () => setView('sort', value)
           })),
@@ -174,6 +181,7 @@ export function TasksPage({ pageId }: { pageId: string }): JSX.Element {
               setView('hiddenFields', hidden.includes(field) ? hidden.filter(value => value !== field) : [...hidden, field])
             }
           })),
+          ] : []),
           { label: 'List actions', heading: true },
           { label: hideDone ? 'Show completed' : 'Hide completed', icon: hideDone ? 'eye' : 'eyeOff', onClick: () => setView('hideDone', !hideDone) },
           { label: 'Clear completed', icon: 'trash', danger: true, disabled: !mine.some(t => t.done), onClick: () => {
@@ -201,7 +209,7 @@ export function TasksPage({ pageId }: { pageId: string }): JSX.Element {
         </div>
       )}
 
-      <QuickAdd pageId={pageId} />
+      <QuickAdd pageId={pageId} defaults={taskQuickAddDefaults(filter, tag)} />
       {deferred.length>0 && <details><summary>Deferred tasks ({deferred.length})</summary>
         {deferred.map(t=><div key={t.id} className="row wrap gap-sm">
           <button className="link" onClick={()=>openTask(t.id)}>{t.title}</button><span className="muted small">{pages[t.deferredUntilProject!]?.title || 'Project unavailable'}</span>
@@ -222,7 +230,9 @@ export function TasksPage({ pageId }: { pageId: string }): JSX.Element {
             {g.label && <div className="group-label">{g.label}<span className="count">{g.items.length}</span></div>}
             <div className="task-list glass">
               {g.items.map((t) => (
-                <TaskRow key={t.id} task={t} onOpen={openTask} selected={live.includes(t.id)} onSelect={select} draggable={sort === 'manual' || group === 'none'} onDragStart={() => { dragId.current = t.id }} onDropOn={() => dropOn(t)} />
+                <TaskRow key={t.id} task={t} onOpen={openTask} selected={live.includes(t.id)} onSelect={select}
+                  draggable={!viewing && (sort === 'manual' || group === 'none')} onDragStart={() => { dragId.current = t.id }}
+                  onDropOn={viewing ? undefined : () => dropOn(t)} />
               ))}
             </div>
           </div>
@@ -241,7 +251,7 @@ const COLUMNS: { status: TaskStatus; label: string }[] = [
 export function BoardPage({ pageId }: { pageId: string }): JSX.Element {
   const all = useData((d) => d.tasks)
   const [, openTask, drawer] = useTaskDrawer()
-  const [over, setOver] = useState<TaskStatus | null>(null)
+  const [over, setOver] = useDropHighlight<TaskStatus>()
   const tasks = Object.values(all).filter((t) => t.pageId === pageId && !t.archived).sort((a, b) => a.order - b.order)
   const moveTo = (id: string, status: TaskStatus): void => {
     const t = all[id]
@@ -256,8 +266,8 @@ export function BoardPage({ pageId }: { pageId: string }): JSX.Element {
         const items = tasks.filter((t) => (t.done ? 'done' : t.status === 'done' ? 'todo' : t.status) === c.status)
         return (
           <div key={c.status} className={`board-col glass ${over === c.status ? 'drag-over' : ''}`}
-            onDragOver={(e) => { e.preventDefault(); setOver(c.status) }}
-            onDragLeave={() => setOver(null)}
+            onDragOver={(e) => { if (!e.dataTransfer.types.includes('text/task')) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setOver(c.status) }}
+            onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(null) }}
             onDrop={(e) => { e.preventDefault(); setOver(null); const id = e.dataTransfer.getData('text/task'); if (id) moveTo(id, c.status) }}>
             <div className="board-head"><span className={`dot dot-${c.status}`} />{c.label}<span className="count">{items.length}</span></div>
             <div className="board-items">
@@ -283,8 +293,6 @@ export function BoardPage({ pageId }: { pageId: string }): JSX.Element {
 }
 
 function BoardAdd({ pageId, status }: { pageId: string; status: TaskStatus }): JSX.Element {
-  const [on, setOn] = useState(false)
-  if (!on) return <Button kind="ghost" small icon="plus" className="board-add" onClick={() => setOn(true)}>New</Button>
   return <QuickAdd pageId={pageId} defaults={{ status }} placeholder="Card title, then Enter" />
 }
 
@@ -293,6 +301,7 @@ export function BulkBar({ ids, onClear }: { ids: string[]; onClear: () => void }
   const lists = useData((d) => Object.values(d.pages).filter((p) => !p.deletedAt && (p.type === 'tasks' || p.type === 'board' || p.type === 'project')))
   const t0 = today()
   const each = (fn: (t: Task) => void): void => act((d) => { for (const id of ids) if (d.tasks[id]) fn(d.tasks[id]) })
+  const reschedule = (fn: (t: Task) => void): void => batchButtonEdits(() => ids.forEach(id => updateTask(id, fn)))
   const n = ids.length
   return (
     <div className="bulk-bar glass-strong" role="toolbar" aria-label="Selected tasks">
@@ -304,12 +313,12 @@ export function BulkBar({ ids, onClear }: { ids: string[]; onClear: () => void }
         onClear()
       }}>Complete</Button>
       <MenuButton icon="calendar" title="Due date" label="Due" items={[
-        { label: 'Today', onClick: () => each((t) => { t.due = t0 }) },
-        { label: 'Tomorrow', onClick: () => each((t) => { t.due = addDays(t0, 1) }) },
-        { label: 'In a week', onClick: () => each((t) => { t.due = addDays(t0, 7) }) },
-        { label: 'Push one day', onClick: () => each((t) => { t.due = addDays(t.due && t.due > t0 ? t.due : t0, 1) }) },
+        { label: 'Today', onClick: () => reschedule(t => { t.due = t0 }) },
+        { label: 'Tomorrow', onClick: () => reschedule(t => { t.due = addDays(t0, 1) }) },
+        { label: 'In a week', onClick: () => reschedule(t => { t.due = addDays(t0, 7) }) },
+        { label: 'Push one day', onClick: () => reschedule(t => { t.due = addDays(t.due && t.due > t0 ? t.due : t0, 1) }) },
         { divider: true, label: '' },
-        { label: 'Remove date', icon: 'x', onClick: () => each((t) => { t.due = null; t.time = null }) }
+        { label: 'Remove date', icon: 'x', onClick: () => reschedule(t => { t.due = null; t.time = null }) }
       ]} />
       <MenuButton icon="flag" title="Priority" label="Priority" items={PRIORITY.map((p) => ({ label: p.label, onClick: () => each((t) => { t.priority = p.v as Task['priority'] }) }))} />
       <MenuButton icon="folder" title="Move to list" label="Move" items={lists.map((p) => ({ label: p.title || 'Untitled', onClick: () => { each((t) => { t.pageId = p.id }); onClear(); toast(`Moved ${n} task${n === 1 ? '' : 's'}`, { undo: true }) } }))} />

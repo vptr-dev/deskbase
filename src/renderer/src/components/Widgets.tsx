@@ -1,3 +1,7 @@
+import { isDesktopLauncher } from '../../../shared/desktop-launcher'
+import { DesktopLauncher } from './DesktopLaunchers'
+import { ModeSwitch } from './ModeSwitch'
+import { ToolBody } from '../pages/ToolBody'
 import { WORKFLOW_BLOCKS, isWorkflowType, type WorkflowType } from '../lib/workflowBlocks'
 import { WorkflowBlock } from './WorkflowBlock'
 import { CustomButton, TrackerWidget, WishlistWidget } from './PersonalWidgets'
@@ -7,6 +11,7 @@ import { uid } from '../lib/util'
 import { WidgetScope, scopedData, useWidgetData } from '../lib/widgetScope'
 import { aggregateWidgets, NamedToolWidget } from './NamedSources'
 import { ensureTaskPlanner } from '../lib/widgetSources'
+import { taskQuickAddDefaults } from '../lib/quickAdd'
 import { blockTextColor } from '../lib/look'
 import { SERVICES, isService, serviceIds } from '../../../shared/services'
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
@@ -17,7 +22,7 @@ import { habitDayTarget, habitDoneOn, habitDueToday } from '../lib/habits'
 import { DAYS_SHORT, addDays, dayKey, diffDays, friendlyDay, longDate, parseDay, today, weekStartOf } from '../lib/util'
 import { countRows, datedRows, rowsOf, setRowDone, type DatedRow } from '../lib/db'
 import { BarChart, Button, Checkbox, Progress, Ring, Sparkline, useDoc } from './ui'
-import { cycleSpace, switchSpace } from '../lib/desktop'
+import { cycleSpace, setDeskEditing, switchSpace, useDesk } from '../lib/desktop'
 import { Glyph, Icon } from './Icon'
 import { TaskSnooze } from "./TaskTiming"
 import { TaskRepeatEditor } from './TaskRepeatEditor'
@@ -45,15 +50,15 @@ export type AnyWidget = Pick<Widget, 'id' | 'type' | 'config' | 'title'>
 export type SetConfig = (key: string, value: any) => void
 
 export const WIDGETS: { type: WidgetType; name: string; icon: string; desc: string; w: number; h: number; config?: Record<string, any>; group: 'Work' | 'Plan' | 'Track' | 'More' | 'Connections' | 'Blocks' }[] = [
-  { type: 'list', name:'List tracker', icon:'list-checks', desc:'Track a named list and its quantities', w:4,h:4,group:'Track' },
+  { type: 'list', name:'Collection', icon:'list-checks', desc:'A named list with your own categories and fields', w:4,h:4,group:'Track' },
   {type:'reading',name:'Reading list',icon:'book-open',desc:'Books and reading progress',w:4,h:4,group:'Plan'},
   {type:'workout',name:'Workout log',icon:'activity',desc:'Exercise sessions and sets',w:4,h:4,group:'Plan'},
   { type: 'study', name:'Study deck', icon:'graduation-cap', desc:'Review flashcards from one subject', w:4,h:4,group:'Plan' },
   { type: 'tracker', name: 'Tracker', icon: 'activity', desc: 'Log water, calories or another daily measurement', w: 3, h: 3, group: 'Track' },
   { type: 'wishlist', name: 'Wishlist', icon: 'shopping-bag', desc: 'Plan purchases and check off what you bought', w: 4, h: 4, group: 'Plan' },
   { type: 'button', name: 'Custom button', icon: 'mouse-pointer-click', desc: 'Run an action on a page, task or value', w: 3, h: 1, group: 'Work' },
-  { type: 'tasks', name: 'Tasks', icon: 'square-check-big', desc: 'What is due today, overdue or next, with quick add', w: 4, h: 4, group: 'Work', config: { filter: 'today', quickAdd: true } },
-  { type: 'checklist', name: 'Checklist', icon: 'list-todo', desc: 'Check off the to-dos of any page or section, Notion included', w: 3, h: 4, group: 'Work', config: { hideChecked: true, subpages: false } },
+  { type: 'tasks', name: 'Tasks', icon: 'square-check-big', desc: 'Show scheduled tasks from your planners, with quick add', w: 4, h: 4, group: 'Work', config: { filter: 'today', quickAdd: true } },
+  { type: 'checklist', name: 'Checklist', icon: 'list-todo', desc: 'Show to-do checkboxes from a document or section', w: 3, h: 4, group: 'Work', config: { hideChecked: true, subpages: false } },
   { type: 'pageview', name: 'Page', icon: 'file-text', desc: 'Keep a page open on screen and work in it', w: 4, h: 5, group: 'Work', config: { hideChecked: false } },
   { type: 'note', name: 'Scratchpad', icon: 'notebook-pen', desc: 'Jot things down; saved as you type', w: 3, h: 3, group: 'Work', config: { text: '' } },
   { type: 'quickadd', name: 'Quick add', icon: 'plus', desc: 'Capture a task without opening the app', w: 4, h: 1, group: 'Work', config: {} },
@@ -61,6 +66,9 @@ export const WIDGETS: { type: WidgetType; name: string; icon: string; desc: stri
   { type: 'database', name: 'Database', icon: 'database', desc: 'A table, board or gallery you can edit', w: 6, h: 5, group: 'Work', config: {} },
   { type: 'timer', name: 'Timer', icon: 'timer', desc: 'Click to start; put a few side by side', w: 2, h: 2, group: 'Work', config: { minutes: 5 } },
   { type: 'stopwatch', name: 'Stopwatch', icon: 'stopwatch', desc: 'Start, pause, laps', w: 3, h: 3, group: 'Work', config: {} },
+  { type: 'game-launcher', name: 'Game launcher', icon: 'gamepad-2', desc: 'Find installed games, star favourites and launch your library', w: 5, h: 4, group: 'More', config: { launcherView: 'grid' } },
+  { type: 'app-launcher', name: 'App launcher', icon: 'app-window', desc: 'Open Windows apps and custom shortcuts from one panel', w: 5, h: 4, group: 'More', config: { launcherView: 'list' } },
+  { type: 'desktop-mode', name: 'Desktop mode switch', icon: 'toggle-left', desc: 'Switch the desktop between View and Edit', w: 3, h: 1, group: 'More', config: { pinnedEverywhere: true } },
   {type:'workspaces', name:'Workspace switcher', icon:'layout', desc:'Switch desktop workspaces', w:3,h:2,group:'Work',config:{pinnedEverywhere:true,look:'cycle'}},
   { type: 'launcher', name: 'Launcher', icon: 'rocket', desc: 'Open websites, apps, files and folders with one click', w: 4, h: 2, group: 'Work', config: { items: [], look: 'grid' } },
   { type: 'search', name: 'Web search', icon: 'search', desc: 'Search the web from the desktop', w: 4, h: 1, group: 'Work', config: { engine: 'google' } },
@@ -243,11 +251,12 @@ function StatWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
 function TasksWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const tasks = useData((d) => d.tasks)
   const pages = useData((d) => d.pages)
-  const listId = cfg.pageId && pages[cfg.pageId] && !pages[cfg.pageId].deletedAt ? cfg.pageId : undefined
+  const listId: string | undefined = cfg.pageId || undefined
+  const missingSource = !!listId && (!pages[listId] || !!pages[listId].deletedAt)
   const inDesk = useInDesk()
   const [, setOpen, drawerEl] = useTaskDrawer()
   const showCompleted = useData(d => d.settings.showCompleted)
-  const saved = pages[listId]?.view?.taskViews?.find((v: { id: string }) => v.id === cfg.taskViewId)?.options
+  const saved = (listId ? pages[listId] : undefined)?.view?.taskViews?.find((v: { id: string }) => v.id === cfg.taskViewId)?.options
   const openTask = (id: string): void => { if (inDesk) { const t = tasks[id]; if (t) openPage(t.pageId) } else setOpen(id) }
   const drawer = inDesk ? null : drawerEl
   const [snoozeId, setSnoozeId] = useState<string | null>(null)
@@ -277,9 +286,11 @@ function TasksWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
       : r.due === t || (!r.done && r.due < t))).sort((a, b) => Number(a.done) - Number(b.done) || a.due.localeCompare(b.due))
   }, [pages, cfg.filter, listId, saved, t])
   const listPage = listId || Object.values(pages).find((p) => !p.deletedAt && p.type === 'tasks')?.id
+  if (missingSource) return <Missing text="Task planner unavailable." />
   return (
     <div className="w-tasks" data-hide-fields={(saved?.hiddenFields ?? []).join(' ')}>
-      {cfg.quickAdd !== false && <QuickAdd schedulePicker submitButton pageId={listPage ?? ''} resolvePage={() => ensureTaskPlanner(listPage)} defaults={cfg.filter === 'today' || !cfg.filter ? { due: t } : {}} placeholder="Add a task" />}
+      {cfg.quickAdd !== false && <QuickAdd schedulePicker submitButton pageId={listPage ?? ''} resolvePage={() => ensureTaskPlanner(listPage)}
+        defaults={taskQuickAddDefaults(saved?.filter ?? cfg.filter ?? 'today', saved?.tag)} placeholder="Add a task" />}
       <div className="w-scroll">
          {groupTasks(list, saved?.group ?? 'none').map(group => <div key={group.key}>{group.label && <div className="section-label">{group.label}</div>}{group.items.map((x) => <div key={x.id}><TaskRow task={x} onOpen={openTask}
           onRepeat={id => { setSnoozeId(null); setRepeatId(old => old === id ? null : id) }}
@@ -468,7 +479,12 @@ function Missing({ text, action, actionLabel }: { text: string; action?: () => v
   return <div className="w-missing"><span>{text}</span>{action && <button className="link small" onClick={action}>{actionLabel}</button>}</div>
 }
 
-type WidgetBodyProps = { w: AnyWidget; setConfig: SetConfig; locked?: boolean }
+function DesktopModePanel(): JSX.Element {
+  const editing = useDesk(state => state.editing)
+  return <div className="desktop-mode-panel"><ModeSwitch scope="Desktop" editing={editing} onChange={setDeskEditing} /></div>
+}
+
+type WidgetBodyProps = { w: AnyWidget; setConfig: SetConfig; locked?: boolean; desktop?: boolean; patchConfig?: (edit: (config: Record<string, any>) => void) => void }
 
 const RenderingWidgets = createContext<string[]>([])
 
@@ -487,8 +503,11 @@ export function WidgetBody(props: WidgetBodyProps): JSX.Element {
   return <RenderingWidgets.Provider value={[...ancestors,props.w.id]}><WidgetScope.Provider value={scope}><WidgetContent {...props} /></WidgetScope.Provider>{button && props.w.type !== 'button' && <div className="widget-action"><CustomButton config={button} /></div>}</RenderingWidgets.Provider>
 }
 
-function WidgetContent({ w, setConfig, locked }: WidgetBodyProps): JSX.Element {
+function WidgetContent({ w, setConfig, locked, desktop, patchConfig }: WidgetBodyProps): JSX.Element {
   const c = w.config
+  if (isDesktopLauncher(w.type)) return desktop && patchConfig
+    ? <DesktopLauncher key={w.id + ':' + w.type} kind={w.type === 'game-launcher' ? 'games' : 'apps'} config={c} patchConfig={patchConfig} />
+    : <Missing text="Available on the desktop." />
   if (isWorkflowType(w.type)) return <WorkflowBlock type={w.type} config={c} set={setConfig} locked={locked} />
   if (isService(w.type)) return <ListPanel cfg={c} kind={w.type} />
   switch (w.type) {
@@ -512,6 +531,7 @@ function WidgetContent({ w, setConfig, locked }: WidgetBodyProps): JSX.Element {
     case 'stopwatch': return <StopwatchWidget cfg={c} setConfig={setConfig} />
     case 'timeleft': return <TimeLeftWidget cfg={c} />
     case 'moon': return <MoonWidget cfg={c} />
+    case 'desktop-mode': return <DesktopModePanel />
     case 'workspaces': return <WorkspaceSwitcher look={c.look}/>
     case 'launcher': return <LauncherWidget cfg={c} id={w.id} />
     case 'search': return <SearchWidget cfg={c} />
@@ -556,7 +576,7 @@ export function widgetTitle(w: AnyWidget, d: AppData): string {
   switch (w.type) {
     case 'value': case 'progress': case 'stat': case 'clock': case 'countdown': case 'quickadd': case 'page': case 'focus': case 'image': case 'text': case 'dashboard': case 'week':
     case 'calendar': case 'weather': case 'daylight': case 'system': case 'timer':
-    case 'workspaces': case 'worldclock': case 'stopwatch': case 'timeleft': case 'moon': case 'search': case 'quote': case 'battery': case 'launcher': case 'network': case 'calculator': return ''
+    case 'desktop-mode': case 'workspaces': case 'worldclock': case 'stopwatch': case 'timeleft': case 'moon': case 'search': case 'quote': case 'battery': case 'launcher': case 'network': case 'calculator': return ''
     case 'button': case 'tracker': return ''
     case 'wishlist': return d.pages[w.config.pageId]?.title || 'Wishlist'
     case 'sections': return w.config.section || d.pages[w.config.pageId]?.title || 'Progress'
@@ -766,6 +786,8 @@ function PageViewWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
 function PageTabContent({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const page = useData((d) => (cfg.pageId ? d.pages[cfg.pageId] : undefined))
   if (!page || page.deletedAt) return <Missing text="Choose a page in the panel settings." />
+  if (page.type === 'dashboard') return <div className="w-scroll"><DashboardGrid pageId={page.id} bare /></div>
+  if (page.type !== 'doc') return <div className="w-scroll linked-tool-widget"><ToolBody key={page.id} page={page} embedded /></div>
   let blocks = visibleBlocks(scoped(page, cfg))
   if (cfg.hideChecked) blocks = blocks.filter((b) => !(b.type === 'todo' && b.checked))
   let n = 0

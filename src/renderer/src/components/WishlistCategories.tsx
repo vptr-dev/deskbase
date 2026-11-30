@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { PurchaseList, WishCategory, WishlistFilter } from '../types'
 import { moveWishlistCategory } from '../lib/wishlist'
 import { uid } from '../lib/util'
-import { Button } from './ui'
+import { Button, SourceSelect } from './ui'
 
 export function WishlistCategories({ categories, change, selected, onSelect }: {
   categories: WishCategory[]
@@ -42,17 +42,20 @@ export function WishlistCategories({ categories, change, selected, onSelect }: {
       <input className="input input-sm" aria-label="New category name" placeholder="Category name" value={newName} onChange={e=>setNewName(e.target.value)} />
       <Button small type="submit" disabled={!newName.trim()}>Add category</Button>
     </form>
-    {!!categories.length && <select className="input input-sm" aria-label="Category to edit" value={editing} onChange={e=>{
-      const id=e.target.value;setEditing(id);setDraft(categories.find(c=>c.id===id)?.name || '');setMerge('');setError('')
-    }}><option value="">Choose category to edit</option>{categories.map(c=><option value={c.id} key={c.id}>{c.name}{c.archived?' (archived)':''}</option>)}</select>}
+    {!!categories.length && <SourceSelect label="Category to edit" value={editing} options={[
+      {value:'',label:'Choose category to edit'},
+      ...categories.map(c => ({value:c.id,label:c.name,detail:c.archived ? 'Archived' : undefined}))
+    ]} onChange={id => {
+      setEditing(id)
+      setDraft(categories.find(c => c.id === id)?.name || '')
+      setMerge('')
+      setError('')
+    }} />}
     {editingCategory && <>
       <form className="row gap-xs wrap" onSubmit={e=>{e.preventDefault();rename()}}>
         <input className="input input-sm" aria-label="Rename category" value={draft} onChange={e=>setDraft(e.target.value)}/>
         <Button small type="submit" disabled={!draft.trim() || draft.trim()===editingCategory.name}>Rename</Button>
-        <input type="color" aria-label="Category colour" value={editingCategory.color || '#6684a4'} onChange={e=>change(list=>{
-          const category=list.categories?.find(c=>c.id===editing)
-          if(category)category.color=e.target.value
-        })}/>
+
       </form>
       <div className="row gap-xs wrap">
         {[-1,1].map(offset=><Button key={offset} small disabled={categories.indexOf(editingCategory)+offset<0 || categories.indexOf(editingCategory)+offset>=categories.length} onClick={()=>change(list=>{

@@ -27,7 +27,7 @@ export function InlineConnection({ block, locked, patch }: {
   const data = useData(d => d)
   const type = connection && connection.kind !== 'notion' ? panelType(connection.kind) : null
   const set = (key: string, value: unknown): void => {
-    if (!locked) patch(b => { (b.panelConfig ??= {})[key] = value })
+    patch(b => { (b.panelConfig ??= {})[key] = value })
   }
   const widget = {
     id: block.id,
@@ -40,7 +40,7 @@ export function InlineConnection({ block, locked, patch }: {
     b.connectionId = id
   })
   const name = block.text || connection?.name || 'Connection'
-  return <WidgetActionHost widget={widget} name={name} className="widget embedded-widget inline-connection" aria-label="Inline connection">
+  return <WidgetActionHost layoutReadOnly={locked} widget={widget} name={name} className="widget embedded-widget inline-connection" aria-label="Inline connection">
     <div className="widget-head">
       <Icon name={connection ? CONN_INFO[connection.kind].icon : 'plug'} size={15} />
       {block.text && !locked && <strong className="inline-connection-title">{block.text}</strong>}

@@ -44,7 +44,7 @@ function PageRow({ id, depth, pinned = false }: { id: string; depth: number; pin
   }
 
   const onDragOver = (e: React.DragEvent): void => {
-    if (pinned || !dragId || dragId === id) return
+    if (pinned || !dragId || dragId === id || useApp.getState().data.pages[dragId]?.locked) return
     e.preventDefault()
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
     const y = (e.clientY - r.top) / r.height
@@ -54,7 +54,7 @@ function PageRow({ id, depth, pinned = false }: { id: string; depth: number; pin
     e.preventDefault()
     const pos = drop
     setDrop(null)
-    if (pinned || !dragId || dragId === id || !pos) return
+    if (pinned || !dragId || dragId === id || !pos || useApp.getState().data.pages[dragId]?.locked || (pos === 'inside' && page.locked)) return
     const d = useApp.getState().data
     if (pos === 'inside') movePage(dragId, id, d.pages[id].children.length)
     else {
@@ -68,16 +68,16 @@ function PageRow({ id, depth, pinned = false }: { id: string; depth: number; pin
 
   const items = [
     { label: 'Open in new tab', icon: 'app-window', hint: 'Ctrl click', onClick: () => newTab(id) },
-    { label: 'Add subpage', icon: 'plus', onClick: () => setOverlay('newPage', { parentId: id }) },
-    { label: 'Add folder', icon: 'folder', onClick: () => setOverlay('newPage', { parentId: id, folder: true }) },
-    { label: 'Rename', icon: 'edit', onClick: () => setRenaming(true), hint: 'F2' },
+    { label: 'Add subpage', disabled: !!page.locked, icon: 'plus', onClick: () => setOverlay('newPage', { parentId: id }) },
+    { label: 'Add folder', disabled: !!page.locked, icon: 'folder', onClick: () => setOverlay('newPage', { parentId: id, folder: true }) },
+    { label: 'Rename', disabled: !!page.locked, icon: 'edit', onClick: () => setRenaming(true), hint: 'F2' },
     { label: page.favorite ? 'Unpin page' : 'Pin page', icon: 'star', onClick: () => updatePage(id, (p) => { p.favorite = !p.favorite }) },
     { label: 'Duplicate', icon: 'copy', onClick: () => duplicatePage(id) },
     { label: 'Export as Markdown', icon: 'download', onClick: () => exportPageMarkdown(id) },
-    { label: 'Move to…', icon: 'folder', onClick: () => setOverlay('movePage', { pageId: id }) },
-    { label: 'Move to top level', icon: 'left', onClick: () => movePage(id, null, useApp.getState().data.rootOrder.length), disabled: !page.parentId },
+    { label: 'Move to…', disabled: !!page.locked, icon: 'folder', onClick: () => setOverlay('movePage', { pageId: id }) },
+    { label: 'Move to top level', icon: 'left', onClick: () => movePage(id, null, useApp.getState().data.rootOrder.length), disabled: !!page.locked || !page.parentId },
     { divider: true, label: '' },
-    { label: 'Move to trash', icon: 'trash', danger: true, onClick: () => trashPage(id) }
+    { label: 'Move to trash', disabled: !!page.locked, icon: 'trash', danger: true, onClick: () => trashPage(id) }
   ]
 
   return (
@@ -85,7 +85,7 @@ function PageRow({ id, depth, pinned = false }: { id: string; depth: number; pin
       <div
         className={`tree-row ${menu ? 'menu-open' : ''} ${pinned ? 'fav' : ''} ${current === id ? 'active' : ''} ${drop ? 'drop-' + drop : ''}`}
         style={{ paddingLeft: 8 + depth * 14 }}
-        draggable={!renaming && !pinned}
+        draggable={!renaming && !pinned && !page.locked}
         onDragStart={(e) => { dragId = id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id) }}
         onDragEnd={() => { dragId = null; setDrop(null) }}
         onDragOver={onDragOver}
@@ -94,7 +94,7 @@ function PageRow({ id, depth, pinned = false }: { id: string; depth: number; pin
         onClick={activate}
         onMouseDown={(e) => { if (e.button === 1) e.preventDefault() }}
         onAuxClick={(e) => { if (e.button === 1) openFromClick(id, e) }}
-        onDoubleClick={() => setRenaming(true)}
+        onDoubleClick={() => { if (!page.locked) setRenaming(true) }}
         onContextMenu={(e) => { e.preventDefault(); showMenu() }}
         ref={rowRef}
         onKeyDown={e => {
@@ -107,7 +107,7 @@ function PageRow({ id, depth, pinned = false }: { id: string; depth: number; pin
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault()
             activate(e)
-          } else if (e.key === 'F2') {
+          } else if (e.key === 'F2' && !page.locked) {
             e.preventDefault()
             setRenaming(true)
           } else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
@@ -159,7 +159,7 @@ function PageRow({ id, depth, pinned = false }: { id: string; depth: number; pin
         )}
         <span className="tree-actions">
           <button title="More" onClick={(e) => { e.stopPropagation(); showMenu(e.detail === 0) }} aria-expanded={!!menu}><Icon name="more" size={14} stroke={2.4} /></button>
-          <button title="Add subpage" onClick={(e) => { e.stopPropagation(); setOverlay('newPage', { parentId: id }) }}><Icon name="plus" size={14} stroke={2} /></button>
+          <button disabled={page.locked} title="Add subpage" onClick={(e) => { e.stopPropagation(); setOverlay('newPage', { parentId: id }) }}><Icon name="plus" size={14} stroke={2} /></button>
         </span>
       </div>
       {menu && <Popover anchor={menu} className="sidebar-popover sidebar-context-menu"

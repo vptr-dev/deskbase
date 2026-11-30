@@ -1,3 +1,6 @@
+import { useContext } from 'react'
+import { LayoutViewContext } from '../components/ModeSwitch'
+import { useDropHighlight } from '../components/ui'
 import { confirmAction } from '../lib/confirmation'
 import { useMemo, useRef, useState } from 'react'
 import { act, getData, openPage, useData } from '../store'
@@ -185,7 +188,7 @@ function PropView({ prop, v }: { prop: DbProp; v: any }): JSX.Element | null {
 
 // ---------- property header menu ----------
 /** Write a formula with the result for the first row shown as you type. */
-function FormulaEditor({ dbId, prop, anchor, onClose }: { dbId: string; prop: DbProp; anchor: HTMLElement; onClose: () => void }): JSX.Element {
+function FormulaEditor({ dbId, prop, anchor, onClose }: { dbId: string; prop: DbProp; anchor: HTMLElement | { x: number; y: number }; onClose: () => void }): JSX.Element {
   const db = useData((d) => d.pages[dbId]?.db)
   const sample = useData((d) => rowsOf(d, dbId)[0])
   const [src, setSrc] = useState(prop.formula ?? '')
@@ -224,9 +227,9 @@ function FormulaEditor({ dbId, prop, anchor, onClose }: { dbId: string; prop: Db
 }
 
 function PropHeader({ dbId, view, prop }: { dbId: string; view: DbView; prop: DbProp }): JSX.Element {
-  const [el, setEl] = useState<HTMLElement | null>(null)
+  const [el, setEl] = useState<HTMLElement | { x: number; y: number } | null>(null)
   const [rename, setRename] = useState(false)
-  const [formulaEl, setFormulaEl] = useState<HTMLElement | null>(null)
+  const [formulaEl, setFormulaEl] = useState<HTMLElement | { x: number; y: number } | null>(null)
   const pages = useData((d) => d.pages)
   const db = pages[dbId]?.db
   const dbs = Object.values(pages).filter((x) => x.type === 'database' && !x.deletedAt)
@@ -249,6 +252,15 @@ function PropHeader({ dbId, view, prop }: { dbId: string; view: DbView; prop: Db
   ] : []
   const items: MenuItem[] = [
     { label: 'Rename', icon: 'edit', onClick: () => setRename(true) },
+    ...([-1, 1] as const).map(direction => ({
+      label: direction < 0 ? 'Move property left' : 'Move property right',
+      disabled: db ? !db.props[db.props.findIndex(item => item.id === prop.id) + direction] : true,
+      onClick: () => updateDb(dbId, schema => {
+        const index = schema.props.findIndex(item => item.id === prop.id)
+        const other = index + direction
+        if (index >= 0 && schema.props[other]) [schema.props[index], schema.props[other]] = [schema.props[other], schema.props[index]]
+      })
+    })),
     ...PROP_TYPES.map((t) => ({ label: `Type: ${t.name}`, checked: prop.type === t.type, onClick: () => updateDb(dbId, (db) => {
       const p = db.props.find((x) => x.id === prop.id)
       if (!p || p.type === t.type) return
@@ -267,7 +279,10 @@ function PropHeader({ dbId, view, prop }: { dbId: string; view: DbView; prop: Db
     { label: 'Delete property', icon: 'trash', danger: true, onClick: () => deleteProp(dbId, prop.id) }
   ]
   return (
-    <div className="db-th" style={{ width: view.widths?.[prop.id] ?? 170 }}>
+    <div className="db-th" style={{ width: view.widths?.[prop.id] ?? 170 }} onContextMenu={e => {
+      e.preventDefault(); e.stopPropagation()
+      setEl({ x: e.clientX, y: e.clientY })
+    }}>
       {rename ? (
         <input className="db-input strong" autoFocus defaultValue={prop.name} onBlur={(e) => { const n = e.target.value.trim(); if (n) updateDb(dbId, (db) => { const p = db.props.find((x) => x.id === prop.id); if (p) p.name = n }); setRename(false) }} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') (e.target as HTMLInputElement).blur() }} />
       ) : (
@@ -300,31 +315,38 @@ function ColResizer({ dbId, view, colId }: { dbId: string; view: DbView; colId: 
   return <span className="db-resizer" onMouseDown={start} />
 }
 
-function AddPropButton({ dbId }: { dbId: string }): JSX.Element {
-  const [el, setEl] = useState<HTMLElement | null>(null)
-  return (
-    <>
-      <button className="db-th db-add-col" title="Add a property" onClick={(e) => setEl(e.currentTarget)}><Icon name="plus" size={14} /></button>
-      {el && <Popover anchor={el} align="end" onClose={() => setEl(null)}><Menu items={PROP_TYPES.map((t) => ({ label: t.name, icon: t.icon, onClick: () => addProp(dbId, t.type) }))} onClose={() => setEl(null)} /></Popover>}
-    </>
-  )
-}
-
 // ---------- views ----------
-function TableView({ dbId, db, view, rows }: { dbId: string; db: DbSchema; view: DbView; rows: Page[] }): JSX.Element {
+function TableView({ dbId, db, view, rows, viewing }: { dbId: string; db: DbSchema; view: DbView; rows: Page[]; viewing: boolean }): JSX.Element {
   const props = db.props.filter((p) => !(view.hidden ?? []).includes(p.id))
   const [sel, setSel] = useState<string[]>([])
+  const [menu, setMenu] = useState<{ anchor: HTMLElement | { x: number; y: number }; row?: Page } | null>(null)
+  const [addingProp, setAddingProp] = useState(false)
+  const openMenu = (anchor: HTMLElement | { x: number; y: number }, row?: Page): void => { setAddingProp(false); setMenu({ anchor, row }) }
+  const context = (e: React.MouseEvent, row?: Page): void => {
+    if (e.defaultPrevented) return
+    e.preventDefault(); e.stopPropagation()
+    openMenu({ x: e.clientX, y: e.clientY }, row)
+  }
   const live = sel.filter((id) => rows.some((r) => r.id === id))
   return (
     <div className="db-table-wrap">
       <div className="db-table">
-        <div className="db-tr db-head">
-          <div className="db-th db-title-col" style={{ width: view.widths?.[TITLE] ?? 260 }}><span className="db-th-btn"><Icon name="note" size={13} />Name</span><ColResizer dbId={dbId} view={view} colId={TITLE} /></div>
-          {props.map((p) => <PropHeader key={p.id} dbId={dbId} view={view} prop={p} />)}
-          <AddPropButton dbId={dbId} />
+        <div className="db-tr db-head" onContextMenu={e => context(e)}>
+          <div className="db-th db-title-col" style={{ width: view.widths?.[TITLE] ?? 260 }}>
+            <button type="button" className="db-th-btn" title="Table options" onClick={e => openMenu(e.currentTarget)}><Icon name="note" size={13} />Name</button>
+            {!viewing && <ColResizer dbId={dbId} view={view} colId={TITLE} />}
+          </div>
+          {props.map(prop => viewing ?
+            <div key={prop.id} className="db-th" style={{ width: view.widths?.[prop.id] ?? 170 }}>
+              <span className="db-th-btn"><Icon name={propTypeInfo(prop.type).icon} size={13} />{prop.name}</span>
+            </div> : <PropHeader key={prop.id} dbId={dbId} view={view} prop={prop} />)}
         </div>
         {rows.map((r) => (
-          <div key={r.id} className={`db-tr ${live.includes(r.id) ? 'selected' : ''}`}>
+          <div key={r.id} className={`db-tr ${live.includes(r.id) ? 'selected' : ''}`} onContextMenu={e => context(e, r)} onKeyDown={e => {
+            if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return
+            e.preventDefault(); e.stopPropagation()
+            openMenu(e.target as HTMLElement, r)
+          }}>
             <div className="db-td db-title-col" style={{ width: view.widths?.[TITLE] ?? 260 }}>
               <input type="checkbox" className="db-row-check" aria-label={'Select '+(r.title || 'row')} checked={live.includes(r.id)} onChange={(e) => {
                 const next=e.target.checked ? [...live,r.id] : live.filter(x=>x!==r.id)
@@ -336,11 +358,20 @@ function TableView({ dbId, db, view, rows }: { dbId: string; db: DbSchema; view:
               <button className="db-open" onClick={() => openPage(r.id)} title="Open as page"><Icon name="expand" size={12} /> Open</button>
             </div>
             {props.map((p) => <div key={p.id} className="db-td" style={{ width: view.widths?.[p.id] ?? 170 }}><PropCell row={r} prop={p} dbId={dbId} /></div>)}
-            <div className="db-td db-add-col" />
           </div>
         ))}
-        <button className="db-new-row" onClick={() => addRow(dbId, defaultsFromFilters(view))}><Icon name="plus" size={14} /> New</button>
       </div>
+      {menu && <Popover anchor={menu.anchor} onClose={() => setMenu(null)} width={215}>
+        <Menu autoFocus onClose={() => { if (addingProp) setMenu(null) }} items={addingProp && !viewing ?
+          PROP_TYPES.map(t => ({ label: t.name, icon: t.icon, onClick: () => addProp(dbId, t.type) })) : [
+            ...(menu.row ? [
+              { label: 'Open row', icon: 'expand', onClick: () => { openPage(menu.row!.id); setMenu(null) } },
+              { label: 'Delete row', icon: 'trash', danger: true, onClick: () => { deleteRows([menu.row!.id]); setMenu(null) } }
+            ] : []),
+            { label: 'Add row', icon: 'plus', onClick: () => { addRow(dbId, defaultsFromFilters(view)); setMenu(null) } },
+            ...(viewing ? [] : [{ label: 'Add property…', icon: 'plus', onClick: () => setAddingProp(true) }])
+          ]} />
+      </Popover>}
       {live.length > 0 && (
         <div className="bulk-bar glass-strong">
           <span className="bulk-count">{live.length} selected</span>
@@ -381,7 +412,7 @@ function Card({ row, db, view, dbId, draggable }: { row: Page; db: DbSchema; vie
 
 function BoardView({ dbId, db, view, rows }: { dbId: string; db: DbSchema; view: DbView; rows: Page[] }): JSX.Element {
   const group = db.props.find((p) => p.id === view.groupBy && (p.type === 'select' || p.type === 'status'))
-  const [over, setOver] = useState<string | null>(null)
+  const [over, setOver] = useDropHighlight<string>()
   if (!group) return <div className="muted pad">Pick a Select or Status property to group by.</div>
   const cols = [...(group.options ?? []).map((o) => ({ id: o.id, name: o.name, color: o.color })), { id: '', name: 'No ' + group.name, color: '#8e8e93' }]
   return (
@@ -391,7 +422,7 @@ function BoardView({ dbId, db, view, rows }: { dbId: string; db: DbSchema; view:
         if (!c.id && !items.length) return null
         return (
           <div key={c.id || 'none'} className={`db-col ${over === c.id ? 'over' : ''}`}
-            onDragOver={(e) => { e.preventDefault(); setOver(c.id) }} onDragLeave={() => setOver(null)}
+            onDragOver={(e) => { if (!e.dataTransfer.types.includes('text/row')) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setOver(c.id) }} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(null) }}
             onDrop={(e) => { e.preventDefault(); setOver(null); const id = e.dataTransfer.getData('text/row'); if (id) setRowProp(id, group.id, c.id || null) }}>
             <div className="db-col-head"><Chip name={c.name} color={c.color} /><span className="muted small">{items.length}</span></div>
             {items.map((r) => <Card key={r.id} row={r} db={db} view={view} dbId={dbId} draggable />)}
@@ -673,10 +704,11 @@ function ToolbarPop({ icon, label, active, children }: { icon: string; label: st
 
 // ---------- the database ----------
 /** A database with its views. Used as a page and inside dashboard widgets. */
-export function DatabaseView({ dbId, viewId, embedded }: { dbId: string; viewId?: string; embedded?: boolean }): JSX.Element {
+export function DatabaseView({ dbId, viewId, embedded, layoutReadOnly }: { dbId: string; viewId?: string; embedded?: boolean; layoutReadOnly?: boolean }): JSX.Element {
   const page = useData((d) => d.pages[dbId])
   const all = useData((d) => d.pages)
   const rows = useMemo(() => Object.values(all).filter((p) => p.rowOf === dbId && !p.deletedAt && !p.template).sort((a, b) => (a.rowOrder ?? a.createdAt) - (b.rowOrder ?? b.createdAt)), [all, dbId])
+  const parentViewing = useContext(LayoutViewContext)
   const [q, setQ] = useState('')
   const [viewEl, setViewEl] = useState<{ el: HTMLElement; id: string } | null>(null)
   const [addEl, setAddEl] = useState<HTMLElement | null>(null)
@@ -721,9 +753,10 @@ export function DatabaseView({ dbId, viewId, embedded }: { dbId: string; viewId?
   )
   const groupable = db.props.filter((p) => p.type === 'select' || p.type === 'status')
   const dates = db.props.filter((p) => p.type === 'date')
+  const viewing = parentViewing || layoutReadOnly || !!page.locked
   const appearance = view.appearance ?? {}
   const setAppearance = (patch: NonNullable<DbView['appearance']>): void => {
-    if (!page.locked) updateView(dbId, view.id, next => { next.appearance = { ...next.appearance, ...patch } })
+    if (!viewing) updateView(dbId, view.id, next => { next.appearance = { ...next.appearance, ...patch } })
   }
   return (
     <div className={'db' + (embedded ? ' embedded' : '') + (appearance.stripe ? ' db-striped' : '')}
@@ -733,24 +766,24 @@ export function DatabaseView({ dbId, viewId, embedded }: { dbId: string; viewId?
         {!viewId && (
           <div className="db-tabs">
             {compactTabs ? <>
-              {renaming.current === view.id ? renameField(view) : <SourceSelect label="Database view" value={view.id}
+              {!viewing && renaming.current === view.id ? renameField(view) : <SourceSelect label="Database view" value={view.id}
                 onChange={setActive} options={db.views.map(item => ({
                   value: item.id, label: item.name, detail: VIEW_TYPES.find(type => type.type === item.type)?.name
                 }))} />}
-              <button className="icon-btn" title="Current view options" aria-label="Current view options"
-                onClick={e => setViewEl({ el: e.currentTarget, id: view.id })}><Icon name="more" size={14} /></button>
-            </> : db.views.map(v => renaming.current === v.id ? renameField(v) :
+              {!viewing && <button className="icon-btn" title="Current view options" aria-label="Current view options"
+                onClick={e => setViewEl({ el: e.currentTarget, id: view.id })}><Icon name="more" size={14} /></button>}
+            </> : db.views.map(v => !viewing && renaming.current === v.id ? renameField(v) :
               <button key={v.id} aria-pressed={v.id === view.id} className={'db-tab' + (v.id === view.id ? ' active' : '')}
-                onClick={e => { if (v.id === view.id) setViewEl({ el: e.currentTarget, id: v.id }); else setActive(v.id) }}>
+                onClick={e => { if (v.id === view.id && !viewing) setViewEl({ el: e.currentTarget, id: v.id }); else setActive(v.id) }}>
                 <Icon name={VIEW_TYPES.find(t => t.type === v.type)?.icon ?? 'table'} size={13} />{v.name}
               </button>
             )}
-            <button className="icon-btn" title="Add a view" onClick={(e) => setAddEl(e.currentTarget)}><Icon name="plus" size={14} /></button>
+            {!viewing && <button className="icon-btn" title="Add a view" onClick={(e) => setAddEl(e.currentTarget)}><Icon name="plus" size={14} /></button>}
           </div>
         )}
         <div className="spacer" />
         {!embedded && <div className="search-mini"><Icon name="search" size={13} /><input placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} /></div>}
-        {!page.locked && <ToolbarPop icon="palette" label="Database appearance">
+        {!viewing && <ToolbarPop icon="palette" label="Database appearance">
           <div className="db-appearance-fields">
             <label>Corner roundness <input type="range" min={0} max={32} value={appearance.corners ?? 16}
               onChange={e => setAppearance({ corners: Number(e.target.value) })} /></label>
@@ -768,6 +801,7 @@ export function DatabaseView({ dbId, viewId, embedded }: { dbId: string; viewId?
             })}>Reset style</Button>
           </div>
         </ToolbarPop>}
+        {!viewing && <>
         <ToolbarPop icon="filter" label={(view.filters ?? []).length ? `Filter ${(view.filters ?? []).length}` : 'Filter'} active={!!(view.filters ?? []).length}><FilterEditor dbId={dbId} db={db} view={view} /></ToolbarPop>
         <ToolbarPop icon="sort" label="Sort" active={!!view.sort}>
           <div className="row gap-xs">
@@ -803,12 +837,13 @@ export function DatabaseView({ dbId, viewId, embedded }: { dbId: string; viewId?
         </>}
         {view.type === 'chart' && <ToolbarPop icon="chart-pie" label="Chart"><ChartSettings dbId={dbId} db={db} view={view} /></ToolbarPop>}
         <ToolbarPop icon="eye" label="Properties"><PropsEditor dbId={dbId} db={db} view={view} /></ToolbarPop>
+        </>}
         <span className="split-btn">
           <Button small kind="primary" icon="plus" onClick={() => { const id = addRow(dbId, defaultsFromFilters(view)); if (view.type !== 'table') openPage(id) }}>New</Button>
           <Button small kind="primary" icon="down" title="Templates" onClick={(e) => setTplEl(e.currentTarget as HTMLElement)} />
         </span>
       </div>
-      {view.type === 'table' && <TableView dbId={dbId} db={db} view={view} rows={shown} />}
+      {view.type === 'table' && <TableView dbId={dbId} db={db} view={view} rows={shown} viewing={viewing} />}
       {view.type === 'board' && <BoardView dbId={dbId} db={db} view={view} rows={shown} />}
       {view.type === 'gallery' && <GalleryView dbId={dbId} db={db} view={view} rows={shown} />}
       {view.type === 'list' && <ListView dbId={dbId} db={db} view={view} rows={shown} />}
@@ -819,11 +854,13 @@ export function DatabaseView({ dbId, viewId, embedded }: { dbId: string; viewId?
       {tplEl && <Popover anchor={tplEl} align="end" onClose={() => setTplEl(null)}><Menu onClose={() => setTplEl(null)} items={[
         ...templatesOf(getData(), dbId).map((t) => ({ label: t.title || 'Untitled', icon: 'file-text', onClick: () => { const id = addRowFrom(dbId, t.id, defaultsFromFilters(view)); openPage(id) } })),
         ...(templatesOf(getData(), dbId).length ? [{ divider: true, label: '' }] : []),
-        ...templatesOf(getData(), dbId).map((t) => ({ label: `Edit ${t.title || 'Untitled'}`, icon: 'edit', onClick: () => openPage(t.id) })),
-        { label: 'New template', icon: 'plus', onClick: () => openPage(addTemplate(dbId)) }
+        ...(viewing ? [] : [
+          ...templatesOf(getData(), dbId).map(t => ({ label: 'Edit ' + (t.title || 'Untitled'), icon: 'edit', onClick: () => openPage(t.id) })),
+          { label: 'New template', icon: 'plus', onClick: () => openPage(addTemplate(dbId)) }
+        ])
       ]} /></Popover>}
-      {viewEl && <Popover anchor={viewEl.el} onClose={() => setViewEl(null)}><Menu items={viewMenu(db.views.find((v) => v.id === viewEl.id) ?? view)} onClose={() => setViewEl(null)} /></Popover>}
-      {addEl && <Popover anchor={addEl} onClose={() => setAddEl(null)}><Menu items={VIEW_TYPES.filter(t => t.type !== 'list').map((t) => ({ label: t.name, icon: t.icon, onClick: () => { const nv = newView(t.type, db); updateDb(dbId, (s) => { s.views.push(nv) }); setActive(nv.id) } }))} onClose={() => setAddEl(null)} /></Popover>}
+      {viewEl && !viewing && <Popover anchor={viewEl.el} onClose={() => setViewEl(null)}><Menu items={viewMenu(db.views.find((v) => v.id === viewEl.id) ?? view)} onClose={() => setViewEl(null)} /></Popover>}
+      {addEl && !viewing && <Popover anchor={addEl} onClose={() => setAddEl(null)}><Menu items={VIEW_TYPES.filter(t => t.type !== 'list').map((t) => ({ label: t.name, icon: t.icon, onClick: () => { const nv = newView(t.type, db); updateDb(dbId, (s) => { s.views.push(nv) }); setActive(nv.id) } }))} onClose={() => setAddEl(null)} /></Popover>}
     </div>
   )
 }

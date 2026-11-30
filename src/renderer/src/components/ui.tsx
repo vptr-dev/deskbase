@@ -80,10 +80,32 @@ export function Popover({ anchor, onClose, children, align = 'start', width, cla
 
 export interface MenuItem { label: string; icon?: string; onClick?: () => void; danger?: boolean; hint?: string; heading?: boolean; divider?: boolean; checked?: boolean; disabled?: boolean }
 
-export function Menu({ items, onClose }: { items: MenuItem[]; onClose: () => void }): JSX.Element {
+/** Clear a hover target when a drag ends anywhere in this window. */
+export function useDropHighlight<T extends string>(): [T | null, React.Dispatch<React.SetStateAction<T | null>>] {
+  const [target, setTarget] = useState<T | null>(null)
+  const doc = useDoc()
+  useEffect(() => {
+    const clear = (): void => setTarget(null)
+    doc.addEventListener('dragend', clear, true)
+    doc.addEventListener('drop', clear, true)
+    doc.defaultView?.addEventListener('blur', clear)
+    return () => {
+      doc.removeEventListener('dragend', clear, true)
+      doc.removeEventListener('drop', clear, true)
+      doc.defaultView?.removeEventListener('blur', clear)
+    }
+  }, [doc])
+  return [target, setTarget]
+}
+
+export function Menu({ items, onClose, autoFocus = false }: { items: MenuItem[]; onClose: () => void; autoFocus?: boolean }): JSX.Element {
+  const root = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (autoFocus) root.current?.querySelector<HTMLButtonElement>('button:not([aria-disabled="true"])')?.focus({ preventScroll: true })
+  }, [autoFocus, items.length])
   const search=useRef({prefix:'',at:0})
   return (
-    <div className="menu" role="menu" onKeyDown={e=>{
+    <div ref={root} className="menu" role="menu" onKeyDown={e=>{
       if(e.ctrlKey || e.metaKey || e.altKey || e.nativeEvent.isComposing)return
       const rows=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button'))
       if(!rows.length)return

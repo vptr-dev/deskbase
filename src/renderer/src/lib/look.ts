@@ -75,12 +75,14 @@ export function applyLook(root: HTMLElement, s: Settings, dark: boolean, windows
   root.dataset.backdrop = s.backdrop || 'sky'
   root.dataset.motion = s.reduceMotion ? 'off' : l.motion
   root.dataset.transition = l.pageTransition
+  root.dataset.controls = l.controlStyle ?? 'simple'
   root.classList.toggle('reduce-motion', s.reduceMotion || l.motion === 'off')
   const accent = s.accent === 'windows' ? windowsAccent ?? '#0a84ff' : s.accent
   set('--windows-accent', windowsAccent ?? '#0a84ff')
   set('--accent', accent)
   set('--on-accent', readableOn(accent))
   set('--accent-ink', accentInk(accent, dark))
+  set('--on-accent-ink', readableOn(accentInk(accent, dark)))
   set('--fs', s.fontSize + 'px')
   set('--sidebar-w', s.sidebarWidth + 'px')
   set('--glass', String(s.glassStrength / 100))

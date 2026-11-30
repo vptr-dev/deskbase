@@ -1,3 +1,4 @@
+import { LayoutViewContext, ModeSwitch } from './components/ModeSwitch'
 import { TrashPage } from './pages/TrashPage'
 import { applyActions } from './lib/assistant'
 import { RoutinePromptDialog, useTimerRoutines } from './components/ButtonActions'
@@ -19,7 +20,7 @@ import { IconPicker, IconPickerButton, MenuButton, Modal, Popover, Button } from
 import { CommandPalette, NewPageDialog, QuickAddDialog, ShortcutsDialog } from './components/Overlays'
 import { AppMenu } from './components/AppMenu'
 import { ToolBody } from './pages/ToolBody'
-import { DocPage, BlockEditor } from './pages/DocPage'
+import { DocPage, BlockEditor, QuickPageNote } from './pages/DocPage'
 import { FocusMini, focusActions } from './pages/FocusPage'
 import { RowProps } from './pages/DatabasePage'
 import { DesktopPage } from './pages/DesktopPage'
@@ -36,7 +37,7 @@ import { loadFeed, startConnections, useFeeds, useMedia } from './lib/connection
 import { fireReminders, workspaceQuiet } from './lib/reminders'
 import { ConnectionsPage } from './pages/ConnectionsPage'
 import { isDesktop } from './lib/api'
-import { applyCustomCss, applyLook } from './lib/look'
+import { accentInk, applyCustomCss, applyLook, readableOn } from './lib/look'
 import { addDeskSet, addDesktopWidget, addSpace, runCommand, startDesktop, switchSpace } from './lib/desktop'
 import { watchHistory } from './lib/history'
 import { WindowControls } from './components/WindowControls'
@@ -138,29 +139,17 @@ function PageCover({ page }: { page: Page }): JSX.Element | null {
   )
 }
 
-const randomCover = (): string => COVERS[Math.floor(Math.random() * COVERS.length)]
-
-/** Icon and cover are optional: a page without them shows these buttons while hovering its top. */
-function PageAdds({ page }: { page: Page }): JSX.Element | null {
-  const [el, setEl] = useState<HTMLElement | null>(null)
-  if (page.locked || (page.icon && page.cover)) return null
-  return (
-    <div className="page-adds">
-      {!page.icon && <button className="page-add" onClick={(e) => setEl(e.currentTarget)}><Icon name="smile" size={14} /> Add icon</button>}
-      {!page.cover && <button className="page-add" onClick={() => updatePage(page.id, (p) => { p.cover = randomCover() })}><Icon name="image" size={14} /> Add cover</button>}
-      {el && (
-        <Popover anchor={el} onClose={() => setEl(null)} width={340}>
-          <IconPicker color={page.iconColor} onColor={(c) => updatePage(page.id, (p) => { p.iconColor = c || undefined })} onPick={(n) => { updatePage(page.id, (p) => { p.icon = n }); setEl(null) }} />
-        </Popover>
-      )}
-    </div>
-  )
-}
-
 function PageView({ id }: { id: string }): JSX.Element | null {
   const page = useData((d) => d.pages[id])
   const named = useData(d => !!d.pages[id] && !!titledSource(d.pages, d.pages[id]))
   const [draftTitle, setDraftTitle] = useState<string | null>(null)
+  const [dark, setDark] = useState(() => document.documentElement.dataset.theme === "dark")
+  useEffect(() => {
+    const root = document.documentElement
+    const observer = new MutationObserver(() => setDark(root.dataset.theme === "dark"))
+    observer.observe(root, { attributes: true, attributeFilter: ["data-theme"] })
+    return () => observer.disconnect()
+  }, [])
   const titleRef = useRef<HTMLInputElement>(null)
   const titleWas = useRef<string | null>(null)
   useEffect(() => {
@@ -170,12 +159,12 @@ function PageView({ id }: { id: string }): JSX.Element | null {
   const info = typeInfo(page.type)
   const showNotes = page.type !== 'doc' && page.view?.notes
   return (
-    <div style={page.accent ? { "--accent":page.accent, "--accent-ink":page.accent } as React.CSSProperties : undefined} className={`page ${page.fullWidth || ['calendar', 'board', 'project', 'database', 'dashboard'].includes(page.type) ? 'full' : ''} page-${page.type} ${page.cover ? 'page-has-cover' : ''}`}>
+    <LayoutViewContext.Provider value={!!page.locked}>
+    <div style={page.accent ? { "--accent":page.accent, "--accent-ink":accentInk(page.accent, dark), "--on-accent":readableOn(page.accent), "--on-accent-ink":readableOn(accentInk(page.accent, dark)) } as React.CSSProperties : undefined} className={`page ${page.fullWidth || ['calendar', 'board', 'project', 'database', 'dashboard'].includes(page.type) ? 'full' : ''} page-${page.type} ${page.cover ? 'page-has-cover' : ''}`}>
       <PageCover page={page} />
       <div className="page-top">
-      <PageAdds page={page} />
       <div className="page-header">
-        {page.icon && <IconPickerButton size="lg" value={page.icon} placeholder={info.icon} color={page.iconColor} onColor={(c) => updatePage(id, (p) => { p.iconColor = c || undefined })} onChange={(icon) => updatePage(id, (p) => { p.icon = icon })} />}
+        {page.icon && (page.locked ? <Glyph value={page.icon} size={42} color={page.iconColor} /> : <IconPickerButton size="lg" value={page.icon} placeholder={info.icon} color={page.iconColor} onColor={(c) => updatePage(id, (p) => { p.iconColor = c || undefined })} onChange={(icon) => updatePage(id, (p) => { p.icon = icon })} />)}
         <input
           ref={titleRef}
           id={`title-${id}`}
@@ -192,7 +181,7 @@ function PageView({ id }: { id: string }): JSX.Element | null {
             else if (was !== null && was !== e.currentTarget.value) renameLinks(was || 'Untitled', e.currentTarget.value || 'Untitled')
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && (named || page.type === 'doc')) {
+            if (!page.locked && e.key === 'Enter' && (named || page.type === 'doc')) {
               e.preventDefault()
               e.currentTarget.blur()
               if (page.type === 'doc') document.querySelector<HTMLTextAreaElement>('.blocks textarea')?.focus()
@@ -203,10 +192,14 @@ function PageView({ id }: { id: string }): JSX.Element | null {
       </div>
       {page.rowOf && <RowProps rowId={page.id} />}
       <SubpageList page={page} />
-      {showNotes && <div className="page-notes glass"><BlockEditor pageId={id} locked={page.locked} /></div>}
+      {showNotes && <div className="page-notes glass">
+        <BlockEditor pageId={id} locked={page.locked} />
+        {page.locked && <QuickPageNote pageId={id} />}
+      </div>}
       {page.type === 'doc' ? <DocPage pageId={page.id} /> : <ToolBody page={page} />}
       {page.type !== 'dashboard' && <Backlinks pageId={id} />}
     </div>
+    </LayoutViewContext.Provider>
   )
 }
 
@@ -430,6 +423,7 @@ export function App(): JSX.Element {
 
 
 function MainApp(): JSX.Element {
+  const [pageArt, setPageArt] = useState<{ id: string; kind: 'cover' | 'icon' } | null>(null)
   const ready = useApp((s) => s.ready)
   const current = useApp((s) => s.current)
   const activeTab = useTabs(s => s.active)
@@ -479,10 +473,12 @@ function MainApp(): JSX.Element {
             <span className="no-drag">
               <MenuButton key={page.id} align="start" popoverClass="sidebar-popover" title="Page settings" icon="sliders-horizontal" items={[
                 { label: page.favorite ? 'Unpin page' : 'Pin page', icon: 'star', onClick: () => updatePage(page.id, (p) => { p.favorite = !p.favorite }) },
-                { label: page.cover ? 'Remove cover' : 'Add cover', icon: 'grid', onClick: () => updatePage(page.id, (p) => { p.cover = p.cover ? null : randomCover() }) },
+                ...(!page.locked ? [
+                { label: page.cover ? 'Change cover' : 'Add cover', icon: 'image', disabled: page.locked, onClick: () => setPageArt({ id: page.id, kind: 'cover' }) },
+                ...(page.cover ? [{ label: 'Remove cover', icon: 'x', disabled: page.locked, onClick: () => updatePage(page.id, p => { p.cover = null }) }] : []),
+                { label: page.icon ? 'Change icon' : 'Add icon', icon: 'smile', disabled: page.locked, onClick: () => setPageArt({ id: page.id, kind: 'icon' }) },
                 ...(page.type === 'doc' ? [{ label: 'Show word count', checked: page.view?.wordCount !== false, onClick: () => updatePage(page.id, p => { (p.view ??= {}).wordCount = p.view?.wordCount === false }) }] : []),
                 { label: 'Full width', checked: !!page.fullWidth, onClick: () => updatePage(page.id, (p) => { p.fullWidth = !p.fullWidth }) },
-                { label: 'Lock page', checked: !!page.locked, onClick: () => updatePage(page.id, (p) => { p.locked = !p.locked }) },
                 { label: page.rowOf ? 'Template for new rows' : 'Use as a template', checked: !!page.template, onClick: () => updatePage(page.id, (p) => { p.template = !p.template || undefined }) },
                 ...(page.type !== 'doc' ? [{ label: 'Show notes area', checked: !!page.view?.notes, onClick: () => updatePage(page.id, (p) => { p.view = { ...(p.view ?? {}), notes: !p.view?.notes } }) }] : []),
                 { divider: true, label: '' },
@@ -492,6 +488,7 @@ function MainApp(): JSX.Element {
                 { label: 'Move to…', icon: 'folder', onClick: () => setOverlay('movePage', { pageId: page.id }) },
                 { label: 'Page accent', icon: 'palette', onClick: () => {const input=document.createElement('input'); input.type='color'; input.value=page.accent||'#6488cc'; input.onchange=()=>updatePage(page.id,p=>{p.accent=input.value}); input.click()} },
                 ...(page.accent?[{ label:'Reset page accent',onClick:()=>updatePage(page.id,p=>{delete p.accent}) }]:[]),
+                ] : []),
                 { label: 'Print or save PDF', icon: 'download', onClick: () => window.print() },
                 { label: 'Export as Markdown', icon: 'download', onClick: () => exportPageMarkdown(page.id) },
                 {label:page.view?.reviewedAt?'Reviewed '+new Date(page.view.reviewedAt).toLocaleDateString()+' · Mark reviewed today':'Mark page reviewed today',icon:'check',onClick:()=>updatePage(page.id,p=>{p.view={...p.view,reviewedAt:Date.now()}})},
@@ -501,7 +498,7 @@ function MainApp(): JSX.Element {
                 ...(isDesktop && page.type === 'doc' ? [{ label: 'Show on desktop', icon: 'monitor', onClick: () => { addDesktopWidget(page.blocks.some((b) => b.type === 'todo') ? 'checklist' : 'pageview', { config: { pageId: page.id, hideChecked: true }, w: 340, h: 420 }) } }] : []),
                 { divider: true, label: '' },
                 { label: `Edited ${new Date(page.updatedAt).toLocaleString()}`, disabled: true },
-                { label: 'Move to trash', icon: 'trash', danger: true, onClick: () => trashPage(page.id) }
+                ...(!page.locked ? [{ label: 'Move to trash', icon: 'trash', danger: true, onClick: () => trashPage(page.id) }] : [])
               ]} />
             </span>
           )} />
@@ -515,6 +512,13 @@ function MainApp(): JSX.Element {
           <div className="spacer" />
           <FocusMini />
           <SaveIndicator />
+          {page && !view && <ModeSwitch scope="Page" editing={!page.locked} onChange={editing => {
+            setPageArt(null)
+            act(d => {
+              const target = d.pages[page.id]
+              if (target && !target.deletedAt && !!target.locked === editing) target.locked = !editing
+            }, { history: false })
+          }} />}
           <button className="icon-btn no-drag" title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={undo}><Icon name="undo" size={15} /></button>
           <button className="icon-btn no-drag" title="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo}><Icon name="redo" size={15} /></button>
           <button className={`icon-btn no-drag ${assistantOpen ? 'accent' : ''}`} title="Assistant (Ctrl+J)" onClick={toggleAssistant}><Icon name="sparkle" size={15} /></button>
@@ -545,6 +549,12 @@ function MainApp(): JSX.Element {
       {overlay === 'quickAdd' && <QuickAddDialog />}
       {overlay === 'values' && <ValuesDialog />}
       {overlay === 'history' && <HistoryDialog />}
+      {pageArt && page && page.id === pageArt.id && <Modal title={pageArt.kind === 'icon' ? 'Page icon' : 'Page cover'} width={380} onClose={() => setPageArt(null)}>
+        <div className="modal-body">{pageArt.kind === 'icon' ?
+          <IconPicker color={page.iconColor} onColor={color => updatePage(page.id, p => { p.iconColor = color || undefined })} onPick={icon => { updatePage(page.id, p => { p.icon = icon }); setPageArt(null) }} /> :
+          <CoverPicker value={page.cover} onPick={cover => { updatePage(page.id, p => { p.cover = cover }); setPageArt(null) }} />}
+        </div>
+      </Modal>}
       <ConfirmationDialog />
       <Toasts />
       <Confetti />

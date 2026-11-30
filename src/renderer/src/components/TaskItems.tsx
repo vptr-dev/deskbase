@@ -9,7 +9,7 @@ import { wouldCycle, act, addTask, deleteTask, setTaskDone, snoozeTask, updateTa
 import { ScheduleFields, firstScheduledDate } from './ScheduleFields'
 import type { CustomRepeat, Subtask, Task } from '../types'
 import { formatTime, friendlyDay, snoozeOptions, today, uid } from '../lib/util'
-import { AutoText, Button, Checkbox, OptionalColor, Menu, type MenuItem, Popover, Segmented, useDoc } from './ui'
+import { PreferenceGroup, AutoText, Button, Checkbox, OptionalColor, Menu, type MenuItem, Popover, Segmented, useDoc } from './ui'
 import { Icon } from './Icon'
 
 export const PRIORITY = [
@@ -20,27 +20,28 @@ export const PRIORITY = [
 ] as const
 
 export function QuickAdd({ pageId, initialTitle, submitButton, resolvePage, defaults = {}, placeholder = 'Add a task', autoFocus, onAdded, onEscape, schedulePicker }: { initialTitle?: string; submitButton?: boolean; resolvePage?: () => string; schedulePicker?: boolean; pageId: string; defaults?: Partial<Task>; placeholder?: string; autoFocus?: boolean; onAdded?: (id: string) => void; onEscape?: () => void }): JSX.Element {
-  const [expanded,setExpanded]=useState(!!autoFocus||!!initialTitle||!!submitButton),[due,setDue]=useState(''),[time,setTime]=useState(''),[priority,setPriority]=useState('')
+  const [expanded,setExpanded]=useState(!!autoFocus||!!initialTitle||!!submitButton),[due,setDue]=useState<string>(),[time,setTime]=useState(''),[priority,setPriority]=useState('')
   const [showOptions, setShowOptions] = useState(false)
   const scheduleId = useId()
   const [v, setV] = useState(initialTitle ?? '')
   const weekStart = useData(d => d.settings.weekStart)
   const [schedule, setSchedule] = useState<CustomRepeat | null>(null)
   const first = schedule ? firstScheduledDate(schedule) : null
-  const parsed = useMemo(() => (v.trim() ? parseQuickAdd(v, weekStart, defaults.due, !schedule) : null), [v, weekStart, defaults.due, schedule])
+  const parsed = useMemo(() => (v.trim() ? parseQuickAdd(v, weekStart, due || defaults.due, !schedule) : null), [v, weekStart, due, defaults.due, schedule])
+  const chosenDue = due ?? parsed?.due ?? defaults.due ?? ''
   const submit = (): void => {
     if (!parsed?.title || (schedule && !first)) return
     const id = addTask(resolvePage?.() ?? pageId, {
       ...defaults,
       title: parsed.title,
-      due: first ?? (due || parsed.due || defaults.due || null),
+      due: first ?? (chosenDue || (parsed.repeat ? parsed.due ?? null : null)),
       time: time||parsed.time||null,
       priority: priority ? Number(priority) as Task['priority'] : parsed.priority ?? defaults.priority ?? 0,
-      tags: [...(defaults.tags ?? []), ...parsed.tags],
+      tags: [...new Set([...(defaults.tags ?? []), ...parsed.tags])],
       repeat: schedule ?? parsed.repeat ?? defaults.repeat ?? 'none',
       difficulty: defaults.difficulty ?? 'easy'
     })
-    setV('');setDue('');setTime('');setPriority('');if(!submitButton&&!autoFocus)setExpanded(false)
+    setV('');setDue(undefined);setTime('');setPriority('');if(!submitButton&&!autoFocus)setExpanded(false)
     setSchedule(null)
     setShowOptions(false)
     onAdded?.(id)
@@ -64,10 +65,17 @@ export function QuickAdd({ pageId, initialTitle, submitButton, resolvePage, defa
       {!submitButton && !autoFocus && <button type="button" className="icon-btn" title="Collapse quick add" aria-label="Collapse quick add" onClick={() => setExpanded(false)}><Icon name="x" size={14} /></button>}
     </div>
     {showOptions && <div className="panel-repeat">
-    <div className="row wrap gap-sm"><label>Due<input className="input input-sm" type="date" value={due||defaults.due||''} onChange={e=>setDue(e.target.value)} disabled={!!schedule}/></label><label>Time<input className="input input-sm" type="time" value={time} onChange={e=>setTime(e.target.value)}/></label><label>Priority<select className="input input-sm" value={priority} onChange={e=>setPriority(e.target.value)}><option value="">Default</option>{PRIORITY.map(p=><option key={p.v} value={p.v}>{p.label}</option>)}</select></label><Button small icon="repeat" onClick={() => {
-      const start = due || parsed?.due || defaults.due || today()
-      setSchedule(schedule ? null : { unit: 'week', interval: 1, start, days: [new Date(start + 'T12:00:00').getDay()], weekStart })
-    }}>{schedule ? 'Remove recurrence' : 'Repeat schedule'}</Button></div>
+    <div className="schedule-columns">
+      <label>Due date<input className="input input-sm" type="date" value={chosenDue} onChange={event => setDue(event.target.value)} disabled={!!schedule} /></label>
+      <label>Time<input className="input input-sm" type="time" value={time} onChange={event => setTime(event.target.value)} /></label>
+      <label>Priority<select className="input input-sm" value={priority} onChange={event => setPriority(event.target.value)}>
+        <option value="">Default</option>{PRIORITY.map(p => <option key={p.v} value={p.v}>{p.label}</option>)}
+      </select></label>
+      <label className="setting-check"><input type="checkbox" checked={!!schedule} onChange={event => {
+        const start = chosenDue || today()
+        setSchedule(event.target.checked ? { unit: 'week', interval: 1, start, days: [new Date(start + 'T12:00:00').getDay()], weekStart } : null)
+      }} /> Repeat this task</label>
+    </div>
     {schedule && <><ScheduleFields taskLimit id={scheduleId} draft={schedule} onChange={setSchedule} />
       <Button small kind="primary" disabled={!first || !parsed?.title} onClick={submit}>Add repeating task</Button></>}
     </div>}</>
@@ -171,21 +179,21 @@ export function TaskDetail({ id, onClose }: { id: string; onClose: () => void })
         <Button kind="ghost" small icon="x" title="Close" onClick={onClose} />
       </div>
       <div className="drawer-body">
-        <details className="task-detail-settings">
-          <summary><Icon name="settings" size={14} /> Task settings</summary>
+        <PreferenceGroup label="Scheduling">
         <div className="field-grid">
-          <label>Due</label>
+          <label htmlFor={`due-${id}`}>Due date</label>
           <div className="row gap-sm wrap">
-            <input id={`due-${id}`} type="date" className="input input-sm" value={task.due ?? ''} onChange={(e) => set((t) => { t.due = e.target.value || null })} />
-            <input id={`time-${id}`} type="time" className="input input-sm" value={task.time ?? ''} onChange={(e) => set((t) => { t.time = e.target.value || null })} />
-            {task.due && <Button small kind="ghost" icon="x" title="Clear date" onClick={() => set((t) => { t.due = null; t.time = null })} />}
+            <input id={`due-${id}`} aria-label="Due date" type="date" className="input input-sm" value={task.due ?? ''} onChange={e => set(t => { t.due = e.target.value || null })} />
+            <input id={`time-${id}`} aria-label="Due time" type="time" className="input input-sm" value={task.time ?? ''} onChange={e => set(t => { t.time = e.target.value || null })} />
+            {task.due && <Button small kind="ghost" icon="x" title="Clear date" onClick={() => set(t => { t.due = null; t.time = null })} />}
           </div>
-          {!task.done && <>
-            <label>Snooze</label>
-            <TaskSnooze key={id} task={task} />
-          </>}
-          <label htmlFor={`repeat-${id}`}>Repeat</label>
-          <TaskRepeatEditor key={id} task={task} />
+          {!task.done && <><label>Snooze</label><TaskSnooze key={id} task={task} /></>}
+          <label>Reminder</label><TaskReminder key={id} task={task} />
+        </div>
+        </PreferenceGroup>
+        <div className="task-repeat-section"><TaskRepeatEditor key={id} task={task} /></div>
+        <PreferenceGroup label="Task details">
+        <div className="field-grid">
           <label>Text color</label>
           <OptionalColor label="Task text color" value={task.textColor} onChange={color => set(t => { t.textColor = color }, 'task-text:' + id)} />
           <label>Icon color</label>
@@ -207,8 +215,6 @@ export function TaskDetail({ id, onClose }: { id: string; onClose: () => void })
             <input id={`est-${id}`} type="number" min={0} step={5} className="input input-sm w-80" value={task.estimate ?? ''} onChange={(e) => set((t) => { t.estimate = e.target.value ? Number(e.target.value) : null })} />
             <span className="muted">minutes</span>
           </div>
-          <label>Reminder</label>
-          <TaskReminder key={id} task={task} />
           <label>Tags</label>
           <div className="tags-edit">
             {task.tags.map((t) => <span key={t} className="chip">#{t}<button onClick={() => set((x) => { x.tags = x.tags.filter((y) => y !== t) })}><Icon name="x" size={10} /></button></span>)}
@@ -233,7 +239,7 @@ export function TaskDetail({ id, onClose }: { id: string; onClose: () => void })
           </select>
         </div>
 
-        </details>
+        </PreferenceGroup>
 
         <div className="drawer-section">
           <div className="section-label">Subtasks</div>

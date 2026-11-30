@@ -3,11 +3,12 @@ import { newPage } from './defaults'
 import { uid } from './util'
 
 const registers = {
+  'Activity log': ['Date', 'Outcome', 'Next step'],
   'Shot list': ['Location', 'Framing', 'Props'],
   'Game asset register': ['Asset type', 'Source file', 'Concept art'],
   'Scene board': ['Character', 'Location', 'Point of view']
 } as const
-export const creativeNames = [...Object.keys(registers), 'Reference sheet', 'Sketch practice', 'Draft comparison', 'Experiments', 'Voice ideas'] as const
+export const creativeNames = [...Object.keys(registers).filter(name => name === 'Activity log'), 'Reference sheet', 'Sketch practice', 'Draft comparison', 'Voice ideas'] as const
 
 export function creativeBlock(kind: string, parentId: string, title = kind): { block: Block; source?: Page } {
   if (Object.hasOwn(registers, kind)) {
@@ -15,7 +16,7 @@ export function creativeBlock(kind: string, parentId: string, title = kind): { b
     source.inlineTool = true
     const db = source.db!
     const status = db.props[0]
-    const fields: DbProp[] = registers[kind as keyof typeof registers].map(name=>({id:uid(),name,type:name==='Source file' || name==='Concept art' ? 'url' : 'text'}))
+    const fields: DbProp[] = registers[kind as keyof typeof registers].map(name=>({id:uid(),name,type:name==='Source file' || name==='Concept art' ? 'url' : name === 'Date' ? 'date' : 'text'}))
     db.props = [status, ...fields]
     db.views.push({id:uid(),name:'By status',type:'board',groupBy:status.id,cardProps:fields.map(f=>f.id)})
     return { block: {id:uid(),type:'database',text:'',ref:source.id}, source }

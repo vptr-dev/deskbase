@@ -1,3 +1,6 @@
+import { RenameSource } from '../components/RenameSource'
+import { isDesktop } from '../lib/api'
+import { addDesktopWidget } from '../lib/desktop'
 import { WORKFLOW_BLOCKS, type WorkflowType } from '../lib/workflowBlocks'
 import { InlinePanel } from '../components/InlinePanel'
 import { InlineConnection } from '../components/InlineConnection'
@@ -12,14 +15,14 @@ import { EmbeddedWidget } from '../components/EmbeddedWidget'
 import { blockTextColor } from '../lib/look'
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { act, getData, toast, updatePage, useApp, useData } from '../store'
+import { act, getData, openPage, toast, updatePage, useApp, useData } from '../store'
 import { blocksToText, clearSelection, useSelection, type ColumnRef } from '../lib/selection'
 import type { Block, BlockType, Page, PageType, WidgetType } from '../types'
 import { uid } from '../lib/util'
 import { newPage, PAGE_TYPES, typeInfo } from '../lib/defaults'
 import { openFromClick } from '../lib/tabs'
 import { blockRefs as refs, focusBlock } from '../lib/links'
-import { AutoText, Button, Checkbox, OptionalColor, IconPickerButton, Menu, Popover, type MenuItem } from '../components/ui'
+import { AutoText, Button, Checkbox, OptionalColor, IconPickerButton, Menu, MenuButton, Popover, SourceSelect, useDropHighlight, type MenuItem } from '../components/ui'
 import { Glyph, Icon } from '../components/Icon'
 import { ToolBody } from './ToolBody'
 import { DatabaseView } from './DatabasePage'
@@ -44,7 +47,7 @@ const SLASH: SlashItem[] = [
   { type: 'h1', label: 'Heading 1', icon: 'heading1', hint: '#' },
   { type: 'h2', label: 'Heading 2', icon: 'heading2', hint: '##' },
   { type: 'h3', label: 'Heading 3', icon: 'heading3', hint: '###' },
-  { type: 'todo', label: 'To-do', icon: 'square-check-big', hint: '[]' },
+  { type: 'todo', label: 'To-do', icon: 'square-check-big', hint: '[]', keywords: 'checkbox checklist' },
   { type: 'bullet', label: 'Bulleted list', icon: 'list', hint: '-' },
   { type: 'number', label: 'Numbered list', icon: 'list-ordered', hint: '1.' },
   { type: 'toggle', label: 'Toggle', icon: 'list-collapse', hint: '>>' },
@@ -60,7 +63,7 @@ const SLASH: SlashItem[] = [
   { type: 'columns', label: '3 columns', icon: 'columns', hint: '', cols: 3 },
   ...[4, 5, 6, 8, 12].map(cols => ({ type: 'columns' as const, label: cols + ' columns', icon: 'columns', hint: '', cols })),
   { type: 'tabs', label: 'Tabs', icon: 'tabs', hint: '' },
-  ...PAGE_TYPES.filter(p => p.type !== 'doc' && p.type !== 'database' && p.type !== 'list').map(p => ({
+  ...PAGE_TYPES.filter(p => p.type !== 'doc' && p.type !== 'database').map(p => ({
     type: 'tool' as const, tool: p.type, icon: p.icon, label: p.type === 'calendar' ? 'Planner calendar' : p.name,
     hint: 'Inline', category: pageGroup(p.type), keywords: p.type + (p.type === 'calendar' ? ' schedule' : '')
   })),
@@ -160,18 +163,20 @@ function deleteBlocks(pageId: string, ids: string[], column?: ColumnRef): void {
 
 let movingBlocks: { pageId: string; ids: string[]; source?: ColumnRef } | null = null
 
-function moveBlocks(pageId: string, targetId: string, targetCol: ColumnRef | undefined, before: boolean): void {
+function moveBlocks(pageId: string, targetId: string | undefined, targetCol: ColumnRef | undefined, before: boolean): void {
   const drag = movingBlocks
   movingBlocks = null
-  if (!drag || drag.pageId !== pageId || drag.ids.includes(targetId)) return
+  document.documentElement.classList.remove('moving-document-block')
+  if (!drag || drag.pageId !== pageId || (targetId && drag.ids.includes(targetId))) return
   updatePage(pageId, page => {
     const from = listOf(page, drag.source)
     const to = listOf(page, targetCol)
-    if (!from || !to || !to.some(b => b.id === targetId)) return
+    if (!from || !to || (targetId && !to.some(b => b.id === targetId))) return
     const chosen = from.filter(b => drag.ids.includes(b.id))
     if (!chosen.length || (targetCol && findBlock(chosen, targetCol.block))) return
     for (const b of chosen) from.splice(from.indexOf(b), 1)
-    to.splice(to.findIndex(b => b.id === targetId) + (before ? 0 : 1), 0, ...chosen)
+    const at = targetId ? to.findIndex(b => b.id === targetId) + (before ? 0 : 1) : to.length
+    to.splice(at, 0, ...chosen)
     if (!from.length) from.push({ id: uid(), type: 'p', text: '' })
   })
   clearSelection()
@@ -204,11 +209,31 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
   const [slash, setSlash] = useState<{ id: string; el: HTMLElement; q: string } | null>(null)
   const [mention, setMention] = useState<MentionState | null>(null)
   const [handleMenu, setHandleMenu] = useState<{ id: string; el: HTMLElement | { x: number; y: number } } | null>(null)
-  const [dragOver, setDragOver] = useState<string | null>(null)
+  const [dragOver, setDragOver] = useDropHighlight<string>()
+  useEffect(() => {
+    const cancel = (): void => {
+      if (movingBlocks?.pageId === pageId && movingBlocks.source?.block === col?.block && movingBlocks.source?.index === col?.index) {
+        movingBlocks = null
+        document.documentElement.classList.remove('moving-document-block')
+      }
+    }
+    window.addEventListener('blur', cancel)
+    return () => { window.removeEventListener('blur', cancel); cancel() }
+  }, [pageId, col?.block, col?.index])
   const selectionAnchor = useRef<string | null>(null)
   const [insertQuery, setInsertQuery] = useState('')
   const [browseBlocks, setBrowseBlocks] = useState(false)
   const [insertMenu, setInsertMenu] = useState<{ x: number; y: number } | null>(null)
+  useEffect(() => {
+    if (!locked) return
+    setInsertMenu(null)
+    setHandleMenu(null)
+    setSlash(null)
+    setMention(null)
+    setFmt(null)
+    setMove(null)
+    setDragOver(null)
+  }, [locked, setDragOver])
   const columnBlock = col?.block
   const columnIndex = col?.index
   useEffect(() => () => {
@@ -734,10 +759,10 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
                 )}
                 <div className="block-text">
                   {b.type === 'code'
-                    ? <AutoText className="bt bt-code" {...common} />
+                    ? <AutoText className="bt bt-code" {...common} readOnly={locked} />
                     : <InlineText className={`bt bt-${headLevel ?? b.type} ${b.checked ? 'checked' : ''}`} locked={locked} {...common} />}
                   {isToggle && b.open && (
-                    <AutoText className="bt toggle-body" value={b.body ?? ''} placeholder="Empty toggle. Click to write." onChange={(v) => setBlock(b.id, (x) => { x.body = v }, 'body:' + b.id)} />
+                    <AutoText className="bt toggle-body" readOnly={locked} value={b.body ?? ''} placeholder="Empty toggle. Click to write." onChange={(v) => setBlock(b.id, (x) => { x.body = v }, 'body:' + b.id)} />
                   )}
                 </div>
               </div>
@@ -759,7 +784,12 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
             style={{ paddingLeft: 28 + (b.indent ?? 0) * 24, color: blockTextColor(b.color), ['--ind' as string]: (b.indent ?? 0) * 24 + 'px', ['--bgc' as string]: bgColor(b.bg) }}
             onDragOver={e => {
               if (locked || movingBlocks?.pageId !== pageId) return
+              if (movingBlocks.ids.some(id => e.currentTarget.closest('[data-block="' + CSS.escape(id) + '"]'))) {
+                setDragOver(null)
+                return
+              }
               e.preventDefault(); e.stopPropagation()
+              e.dataTransfer.dropEffect = 'move'
               const box = e.currentTarget.getBoundingClientRect()
               setDragOver((e.clientY < box.top + box.height / 2 ? '<' : '>') + b.id)
             }}
@@ -774,13 +804,13 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
           >
             {!locked && (
               <div className="block-gutter">
-                <button className="gutter-btn" title="Add a block below (Alt: above)" onClick={(e) => addNear(b.id, e.altKey)}><Icon name="plus" size={15} stroke={2} /></button>
                 <button className="gutter-btn block-handle" draggable onDragStart={e => {
                   e.stopPropagation()
                   movingBlocks = { pageId, source: col, ids: live.current.selIds.includes(b.id) ? live.current.selIds : [b.id] }
+                  document.documentElement.classList.add('moving-document-block')
                   e.dataTransfer.effectAllowed = 'move'
                   e.dataTransfer.setData('application/x-deskbase-block', b.id)
-                }} onDragEnd={() => { movingBlocks = null; setDragOver(null) }} onClick={e => {
+                }} onDragEnd={() => { movingBlocks = null; document.documentElement.classList.remove('moving-document-block'); setDragOver(null) }} onClick={e => {
                   e.currentTarget.focus({ preventScroll: true })
                   setHandleMenu(null)
                   const ids = current().map(x => x.id)
@@ -810,20 +840,20 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
         )
         }} />
       })}
-      {!locked && <div className="blocks-tail" onContextMenu={e => {
-        e.preventDefault(); e.stopPropagation()
-        openBlockPicker(e.clientX, e.clientY)
-      }} onClick={() => {
-        const last = blocks[blocks.length - 1]
-        if (!last || last.text || last.type !== 'p') insertAfter(last?.id ?? '')
-        else focusBlock(last.id)
-      }}>
-        <button type="button" className="chip-btn add-block" onClick={event => {
-          event.stopPropagation()
-          const anchor = event.currentTarget.getBoundingClientRect()
-          openBlockPicker(anchor.left, anchor.bottom)
-        }}><Icon name="plus" size={14} /> Add block</button>
-      </div>}
+      {!locked && <div className="blocks-tail" role="button" tabIndex={0} aria-label="Insert a block"
+        onContextMenu={e => {
+          e.preventDefault(); e.stopPropagation()
+          openBlockPicker(e.clientX, e.clientY)
+        }} onKeyDown={e => {
+          if (!['Enter', ' ', 'ContextMenu', 'F10'].includes(e.key) || (e.key === 'F10' && !e.shiftKey)) return
+          e.preventDefault()
+          const box = e.currentTarget.getBoundingClientRect()
+          openBlockPicker(box.left, box.top)
+        }} onClick={() => {
+          const last = blocks[blocks.length - 1]
+          if (!last || last.text || last.type !== 'p') insertAfter(last?.id ?? '')
+          else focusBlock(last.id)
+        }} /> }
 
       {slash && (
         <Popover anchor={slash.el} onClose={() => setSlash(null)} width={250}>
@@ -857,7 +887,7 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
       )}
       {handleMenu && (
         <Popover anchor={handleMenu.el} onClose={() => setHandleMenu(null)} width={230}>
-          <Menu onClose={() => setHandleMenu(null)} items={menuFor(handleMenu.id)} />
+          <Menu autoFocus onClose={() => setHandleMenu(null)} items={menuFor(handleMenu.id)} />
           {(() => {
             const b = blocks.find((x) => x.id === handleMenu.id)
             if (!b) return null
@@ -891,6 +921,9 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
 
 function InlineTool({ block, pageId, locked, onPick }: { block: Block; pageId: string; locked?: boolean; onPick: (id: string) => void }): JSX.Element {
   const target = useData(d => block.ref ? d.pages[block.ref] : undefined)
+  const [renaming, setRenaming] = useState(false)
+  const [picking, setPicking] = useState(false)
+  const pages = useData(d => d.pages)
   if (!target || target.deletedAt || target.type === 'doc' || target.id === pageId) {
     return <section className="inline-tool tool-picker">
       <strong>{block.ref ? 'Tool unavailable' : 'Choose an existing tool'}</strong>
@@ -898,14 +931,22 @@ function InlineTool({ block, pageId, locked, onPick }: { block: Block; pageId: s
     </section>
   }
   const info = typeInfo(target.type)
-  return <section className="inline-tool" aria-label={target.title || info.name}>
+  const name = target.title || info.name
+  const candidates = Object.values(pages).filter(page => page.type === target.type && !page.deletedAt && !page.rowOf && !page.template && page.id !== pageId)
+  return <section className="inline-tool" aria-label={name}>
     <header className="inline-tool-head">
       <Glyph value={target.icon || info.icon} size={17} color={target.iconColor} />
-      <strong>{target.title || info.name}</strong>
-      {!target.inlineTool && <button className="icon-btn" title="Open as a page" aria-label={'Open ' + (target.title || info.name) + ' as a page'}
-        onClick={e => openFromClick(target.id, e)} onAuxClick={e => { if (e.button === 1) openFromClick(target.id, e) }}><Icon name="pageLink" size={15} /></button>}
+      <strong>{name}</strong>
+      {!locked && <MenuButton title="Tool options" icon="ellipsis" items={[
+        { label: 'Rename source', icon: 'edit', disabled: target.locked, onClick: () => setRenaming(true) },
+        { label: 'Switch source', icon: 'layers', onClick: () => setPicking(value => !value) },
+        ...(!target.inlineTool ? [{ label: 'Open source page', icon: 'pageLink', onClick: () => openPage(target.id) }] : []),
+        ...(isDesktop ? [{ label: 'Show on desktop', icon: 'monitor', onClick: () => addDesktopWidget(target.type === 'dashboard' ? 'dashboard' : 'pageview', { config: { pageId: target.id } }) }] : [])
+      ]} />}
     </header>
-    <div className="inline-tool-body"><ToolBody key={target.id} page={target} embedded /></div>
+    {picking && !locked && <SourceSelect label="Shared source" value={target.id} options={candidates.map(page => ({ value: page.id, label: page.title || info.name }))} onChange={id => { onPick(id); setPicking(false) }} />}
+    {renaming && !locked && <RenameSource page={target} onClose={() => setRenaming(false)} />}
+    <div className="inline-tool-body"><ToolBody key={target.id} page={target} embedded layoutReadOnly={locked} /></div>
   </section>
 }
 
@@ -914,6 +955,7 @@ function InlineDatabase({ block, pageId, locked, set }: { block: Block; pageId: 
   const target = useData((d) => (block.ref ? d.pages[block.ref] : undefined))
   const dbs = useData((d) => Object.values(d.pages).filter((p) => p.type === 'database' && !p.deletedAt && p.id !== pageId).length)
   const [picking, setPicking] = useState(false)
+  const [renaming, setRenaming] = useState(false)
   if (!block.ref || !target || target.deletedAt || target.type !== 'database') {
     if (locked) return <div />
     return (
@@ -927,12 +969,19 @@ function InlineDatabase({ block, pageId, locked, set }: { block: Block; pageId: 
   }
   return (
     <div className="inline-db">
-      {target.inlineTool ? <div className="inline-db-title"><Glyph value={target.icon || 'database'} size={17} /><span>{target.title || 'Untitled database'}</span></div> :
-        <button className="inline-db-title" onClick={e => openFromClick(target.id, e)}>
-          <Glyph value={target.icon || 'database'} size={17} color={target.iconColor || undefined} />
-          <span>{target.title || 'Untitled'}</span>
-        </button>}
-      <DatabaseView dbId={target.id} embedded />
+      <header className="inline-tool-head inline-db-title">
+        <Glyph value={target.icon || 'database'} size={17} color={target.iconColor || undefined} />
+        <strong>{target.title || 'Untitled database'}</strong>
+        {!locked && <MenuButton title="Database options" icon="ellipsis" items={[
+          { label: 'Rename source', icon: 'edit', disabled: target.locked, onClick: () => setRenaming(true) },
+          { label: 'Switch source', icon: 'layers', onClick: () => setPicking(value => !value) },
+          ...(!target.inlineTool ? [{ label: 'Open source page', icon: 'pageLink', onClick: () => openPage(target.id) }] : []),
+          ...(isDesktop ? [{ label: 'Show on desktop', icon: 'monitor', onClick: () => addDesktopWidget('database', { config: { dbId: target.id } }) }] : [])
+        ]} />}
+      </header>
+      {picking && !locked && <PagePicker exclude={pageId} only="database" onPick={id => { set(b => { b.ref = id }); setPicking(false) }} />}
+      {renaming && !locked && <RenameSource page={target} onClose={() => setRenaming(false)} />}
+      <DatabaseView dbId={target.id} embedded layoutReadOnly={locked} />
     </div>
   )
 }
@@ -954,6 +1003,7 @@ function TabsBlock({ block, pageId, locked, set }: { block: Block; pageId: strin
   const n = Math.max(1, block.cols?.length ?? 1)
   const at = Math.min(active, n - 1)
   const draggedTab = useRef<number | null>(null)
+  const [tabTarget, setTabTarget] = useDropHighlight<string>()
   const labels = block.labels ?? []
   const name = (i: number): string => labels[i] || `Tab ${i + 1}`
   const move = (i: number, to: number): void => {
@@ -976,16 +1026,30 @@ function TabsBlock({ block, pageId, locked, set }: { block: Block; pageId: strin
             onChange={(e) => set((x) => { const ls = x.labels ?? []; while (ls.length < n) ls.push(''); ls[i] = e.target.value; x.labels = ls }, 'tabname:' + block.id)}
             onBlur={() => setRenaming(null)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') setRenaming(null) }} />
         ) : (
-          <button key={i} role="tab" aria-selected={i === at} className={`tabs-tab ${i === at ? 'active' : ''}`}
+          <button key={i} role="tab" aria-selected={i === at} className={`tabs-tab ${i === at ? 'active' : ''} ${tabTarget === String(i) ? 'drop-target-tab' : ''}`}
             draggable={!locked} onDragStart={e => {
               e.stopPropagation(); draggedTab.current = i; e.dataTransfer.setData('application/x-deskbase-tab', block.id); e.dataTransfer.effectAllowed = 'move'
             }} onDragEnd={() => { draggedTab.current = null }} onDragOver={e => {
-              if (draggedTab.current !== null) { e.preventDefault(); e.stopPropagation() }
+              const drag = movingBlocks
+              if (locked || (draggedTab.current === null && (drag?.pageId !== pageId || drag.ids.includes(block.id)))) return
+              e.preventDefault(); e.stopPropagation()
+              e.dataTransfer.dropEffect = 'move'
+              setTabTarget(String(i))
+            }} onDragLeave={e => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setTabTarget(null)
             }} onDrop={e => {
-              if (locked || draggedTab.current === null) return
-              e.preventDefault(); e.stopPropagation(); move(draggedTab.current, i); draggedTab.current = null
-            }}
-            onDragEnter={() => { if (movingBlocks?.pageId === pageId) setActive(i) }} onClick={() => setActive(i)} onDoubleClick={() => !locked && setRenaming(i)}
+              if (locked) return
+              if (draggedTab.current !== null) {
+                e.preventDefault(); e.stopPropagation()
+                move(draggedTab.current, i)
+                draggedTab.current = null
+              } else if (movingBlocks?.pageId === pageId) {
+                e.preventDefault(); e.stopPropagation()
+                moveBlocks(pageId, undefined, { block: block.id, index: i }, false)
+                setActive(i)
+              }
+              setTabTarget(null)
+            }} onClick={() => setActive(i)} onDoubleClick={() => !locked && setRenaming(i)}
             onContextMenu={(e) => { if (locked) return; e.preventDefault(); setMenu({ i, x: e.clientX, y: e.clientY }) }}>
             {name(i)}
           </button>
@@ -1028,10 +1092,30 @@ function TabsBlock({ block, pageId, locked, set }: { block: Block; pageId: strin
 }
 
 function TableBlock({ block, locked, onEdit }: { block: Block; locked?: boolean; onEdit: (fn: (rows: string[][]) => void) => void }): JSX.Element {
+  const [cellMenu, setCellMenu] = useState<{ row: number; col: number; anchor: HTMLElement | { x: number; y: number } } | null>(null)
   const rows = block.rows?.length ? block.rows : [['']]
   const width = Math.max(1, ...rows.map((r) => r.length))
   const pad = (r: string[]): string[] => [...r, ...Array(width - r.length).fill('')]
   const fix = (rs: string[][]): void => { rs.forEach((r, i) => { if (r.length < width) rs[i] = pad(r) }) }
+  const cellActions = (row: number, col: number): MenuItem[] => {
+    const addRow = (at: number): void => onEdit(rs => { fix(rs); rs.splice(at, 0, Array(width).fill('')) })
+    const addCol = (at: number): void => onEdit(rs => { fix(rs); rs.forEach(r => r.splice(at, 0, '')) })
+    const remove = (kind: 'row' | 'column', filled: boolean, perform: () => void): void => {
+      if (filled) confirmAction({ title: 'Delete ' + kind + '?', message: 'This removes the text in these cells. You can use Undo to restore it.', action: 'Delete ' + kind, confirm: perform })
+      else perform()
+    }
+    return [
+      { label: 'Insert row above', icon: 'plus', onClick: () => addRow(row) },
+      { label: 'Insert row below', icon: 'plus', onClick: () => addRow(row + 1) },
+      { label: 'Insert column to the left', icon: 'plus', onClick: () => addCol(col) },
+      { label: 'Insert column to the right', icon: 'plus', onClick: () => addCol(col + 1) },
+      { divider: true, label: '' },
+      { label: 'Delete row', icon: 'trash', danger: true, disabled: rows.length <= 1, onClick: () =>
+        remove('row', rows[row].some(Boolean), () => onEdit(rs => { if (rs.length > 1) rs.splice(row, 1) })) },
+      { label: 'Delete column', icon: 'trash', danger: true, disabled: width <= 1, onClick: () =>
+        remove('column', rows.some(r => !!r[col]), () => onEdit(rs => { fix(rs); rs.forEach(r => r.splice(col, 1)) })) }
+    ]
+  }
   return (
     <div className="tbl-wrap">
       <table className="tbl">
@@ -1039,8 +1123,16 @@ function TableBlock({ block, locked, onEdit }: { block: Block; locked?: boolean;
           {rows.map((r, ri) => (
             <tr key={ri} className={ri === 0 ? 'tbl-head' : ''}>
               {pad(r).map((c, ci) => (
-                <td key={ci}>
-                  <AutoText className="tbl-cell" readOnly={locked} onPaste={e=>{
+                <td key={ci} onContextMenu={e => {
+                  if (locked) return
+                  e.preventDefault(); e.stopPropagation()
+                  setCellMenu({ row: ri, col: ci, anchor: { x: e.clientX, y: e.clientY } })
+                }} onKeyDown={e => {
+                  if (locked || (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10'))) return
+                  e.preventDefault(); e.stopPropagation()
+                  setCellMenu({ row: ri, col: ci, anchor: e.currentTarget })
+                }}>
+                  <AutoText className="tbl-cell" onPaste={e=>{
                     const text=e.clipboardData.getData('text/plain')
                     if(locked || !text.includes('\t'))return
                     e.preventDefault()
@@ -1055,18 +1147,13 @@ function TableBlock({ block, locked, onEdit }: { block: Block; locked?: boolean;
                   }} value={c} onChange={(v) => onEdit((rs) => { fix(rs); rs[ri][ci] = v })} />
                 </td>
               ))}
-              {!locked && <td className="tbl-x"><button title="Delete row" onClick={() => onEdit((rs) => { if (rs.length > 1) rs.splice(ri, 1) })}><Icon name="x" size={11} /></button></td>}
             </tr>
           ))}
         </tbody>
       </table>
-      {!locked && (
-        <div className="tbl-tools">
-          <button onClick={() => onEdit((rs) => { fix(rs); rs.push(Array(width).fill('')) })}><Icon name="plus" size={12} /> Row</button>
-          <button onClick={() => onEdit((rs) => { fix(rs); rs.forEach((r) => r.push('')) })}><Icon name="plus" size={12} /> Column</button>
-          {width > 1 && <button onClick={() => onEdit((rs) => { fix(rs); rs.forEach((r) => r.pop()) })}><Icon name="minus" size={12} /> Column</button>}
-        </div>
-      )}
+      {cellMenu && !locked && <Popover anchor={cellMenu.anchor} onClose={() => setCellMenu(null)} width={240}>
+        <Menu autoFocus onClose={() => setCellMenu(null)} items={cellActions(cellMenu.row, cellMenu.col)} />
+      </Popover>}
     </div>
   )
 }
@@ -1218,6 +1305,32 @@ function useBlockSelection(pageId: string, root: React.RefObject<HTMLDivElement>
   return box
 }
 
+export function QuickPageNote({ pageId }: { pageId: string }): JSX.Element {
+  const [adding, setAdding] = useState(false)
+  const [text, setText] = useState('')
+  if (!adding) return <div className="view-note"><Button small kind="ghost" icon="plus" onClick={() => setAdding(true)}>Add a note</Button></div>
+  return <form className="view-note view-note-form" onSubmit={event => {
+    event.preventDefault()
+    const note = text.trim()
+    if (!note) return
+    act(d => {
+      const page = d.pages[pageId]
+      if (!page || page.deletedAt) return
+      page.blocks.push({ id: uid(), type: 'p', text: note })
+      page.updatedAt = Date.now()
+    })
+    setText('')
+    setAdding(false)
+  }}>
+    <textarea className="input" autoFocus aria-label="New note" placeholder="Write a note" value={text}
+      onChange={event => setText(event.target.value)} />
+    <div className="row gap-xs">
+      <Button type="submit" kind="primary" small disabled={!text.trim()}>Add note</Button>
+      <Button small kind="ghost" onClick={() => { setText(''); setAdding(false) }}>Cancel</Button>
+    </div>
+  </form>
+}
+
 export function DocPage({ pageId }: { pageId: string }): JSX.Element {
   const locked = useData((d) => d.pages[pageId]?.locked)
   const root = useRef<HTMLDivElement>(null)
@@ -1235,6 +1348,7 @@ export function DocPage({ pageId }: { pageId: string }): JSX.Element {
   return (
     <div className="doc" ref={root}>
       <BlockEditor pageId={pageId} locked={locked} />
+      {locked && <QuickPageNote pageId={pageId} />}
       {showWords && words > 0 && <div className="doc-foot">{words} {words === 1 ? 'word' : 'words'}</div>}
       {box && createPortal(<div className="select-box" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />, document.body)}
     </div>

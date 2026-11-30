@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.1.0 — 2026-11-30
+
+- Added Desktop-only Game and App launchers with automatic discovery, favourites, recents, and custom shortcuts.
+- Added separate View and Edit modes for pages and the desktop.
+- Kept new tasks visible in Today and Upcoming, and preserved reminders and recurring schedules during bulk rescheduling.
+- Clarified the Task planner and document to-do blocks, and kept inline panel controls readable in narrow layouts.
+
 ## 1.0.1 - 2026-11-29
 
 - Kept sidebar page menus beside their rows and added collapsible folders for organizing pages by drag and drop.

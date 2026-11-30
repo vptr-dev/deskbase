@@ -1,4 +1,4 @@
-import type { CustomRepeat, Repeat } from '../types'
+import type { CustomRepeat, Repeat, Task } from '../types'
 import { occurrence, validDay } from './recurrence'
 import { addDays, addMonths, dayKey, DAYS_SHORT, MONTHS_LONG, pad, parseDay, today } from './util'
 
@@ -11,6 +11,13 @@ const weekday = WEEKDAY_RE.replace('(', '(?:')
 const weekdayList = weekday + '(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+(?:and|&)\\s+)' + weekday + ')*'
 const CUSTOM_INTERVAL = new RegExp('\\severy\\s+(?:(\\d+)\\s+|(?=weeks?\\s+on\\s+))' +
   '(day|week|month|year)s?\\b(?:\\s+on\\s+(' + weekdayList + ')\\b)?', 'i')
+
+export function taskQuickAddDefaults(filter: string, tag?: string | null): Partial<Task> {
+  return {
+    due: filter === 'today' ? today() : filter === 'upcoming' ? addDays(today(), 1) : null,
+    tags: tag ? [tag] : undefined
+  }
+}
 
 /** Natural-language quick add: "Pay rent tomorrow 5pm !high #home every month" */
 export function parseQuickAdd(input: string, weekStart: 0 | 1 = 1, defaultDue?: string | null, parseRepeat = true): {

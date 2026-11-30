@@ -1,4 +1,5 @@
 import { cleanStorage, previewCleanup, type CleanupKind } from './storage'
+import { registerDesktopLaunchers } from './desktop-launchers'
 import { registerLauncherFiles } from './launcher-files'
 import { pathToFileURL } from 'node:url'
 import { registerMedia } from './media'
@@ -260,7 +261,7 @@ async function applyTray(): Promise<void> {
       ...deskSpaces.map((s) => ({ label: s.name, type: 'radio' as const, checked: s.id === activeSpace, click: () => mainWindow?.webContents.send('desk:command', '', 'space:' + s.id) })),
       ...(deskSpaces.length ? [{ type: 'separator' as const }] : []),
       { label: 'Show panels on the desktop', type: 'checkbox' as const, checked: p.desktop, click: () => mainWindow?.webContents.send('desk:command', '', 'toggle') },
-      { label: 'Arrange panels', enabled: p.desktop, click: () => mainWindow?.webContents.send('desk:command', '', 'arrange') },
+      { label: 'Switch desktop Edit / View', enabled: p.desktop, click: () => mainWindow?.webContents.send('desk:command', '', 'arrange') },
       { type: 'separator' },
       { label: 'Quit', click: () => { quitting = true; app.quit() } }
     ]))
@@ -406,6 +407,7 @@ function registerIpc(): void {
   // Launcher panels: a website, an app link (mailto:, spotify:, steam:…) or a file, folder or program on this PC.
   ipcMain.handle('net:linkInfo', (_e, url: string) => linkInfo(String(url ?? '')))
   registerLauncherFiles(() => mainWindow)
+  registerDesktopLaunchers()
   ipcMain.handle('app:launch', async (_e, target: string) => {
     const t = String(target ?? '').trim()
     if (!t) return false

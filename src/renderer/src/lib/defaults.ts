@@ -1,3 +1,4 @@
+import { isDesktopLauncher, type CustomShortcut } from '../../../shared/desktop-launcher'
 import { normalizeHousehold } from './household'
 import { wishlistCategories } from './wishlist'
 import type { AppData, AssistantChat, AssistantMessage, AssistantPreset, AssistantSettings, Block, Connection, DbSchema, Desktop, Look, Page, PageType, Settings, WidgetStyle } from '../types'
@@ -8,13 +9,13 @@ import { normalizeRepeat, validDay } from './recurrence'
 import { uid } from './util'
 
 /** Matches CURRENT_SCHEMA in src/main/migrations.ts (saving stamps that value anyway). */
-export const SCHEMA = 36
+export const SCHEMA = 39
 
 export const PAGE_TYPES: { type: PageType; name: string; icon: string; desc: string }[] = [
   { type: 'doc', name: 'Page', icon: 'file-text', desc: 'Notes and documents' },
   { type: 'database', name: 'Database', icon: 'database', desc: 'Table, board, gallery, calendar' },
   { type: 'dashboard', name: 'Dashboard', icon: 'layout-dashboard', desc: 'Panels you arrange on a grid' },
-  { type: 'tasks', name: 'To-do list', icon: 'square-check-big', desc: 'Tasks with dates and reminders' },
+  { type: 'tasks', name: 'Task planner', icon: 'square-check-big', desc: 'Schedule tasks with dates, reminders and repeats' },
   { type: 'project', name: 'Project', icon: 'briefcase', desc: 'Project tasks and a linked Trello board' },
   { type: 'board', name: 'Board', icon: 'square-kanban', desc: 'Kanban columns' },
   { type: 'calendar', name: 'Calendar', icon: 'calendar', desc: 'Month, week and agenda' },
@@ -26,7 +27,7 @@ export const PAGE_TYPES: { type: PageType; name: string; icon: string; desc: str
   { type: 'household', name: 'Household', icon: 'home', desc: 'Recipes, weekly meals and household stock' },
   { type: 'journal', name: 'Journal', icon: 'notebook-pen', desc: 'Daily notes and entries' },
   { type: 'goals', name: 'Goals', icon: 'target', desc: 'Goals and milestones' },
-  { type: 'list', name: 'List tracker', icon: 'list-checks', desc: 'Track items, quantities and progress in a named list' },
+  { type: 'list', name: 'Collection', icon: 'list-checks', desc: 'Organize movies, games, books or another list with your own categories' },
   { type:'reading',name:'Reading list',icon:'book-open',desc:'Track books and pages read' },
   { type:'workout',name:'Workout log',icon:'activity',desc:'Record sets, reps and weight by exercise' },
   { type: 'study', name: 'Study deck', icon: 'graduation-cap', desc: 'Review flashcards by subject' },
@@ -494,6 +495,7 @@ export function normalize(raw: any): AppData {
     p.blocks = Array.isArray(p.blocks) ? normBlocks(p.blocks) : []
     if (!p.blocks.length) p.blocks = [{ id: uid(), type: 'p', text: '' }]
     p.view = p.view ?? {}
+    if (p.type === 'dashboard' && ![6, 12, 20].includes(p.view.dashboardGap)) delete p.view.dashboardGap
     if (p.type === 'database') {
       const db = obj(p.db)
       p.db = { props: Array.isArray(db.props) ? db.props.filter((x: any) => x && x.id) : [], views: Array.isArray(db.views) ? db.views.filter((x: any) => x && x.id) : [] }
@@ -650,6 +652,7 @@ export function normalizeLook(raw: any): Look {
     lineHeight: num(l.lineHeight, 1.2, 2, D.lineHeight),
     letterSpacing: num(l.letterSpacing, -4, 8, 0),
     motion: ['off', 'subtle', 'normal', 'lively'].includes(l.motion) ? l.motion : D.motion,
+    controlStyle: l.controlStyle === 'soft' ? 'soft' : 'simple',
     pageTransition: ['fade', 'slide', 'rise', 'none'].includes(l.pageTransition) ? l.pageTransition : D.pageTransition,
     sidebarIconColor: optionalColor(l.sidebarIconColor),
     sidebarSubtitleColor: optionalColor(l.sidebarSubtitleColor),
@@ -728,6 +731,53 @@ export function normalizeStyle(raw: any, partial = false): Partial<WidgetStyle> 
 const workspaceTime = (value: unknown): string | undefined =>
   typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? value : undefined
 
+function normalizeLauncher(config: Record<string, any>, game: boolean): void {
+  const validId = (id: unknown): id is string => typeof id === 'string' && id.length <= 300 &&
+    /^(manual|steam|epic|gog|windows):\S/i.test(id) && !/[\x00-\x1f]/.test(id)
+  for (const key of ['favoriteIds', 'hiddenIds']) {
+    if (config[key] !== undefined) config[key] = Array.isArray(config[key]) ? [...new Set(config[key].filter(validId))].slice(-5000) : []
+  }
+  if (config.launchStats !== undefined) {
+    config.launchStats = Object.fromEntries(Object.entries(obj(config.launchStats)).flatMap(([id, raw]) => {
+      const value = obj(raw)
+      return validId(id) && Number.isFinite(value.last) && value.last > 0 && Number.isSafeInteger(value.count) && value.count > 0
+        ? [[id, { last: value.last, count: value.count }]] : []
+    }))
+  }
+  if (!['library', 'favorites', 'recent'].includes(config.startTab)) delete config.startTab
+  if (!['grid', 'list'].includes(config.launcherView)) delete config.launcherView
+  if (typeof config.detect !== 'boolean') delete config.detect
+  if (!Array.isArray(config.shortcuts)) { delete config.shortcuts; return }
+  const kinds = game ? ['exe', 'shortcut'] : ['exe', 'shortcut', 'folder', 'web']
+  const shortcuts: CustomShortcut[] = []
+  for (const raw of config.shortcuts) {
+    const entry = obj(raw)
+    if (!validId(entry.id) || !entry.id.startsWith('manual:') || shortcuts.some(item => item.id === entry.id) ||
+      typeof entry.name !== 'string' || !entry.name.trim() || !kinds.includes(entry.kind) ||
+      typeof entry.target !== 'string' || !entry.target.trim() || entry.target.length > 2000) continue
+    shortcuts.push({
+      id: entry.id, name: entry.name.slice(0, 80), kind: entry.kind, target: entry.target,
+      category: typeof entry.category === 'string' ? entry.category.slice(0, 60) : '',
+      ...(entry.kind === 'exe' && Array.isArray(entry.args) ? {
+        args: entry.args.filter((arg: unknown): arg is string => typeof arg === 'string' && arg.length <= 500 && !arg.includes('\0')).slice(0, 24)
+      } : {})
+    })
+    if (shortcuts.length >= 100) break
+  }
+  config.shortcuts = shortcuts
+}
+
+function normalizeDesktopConfig(raw: unknown, type: string): Record<string, any> {
+  const config = { ...obj(raw) }
+  if (isDesktopLauncher(type)) normalizeLauncher(config, type === 'game-launcher')
+  if (!config.deskLink) return config
+  const link = obj(config.deskLink)
+  if (typeof link.page === 'string' && link.page && typeof link.id === 'string' && link.id) {
+    config.deskLink = { page: link.page, id: link.id, ...(link.block === true ? { block: true } : {}) }
+  } else delete config.deskLink
+  return config
+}
+
 function normalizeDesktop(raw: any): Desktop {
   const r = obj(raw)
   const spaces: Desktop['spaces'] = (Array.isArray(r.spaces) ? r.spaces : [])
@@ -780,7 +830,7 @@ function normalizeDesktop(raw: any): Desktop {
         id: String(w.id),
         type: w.type,
         ...(typeof w.title === 'string' ? { title: w.title } : {}),
-        config: obj(w.config),
+        config: normalizeDesktopConfig(w.config, w.type),
         x: num(w.x, -100000, 100000, 0),
         y: num(w.y, -100000, 100000, 0),
         // Panels are always a set size now (no full-screen panels).

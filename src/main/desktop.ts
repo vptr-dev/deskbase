@@ -432,6 +432,7 @@ export function deskEdit(on: boolean): void {
 }
 
 export function deskDrag(id: string, phase: 'start' | 'move', sx: number, sy: number, mode: 'move' | 'resize', free: boolean, grid: number): void {
+  if (!editing) return
   const e = wins.get(id)
   if (!e || e.win.isDestroyed()) return
   // The OS cursor, not the event's screen coordinates: those lag behind while the window itself moves.

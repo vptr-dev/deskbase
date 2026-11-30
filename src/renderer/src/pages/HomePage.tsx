@@ -1,3 +1,5 @@
+import { useContext } from 'react'
+import { LayoutViewContext } from '../components/ModeSwitch'
 import { useEffect, useState } from 'react'
 import type { Connection, HomeProfile, Page } from '../types'
 import { openPage, openView, toast, updatePage, useData } from '../store'
@@ -25,6 +27,7 @@ function HomeFeed({connection}:{connection:Connection}){
 }
 
 export function HomePage({page}:{page:Page}){
+  const viewing = useContext(LayoutViewContext) || !!page.locked
   const data=useData(d=>d)
   const home=page.home || {}
   const day=today(),tomorrow=addDays(day,1)
@@ -46,7 +49,7 @@ export function HomePage({page}:{page:Page}){
   const hobbies=Object.values(data.pages).filter(p=>!p.deletedAt && home.hobbyPages?.includes(p.id))
   const reading=home.reading?.page ? data.pages[home.reading.page] : undefined
   const photos=home.photos?.filter(x=>!home.excludedPhotos?.includes(x.name)) || []
-  const change=(fn:(h:HomeProfile)=>void)=>updatePage(page.id,p=>{if(!p.locked && !p.deletedAt)fn(p.home??={})})
+  const change=(fn:(h:HomeProfile)=>void)=>updatePage(page.id,p=>{if(!p.deletedAt)fn(p.home??={})})
   const dueTasks=Object.values(data.tasks).filter(t=>!t.archived && data.pages[t.pageId] && !data.pages[t.pageId].deletedAt && !!t.due && t.due<=day)
   const openTasks=dueTasks.filter(t=>!t.done)
   const next=events.filter(e=>e.start===tomorrow).sort((a,b)=>a.at-b.at)[0]
@@ -146,9 +149,9 @@ export function HomePage({page}:{page:Page}){
   return <div className={'home-hub doc-tool-dialog'+(profile?.active?' reading-'+profile.style+' font-'+profile.font:'')} aria-label="Home">
     <div className="row between wrap gap-sm"><Segmented small value={home.mode || 'automatic'} onChange={value=>change(h=>{h.mode=value})}
       options={[{value:'automatic',label:'Automatic'},{value:'school',label:'School'},{value:'work',label:'Work'},{value:'off',label:'Day off'}]}/>
-      <Button small onClick={()=>setEdit(!edit)}>{edit?'Done editing':'Edit home'}</Button>
+      {!viewing && <Button small onClick={()=>setEdit(!edit)}>{edit?'Hide layout settings':'Layout settings'}</Button>}
     </div>
-    {edit && <details open className="lab-section"><summary>Layout for {modes[mode]}</summary>
+    {edit && !viewing && <details open className="lab-section"><summary>Layout for {modes[mode]}</summary>
       <div className="doc-tool-dialog"><label>Automatic weekdays<select className="input" value={home.weekdayMode || 'work'} onChange={e=>change(h=>{h.weekdayMode=e.target.value==='school'?'school':'work'})}><option value="school">School</option><option value="work">Work</option></select></label>
         <details><summary>Choose hobby pages and work feeds</summary>
           <div className="doc-tool-dialog">

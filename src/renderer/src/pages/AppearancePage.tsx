@@ -1,9 +1,10 @@
+import { AccentPicker } from '../components/AccentPicker'
 import { confirmAction } from '../lib/confirmation'
 import { type ReactNode, useEffect, useState } from 'react'
 import { create } from 'zustand'
 import { act, openView, setAppearance, setSettings, toast, useData } from '../store'
 import type { Look, Settings, Surface } from '../types'
-import { ACCENTS, BACKDROPS, DEFAULT_LOOK, DEFAULT_WIDGET_STYLE, normalizeStyle, normalizeLook } from '../lib/defaults'
+import { BACKDROPS, DEFAULT_LOOK, DEFAULT_WIDGET_STYLE, normalizeStyle, normalizeLook } from '../lib/defaults'
 import { FONT_CHOICES, PRESETS, TEXT_TONES, exportTheme, parseTheme, type ThemePreset } from '../lib/look'
 import { api } from '../lib/api'
 import { pickImageData } from '../lib/image'
@@ -350,25 +351,23 @@ export function AppearancePage(): JSX.Element {
           {place === 'desktop' ? <DesktopPlace /> : <>
           <Section id="color" title="Color" icon="droplet">
             <Row label="Mode"><Segmented small value={s.theme} onChange={(v) => set((x) => { x.theme = v })} options={[{ value: 'system', label: 'System' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }]} /></Row>
-            <Row label="Accent">
-              <div className="color-dots">
-                {ACCENTS.map((a) => <button key={a.value} title={a.name} className={`color-dot ${s.accent === a.value ? 'active' : ''}`} style={{ background: a.value }} onClick={() => set((x) => { x.accent = a.value })} />)}
-                <label className="color-dot custom" title="Custom accent" style={s.accent !== 'windows' && !ACCENTS.some((a) => a.value === s.accent) ? { background: s.accent } : undefined}>
-                  <Icon name="palette" size={12} />
-                  <input type="color" value={s.accent === 'windows' ? '#0a84ff' : s.accent} onChange={(e) => { const v = e.target.value; set((x) => { x.accent = v }, 'accent') }} />
-                </label>
-              </div>
-              <button className={'btn btn-sm windows-accent' + (s.accent === 'windows' ? ' active' : '')} aria-pressed={s.accent === 'windows'} onClick={() => set(x => { x.accent = 'windows' })}><span className="windows-accent-swatch" />Windows accent</button>
+            <Row label="Accent color">
+              <AccentPicker value={s.accent} onChange={accent => set(x => { x.accent = accent }, 'accent')} />
             </Row>
           </Section>
 
           <Section id="surface" title="Surface" icon="layers">
             <SurfacePick value={l.surface} onChange={v => { if (v !== 'none') setLook({ surface: v, ...(v !== 'solid' && !l.blur ? { blur: 28 } : {}) }) }} />
+            <Row label="Menus and selection">
+              <Segmented small value={l.controlStyle ?? 'simple'} onChange={controlStyle => setLook({ controlStyle })} options={[
+                { value: 'simple', label: 'Simple' }, { value: 'soft', label: 'Soft glass' }
+              ]} />
+            </Row>
             <PreferenceGroup label="Borders">
             <Row label="Borders" sub="Edges of the app window and its cards"><Slider value={l.border} min={0} max={100} unit="%" onChange={(v) => setLook({ border: v }, 'border')} /></Row>
             <Row label="Border width"><Segmented small value={l.borderWidth} onChange={(v) => setLook({ borderWidth: v })} options={[{ value: 0, label: 'None' }, { value: 1, label: 'Thin' }, { value: 1.5, label: 'Medium' }, { value: 2, label: 'Thick' }]} /></Row>
             </PreferenceGroup>
-          <PreferenceGroup label="Glass effects" description="Opacity, blur, highlights and shadow">
+          <PreferenceGroup label="Glass effects">
             <Row label="Opacity"><Slider value={s.glassStrength} min={10} max={100} unit="%" onChange={(v) => set((x) => { x.glassStrength = v }, 'glass')} /></Row>
             {blurs && <>
               <Row label="Blur"><Slider value={l.blur} min={0} max={80} unit="px" onChange={(v) => setLook({ blur: v }, 'blur')} /></Row>

@@ -1,3 +1,5 @@
+import { useContext } from 'react'
+import { LayoutViewContext } from '../components/ModeSwitch'
 import { HomePage } from './HomePage'
 import { MediaQueuePage } from './MediaQueuePage'
 import { OutingsPage } from './OutingsPage'
@@ -19,13 +21,21 @@ import { DatabasePage, DatabaseView } from './DatabasePage'
 import { DashboardPage } from './DashboardPage'
 import { ProjectPage } from './ProjectPage'
 
-export function ToolBody({ page, embedded = false }: { page: Page; embedded?: boolean }): JSX.Element | null {
+export function ToolBody({ page, embedded = false, layoutReadOnly }: { page: Page; embedded?: boolean; layoutReadOnly?: boolean }): JSX.Element | null {
+  const parentViewing = useContext(LayoutViewContext)
+  const viewing = parentViewing || layoutReadOnly || !!page.locked
+  return <LayoutViewContext.Provider value={viewing}>
+    <ToolContent page={page} embedded={embedded} viewing={viewing} />
+  </LayoutViewContext.Provider>
+}
+
+function ToolContent({ page, embedded, viewing }: { page: Page; embedded: boolean; viewing: boolean }): JSX.Element | null {
   switch (page.type) {
     case 'today': return <TodayPage pageId={page.id} />
-    case 'tasks': return <TasksPage pageId={page.id} />
+    case 'tasks': return <TasksPage pageId={page.id} layoutReadOnly={viewing} />
     case 'project': return <ProjectPage page={page} />
     case 'board': return <BoardPage pageId={page.id} />
-    case 'calendar': return <CalendarPage pageId={page.id} />
+    case 'calendar': return <CalendarPage pageId={page.id} layoutReadOnly={viewing} />
     case 'habits': return <HabitsPage pageId={page.id} />
     case 'journal': return <JournalPage pageId={page.id} />
     case 'goals': return <GoalsPage pageId={page.id} />
@@ -41,8 +51,8 @@ export function ToolBody({ page, embedded = false }: { page: Page; embedded?: bo
     case 'wishlist': return <WishlistPage key={page.id} page={page} />
     case 'tracker': return <TrackerPage pageId={page.id} />
     case 'review': return <ReviewPage pageId={page.id} />
-    case 'database': return embedded ? <DatabaseView dbId={page.id} embedded /> : <DatabasePage pageId={page.id} />
-    case 'dashboard': return <DashboardPage pageId={page.id} />
+    case 'database': return embedded ? <DatabaseView dbId={page.id} embedded layoutReadOnly={viewing} /> : <DatabasePage pageId={page.id} />
+    case 'dashboard': return <DashboardPage pageId={page.id} layoutReadOnly={viewing} />
     default: return null
   }
 }

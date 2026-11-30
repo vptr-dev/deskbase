@@ -1,14 +1,17 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { ipcMain, dialog, type BrowserWindow } from 'electron'
+import type { LauncherPickMode } from '../shared/desktop-launcher'
 
 export interface LauncherFile { name: string; path: string; folder: boolean }
 
 export function registerLauncherFiles(win: () => BrowserWindow | null): void {
-  ipcMain.handle('launcher:pick', async (_event, mode: 'file' | 'folder') => {
+  ipcMain.handle('launcher:pick', async (_event, mode: LauncherPickMode) => {
     const window = win()
     if (!window) return null
-    const picked = await dialog.showOpenDialog(window, { properties: [mode === 'folder' ? 'openDirectory' : 'openFile'] })
+    const filters = mode === 'exe' ? [{ name: 'Programs', extensions: ['exe'] }]
+      : mode === 'shortcut' ? [{ name: 'Windows shortcuts', extensions: ['lnk', 'url'] }] : undefined
+    const picked = await dialog.showOpenDialog(window, { properties: [mode === 'folder' ? 'openDirectory' : 'openFile'], filters })
     return picked.canceled ? null : picked.filePaths[0] || null
   })
   ipcMain.handle('launcher:list', async (_event, directory: string, mode: 'browse' | 'recent' | 'shortcuts', excluded: string[]) => {
