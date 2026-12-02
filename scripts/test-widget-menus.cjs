@@ -22,7 +22,7 @@ if (!process.versions.electron) {
     fs.rmSync(profile, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 })
   }
 } else {
-  const { app, BrowserWindow } = require('electron')
+  const { app, BrowserWindow, screen } = require('electron')
   const profile = process.env.DESKBASE_WIDGET_QA
   if (!profile) throw new Error('Start the widget checks with Node.')
   for (const key of ['appData', 'userData', 'sessionData', 'logs', 'crashDumps']) {
@@ -54,6 +54,14 @@ if (!process.versions.electron) {
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })()`)
   }
+  function setSelect(win, selector, value) {
+    return evaluate(win, `(() => {
+      const select = document.querySelector(${JSON.stringify(selector)})
+      select.value = ${JSON.stringify(value)}
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })()`)
+  }
+  const desktopGrids = () => BrowserWindow.getAllWindows().filter(w => w.getTitle() === 'Desktop grid' && w.isVisible())
   async function rightClick(win, selector) {
     const code = 'document.querySelector(' + JSON.stringify(selector) + ').dispatchEvent(new MouseEvent("contextmenu", {bubbles:true,cancelable:true,clientX:24,clientY:22}))'
     await evaluate(win, code)
@@ -95,6 +103,8 @@ if (!process.versions.electron) {
       })
       assert.equal(await evaluate(main, '__desk.getData().desktop.workspaces.some(w => w.name === "QA app workspace")'), true)
       assert.equal(await evaluate(main, '__desk.getData().desktop.spaces.some(s => s.name === "QA copied layout")'), true)
+      assert.deepEqual(await evaluate(main, '__desk.getData().desktop.gridOrigin'), { x: 1, y: 0 })
+      assert.equal(await evaluate(main, '__desk.getData().desktop.screenGrid'), 'off')
       console.log('Saved and native bounds match after a second Electron launch.');return
     }
     // Exercise the packaged renderer's microphone policy with a generated device.
@@ -358,6 +368,35 @@ if (!process.versions.electron) {
     await waitFor('time marks rendered in app',()=>evaluate(main,'!!document.querySelector(".time-page .pk-tl-mark-grid")'))
     console.log('The app can create its first habit and render time left.')
 
+    await evaluate(main, `(() => {
+      __desk.act(d => { d.pages['native-linked-planner'].blocks.push({ id: 'block-keyboard-test', type: 'todo', text: 'Check with keyboard' }) })
+      __desk.openPage('native-linked-planner')
+    })()`)
+    const blockInput = '[data-block="block-keyboard-test"] textarea'
+    await waitFor('editable checklist block', () => evaluate(main, `!!document.querySelector(${JSON.stringify(blockInput)})`))
+    const beforeBlocks = await evaluate(main, '__desk.getData().pages["native-linked-planner"].blocks.length')
+    const blockKey = change => evaluate(main, `document.querySelector(${JSON.stringify(blockInput)}).dispatchEvent(new KeyboardEvent("keydown", ${JSON.stringify({
+      key: 'Enter', bubbles: true, cancelable: true, ...change
+    })}))`)
+    await blockKey({ ctrlKey: true })
+    assert.equal(await evaluate(main, '__desk.getData().pages["native-linked-planner"].blocks.find(b => b.id === "block-keyboard-test").checked'), true)
+    assert.equal(await evaluate(main, '__desk.getData().pages["native-linked-planner"].blocks.length'), beforeBlocks)
+    await blockKey({ altKey: true })
+    await waitFor('block browser from keyboard', () => evaluate(main, '!!document.querySelector(\'[aria-label="Insert a block"] input[type=search]\')'))
+    await evaluate(main, 'document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))')
+    assert.equal(await evaluate(main, '__desk.getData().pages["native-linked-planner"].blocks.length'), beforeBlocks)
+    await blockKey({ altKey: true })
+    await evaluate(main, 'document.querySelector(\'[aria-label="Pin Heading 2"]\').click()')
+    assert.equal(await evaluate(main, '__desk.getData().settings.blockPins.includes("h2")'), true)
+    await evaluate(main, '[...document.querySelectorAll(\'[aria-label="Insert a block"] .type-card\')].find(b => b.innerText.trim() === "Heading 2").click()')
+    assert.equal(await evaluate(main, `(() => {
+      const blocks = __desk.getData().pages['native-linked-planner'].blocks
+      return blocks[blocks.findIndex(b => b.id === 'block-keyboard-test') + 1].type
+    })()`), 'h2')
+    await evaluate(main, '__desk.undo()')
+    assert.equal(await evaluate(main, '__desk.getData().pages["native-linked-planner"].blocks.length'), beforeBlocks)
+    console.log('To-do keyboard controls, pinned block browsing, cancellation and single-step undo passed.')
+
     await evaluate(main, '__desk.openView("@desktop")')
     await waitFor('desktop workspace creation', () => evaluate(main, '!!document.querySelector(\'button[aria-label="New desktop workspace"]\')'))
     await evaluate(main, 'document.querySelector(\'button[aria-label="New desktop workspace"]\').click()')
@@ -380,6 +419,52 @@ if (!process.versions.electron) {
     await evaluate(main, '[...document.querySelectorAll(".space-tab:not(.add)")].find(b => b.innerText.includes("QA backup workspace")).click()')
     await waitFor('desktop switching stays on Desktop', () => evaluate(main, '!!document.querySelector(".page-desktop") && document.querySelector(".space-tab.active").innerText.includes("QA backup workspace")'))
     console.log('App workspace creation and desktop layout copying passed.')
+
+    await evaluate(main, '[...document.querySelectorAll(".space-tab:not(.add)")].find(b => b.innerText.includes("QA copied layout")).click()')
+    await evaluate(main, 'document.querySelector(\'button[aria-label="Desktop workspace options"]\').click()')
+    await evaluate(main, '[...document.querySelectorAll(".popover button")].find(b => b.innerText.trim() === "Delete desktop workspace").click()')
+    await evaluate(main, 'document.querySelector(\'[aria-label="Delete desktop workspace?"] .btn-danger\').click()')
+    await waitFor('desktop layout removed and original kept', () => evaluate(main, '!__desk.getData().desktop.spaces.some(s => s.name === "QA copied layout") && !!__desk.getData().pages["native-linked-planner"]'))
+    await evaluate(main, '__desk.undo(); document.querySelector(".space-chip").click()')
+    await evaluate(main, '[...document.querySelectorAll(".space-item")].find(b => b.innerText.trim() === "QA app workspace").click()')
+    await evaluate(main, 'document.querySelector(".space-chip").click()')
+    await evaluate(main, '[...document.querySelectorAll(".space-menu button")].find(b => b.innerText.trim() === "Delete app workspace").click()')
+    await evaluate(main, 'document.querySelector(\'[aria-label="Delete app workspace?"] .btn-danger\').click()')
+    await waitFor('app workspace removed and pages kept', () => evaluate(main, '__desk.getData().desktop.workspaces.length === 1 && !!__desk.getData().pages["native-linked-planner"]'))
+    await evaluate(main, '__desk.undo()')
+    await evaluate(main, 'document.querySelector(".space-chip").click()')
+    await evaluate(main, '[...document.querySelectorAll(".space-item")].find(b => b.innerText.trim() === "Main").click()')
+    await evaluate(main, '[...document.querySelectorAll(".space-tab:not(.add)")].find(b => b.innerText.includes("QA backup workspace")).click()')
+    console.log('Confirmed deletion and undo worked for both workspace kinds.')
+
+    await setSelect(main, '[aria-label="Desktop mode"]', 'edit')
+    const gridPicker = '.desktop-grid-toolbar select'
+    await waitFor('Windows grid settings', () => evaluate(main, `!!document.querySelector('${gridPicker}')`))
+    await setSelect(main, gridPicker, 'edit')
+    const overlays = await waitFor('Windows grid on every monitor', () => {
+      const windows = desktopGrids()
+      return windows.length === screen.getAllDisplays().length ? windows : null
+    })
+    for (const grid of overlays) {
+      assert.deepEqual(grid.getBounds(), screen.getDisplayMatching(grid.getBounds()).workArea)
+      assert.equal(grid.isAlwaysOnTop(), false)
+      assert.equal(grid.isFocusable(), false)
+    }
+    const beforeOffset = await evaluate(overlays[0], 'document.body.style.getPropertyValue("--minor-x")')
+    await evaluate(main, '[...document.querySelectorAll(".desktop-grid-toolbar button")].find(b => b.innerText.trim() === "Move grid").click()')
+    await evaluate(main, 'document.querySelector(".map-grid-drag").dispatchEvent(new KeyboardEvent("keydown", {key:"ArrowRight",bubbles:true,cancelable:true}))')
+    await waitFor('real grid moved with map control', async () => (await evaluate(overlays[0], 'document.body.style.getPropertyValue("--minor-x")')) !== beforeOffset)
+    await setSelect(main, '[aria-label="Desktop mode"]', 'view')
+    await waitFor('edit-only grid hidden in View', () => desktopGrids().length === 0)
+    await setSelect(main, '[aria-label="Desktop mode"]', 'edit')
+    await setSelect(main, gridPicker, 'always')
+    await setSelect(main, '[aria-label="Desktop mode"]', 'view')
+    await waitFor('always-visible grid retained in View', () => desktopGrids().length === screen.getAllDisplays().length)
+    await setSelect(main, '[aria-label="Desktop mode"]', 'edit')
+    await setSelect(main, gridPicker, 'off')
+    await setSelect(main, '[aria-label="Desktop mode"]', 'view')
+    await waitFor('Windows grid removed when off', () => desktopGrids().length === 0)
+    console.log('Windows grid follows monitors, its origin and Edit / View visibility.')
 
     await evaluate(main,'__desk.api.save(__desk.getData())')
   }

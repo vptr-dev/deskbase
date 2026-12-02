@@ -1,4 +1,5 @@
 import { BrowserWindow, Menu, type MenuItemConstructorOptions, screen, shell, type WebContents } from 'electron'
+import { dotOffset, gridInterval, gridMode, gridOrigin, snapGridPoint, type DesktopGrid } from '../shared/desktop-grid'
 
 /**
  * Desktop widgets: each widget is its own small frameless window. The windows are opened by the
@@ -28,6 +29,8 @@ interface Entry { interacting?: boolean; win: BrowserWindow; spec: DeskSpec; dra
 
 const pending = new Map<string, DeskSpec>()
 const wins = new Map<string, Entry>()
+const gridWindows = new Map<number, { win: BrowserWindow; painted: string; ready: boolean }>()
+let desktopGrid: DesktopGrid = { mode: 'off', step: 8, origin: { x: 0, y: 0 } }
 let host: WebContents | null = null
 let editing = false
 let watching = false
@@ -127,11 +130,21 @@ const hwnd = (w: BrowserWindow): bigint => {
 
 const SWP_NOSIZE_NOMOVE_NOACTIVATE = 0x0001 | 0x0002 | 0x0010
 
+function lowerGridWindows(): void {
+  const n = nat()
+  if (!n) return
+  for (const { win } of gridWindows.values()) {
+    if (win.isDestroyed() || !win.isVisible()) continue
+    try { n.setWindowPos(hwnd(win), HWND_BOTTOM, 0, 0, 0, 0, SWP_NOSIZE_NOMOVE_NOACTIVATE) } catch { /* ignore */ }
+  }
+}
+
 /** Keeps a panel a desktop skin (see Native.skin). Run after anything that may change its window style. */
 function asSkin(win: BrowserWindow): void {
   if (win.isDestroyed()) return
   win.setSkipTaskbar(true)
   try { nat()?.skin(hwnd(win)) } catch { /* ignore */ }
+  lowerGridWindows()
 }
 
 /**
@@ -148,6 +161,7 @@ function sendToBack(e: Entry): void {
   // While its menu is open a panel stays where it is, so the menu shows above other windows.
   if (editing || menuOpen || e.interacting || e.win.isDestroyed()) return
   try { nat()?.setWindowPos(hwnd(e.win), HWND_BOTTOM, 0, 0, 0, 0, SWP_NOSIZE_NOMOVE_NOACTIVATE) } catch { /* ignore */ }
+  lowerGridWindows()
 }
 
 /** Blur and rounded corners. Blur stays on when the widget isn't focused (unlike Mica/Acrylic materials). */
@@ -195,6 +209,101 @@ function placeWindow(win: BrowserWindow, r: Electron.Rectangle): void {
   win.setBounds(r)
   const now = win.getBounds()
   if (screen.getDisplayMatching(r).scaleFactor !== before || now.width !== r.width || now.height !== r.height) win.setBounds(r)
+}
+
+// Two neutral tones keep the sparse dots readable over light or dark wallpaper.
+const GRID_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html lang="en"><head>
+  <meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+  <title>Desktop grid</title><style>
+  html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+  body {
+    background-image:
+      radial-gradient(circle, rgba(252,253,255,.48) .65px, rgba(18,20,28,.33) 1.35px, transparent 2px),
+      radial-gradient(circle, rgba(252,253,255,.25) .40px, rgba(18,20,28,.22) .9px, transparent 1.5px);
+    background-size: var(--major) var(--major), var(--minor) var(--minor);
+    background-position: var(--major-x) var(--major-y), var(--minor-x) var(--minor-y);
+  }
+  </style></head><body></body></html>`)
+
+function closeGridWindow(id: number): void {
+  const entry = gridWindows.get(id)
+  gridWindows.delete(id)
+  if (entry && !entry.win.isDestroyed()) entry.win.destroy()
+}
+
+function syncDesktopGrid(): void {
+  if (process.platform !== 'win32') return
+  const shown = desktopGrid.mode === 'always' || (desktopGrid.mode === 'edit' && editing)
+  const displays = shown ? screen.getAllDisplays() : []
+  for (const id of gridWindows.keys()) if (!displays.some(d => d.id === id)) closeGridWindow(id)
+  for (const display of displays) {
+    const { id, workArea } = display
+    let entry = gridWindows.get(id)
+    if (!entry) {
+      const win = new BrowserWindow({
+        ...workArea, title: 'Desktop grid', show: false, frame: false, transparent: true, backgroundColor: '#00000000',
+        hasShadow: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+        skipTaskbar: true, focusable: false, thickFrame: false,
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
+      })
+      const pending = { win, painted: '', ready: false }
+      gridWindows.set(id, pending)
+      win.setMenu(null)
+      win.setIgnoreMouseEvents(true)
+      asSkin(win)
+      win.on('minimize', () => {
+        if (win.isDestroyed()) return
+        win.restore()
+        asSkin(win)
+      })
+      win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+      win.webContents.on('will-navigate', event => event.preventDefault())
+      win.on('closed', () => {
+        if (gridWindows.get(id) !== pending) return
+        gridWindows.delete(id)
+        if (host) setTimeout(syncDesktopGrid, 1000)
+      })
+      void win.loadURL(GRID_URL).then(() => {
+        pending.ready = true
+        syncDesktopGrid()
+      }).catch(() => { if (gridWindows.get(id) === pending) closeGridWindow(id) })
+      continue
+    }
+    const { win } = entry
+    if (!entry.ready || win.isDestroyed()) continue
+    const bounds = win.getBounds()
+    if (bounds.x !== workArea.x || bounds.y !== workArea.y || bounds.width !== workArea.width || bounds.height !== workArea.height) {
+      placeWindow(win, workArea)
+    }
+    const minor = gridInterval(desktopGrid.step, 12)
+    const major = minor * 4
+    const { x, y } = desktopGrid.origin
+    const paint = JSON.stringify({
+      '--major': major, '--major-x': dotOffset(x, major), '--major-y': dotOffset(y, major),
+      '--minor': minor, '--minor-x': dotOffset(x, minor), '--minor-y': dotOffset(y, minor)
+    })
+    if (entry.painted === paint) continue
+    entry.painted = paint
+    void win.webContents.executeJavaScript(`Object.entries(${paint}).forEach(([key,value]) =>
+      document.body.style.setProperty(key, value + 'px'))`).then(() => {
+      if (win.isDestroyed() || win.isVisible()) return
+      const area = screen.getAllDisplays().find(screen => screen.id === id)?.workArea
+      if (!area) { closeGridWindow(id); return }
+      win.showInactive()
+      placeWindow(win, area)
+      asSkin(win)
+    }).catch(() => { /* The grid may have been closed during this update. */ })
+  }
+}
+
+export function deskGrid(config: DesktopGrid): void {
+  desktopGrid = {
+    mode: gridMode(config?.mode),
+    step: Number.isFinite(config?.step) ? Math.max(1, Math.min(64, Math.round(config.step))) : 8,
+    origin: gridOrigin(config?.origin)
+  }
+  watchDisplays()
+  syncDesktopGrid()
 }
 
 function applyMouse(e: Entry): void {
@@ -261,18 +370,19 @@ function snap(id: string, r: Electron.Rectangle, mode: 'move' | 'resize', grid: 
     }
     return out
   }
-  const g = (n: number): number => (grid > 1 ? Math.round(n / grid) * grid : n)
+  const x = area.x + desktopGrid.origin.x
+  const y = area.y + desktopGrid.origin.y
   const out = { ...r }
   if (mode === 'move') {
     const bx = best([r.x, r.x + r.width], xs)
     const by = best([r.y, r.y + r.height], ys)
-    out.x = bx ? r.x + bx.d : area.x + g(r.x - area.x)
-    out.y = by ? r.y + by.d : area.y + g(r.y - area.y)
+    out.x = bx ? r.x + bx.d : snapGridPoint(r.x, x, grid)
+    out.y = by ? r.y + by.d : snapGridPoint(r.y, y, grid)
   } else {
     const bx = best([r.x + r.width], xs)
     const by = best([r.y + r.height], ys)
-    out.width = bx ? r.width + bx.d : g(r.width)
-    out.height = by ? r.height + by.d : g(r.height)
+    out.width = bx ? r.width + bx.d : snapGridPoint(r.x + r.width, x, grid) - r.x
+    out.height = by ? r.height + by.d : snapGridPoint(r.y + r.height, y, grid) - r.y
     out.width = Math.max(MIN_W, out.width)
     out.height = Math.max(MIN_H, out.height)
   }
@@ -289,6 +399,7 @@ function watchDisplays(): void {
         placeWindow(e.win, visibleBounds(e.spec))
         applyShape(e)
       }
+      syncDesktopGrid()
     }, 400)
   }
   screen.on('display-added', fix)
@@ -354,6 +465,8 @@ function register(win: BrowserWindow, spec: DeskSpec): void {
 }
 
 export function closeAllWidgets(): void {
+  desktopGrid.mode = 'off'
+  for (const id of gridWindows.keys()) closeGridWindow(id)
   for (const e of wins.values()) if (!e.win.isDestroyed()) e.win.destroy()
   wins.clear()
   pending.clear()
@@ -431,6 +544,7 @@ export function deskEdit(on: boolean): void {
     applyLayer(e)
     applyMouse(e)
   }
+  syncDesktopGrid()
 }
 
 export function deskDrag(id: string, phase: 'start' | 'move', sx: number, sy: number, mode: 'move' | 'resize', free: boolean, grid: number): void {

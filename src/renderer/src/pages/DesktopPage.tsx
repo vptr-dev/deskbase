@@ -21,7 +21,8 @@ import { currentAppWorkspace, desktopSpaceName, desktopSpaces } from '../lib/wor
 import { fullStyle, surfaceMaterial, widgetClass, widgetVars } from '../lib/widgetStyle'
 import { WidgetBody, WIDGETS, widgetDef, widgetTitle } from '../components/Widgets'
 import { DeskLookPicker, StyleFields, TitleField, WidgetConfigFields, Field } from '../components/WidgetConfig'
-import { Button, Modal, PreferenceGroup, Segmented, SourceSelect, Toggle } from '../components/ui'
+import { Button, MenuButton, Modal, PreferenceGroup, Segmented, SourceSelect, Toggle } from '../components/ui'
+import { dotOffset, gridInterval, gridMode, gridOrigin, snapGridPoint, type GridOrigin } from '../../../shared/desktop-grid'
 import { uid } from '../lib/util'
 import { Glyph, Icon } from '../components/Icon'
 import { initialConfig } from './DashboardPage'
@@ -47,10 +48,32 @@ function rectOf(w: DeskWidget, displays: DisplayInfo[]): Rect {
   return d ? d.workArea : { x: 0, y: 0, width: 800, height: 600 }
 }
 
+function setGridOrigin(origin: GridOrigin): void {
+  const next = gridOrigin(origin)
+  act(d => {
+    const previous = d.desktop.gridOrigin
+    if (previous?.x !== next.x || previous?.y !== next.y) d.desktop.gridOrigin = next
+  }, { key: 'desktop-grid-origin' })
+}
+
+function mapWorkArea(rect: Rect, displays: DisplayInfo[], fallback: Rect): Rect {
+  let area = displays.find(d => d.primary)?.workArea ?? fallback
+  let bestOverlap = 0
+  for (const display of displays) {
+    const b = display.bounds
+    const width = Math.min(b.x + b.width, rect.x + rect.width) - Math.max(b.x, rect.x)
+    const height = Math.min(b.y + b.height, rect.y + rect.height) - Math.max(b.y, rect.y)
+    const overlap = Math.max(0, width) * Math.max(0, height)
+    if (overlap > bestOverlap) { bestOverlap = overlap; area = display.workArea }
+  }
+  return area
+}
+
 /** Miniature of all screens with every widget; drag to move, drag the corner to resize. */
-function ScreenMap({ widgets, displays, selected, onSelect, readOnly, canArrange = !readOnly }: { readOnly?: boolean; canArrange?: boolean; widgets: DeskWidget[]; displays: DisplayInfo[]; selected: string | null; onSelect: (id: string) => void }): JSX.Element {
+function ScreenMap({ widgets, displays, selected, onSelect, readOnly, movingGrid, canArrange = !readOnly }: { readOnly?: boolean; canArrange?: boolean; movingGrid?: boolean; widgets: DeskWidget[]; displays: DisplayInfo[]; selected: string | null; onSelect: (id: string) => void }): JSX.Element {
   const data = useData(d => d)
   const ref = useRef<HTMLDivElement>(null)
+  const gridDrag = useRef<{ id: number; x: number; y: number; origin: GridOrigin }>()
   const [width, setWidth] = useState(640)
   useEffect(() => {
     const el = ref.current
@@ -66,10 +89,19 @@ function ScreenMap({ widgets, displays, selected, onSelect, readOnly, canArrange
     return { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) }
   }, [displays])
   const k = Math.min(Math.max(1,width - 24) / box.width, 340 / box.height)
-  const rawGrid = data.desktop.grid*k
-  const gridSize = Math.max(1,Math.ceil(5/rawGrid))*rawGrid
-  const drawGrid = !readOnly && data.desktop.showGrid
+  const origin = gridOrigin(data.desktop.gridOrigin)
+  const gridSize = gridInterval(data.desktop.grid, 6 / k)
+  const drawGrid = !readOnly && (data.desktop.showGrid || movingGrid)
   const px = (r: Rect): React.CSSProperties => ({ left: (r.x - box.x) * k, top: (r.y - box.y) * k, width: r.width * k, height: r.height * k })
+  const snapAt = (rect: Rect, step: number) => {
+    const area = mapWorkArea(rect, displays, box)
+    return {
+      x: snapGridPoint(rect.x, area.x + origin.x, step),
+      y: snapGridPoint(rect.y, area.y + origin.y, step),
+      right: snapGridPoint(rect.x + rect.width, area.x + origin.x, step),
+      bottom: snapGridPoint(rect.y + rect.height, area.y + origin.y, step)
+    }
+  }
 
   const drag = (e: React.PointerEvent, w: DeskWidget, mode: 'move' | 'resize'): void => {
     if (readOnly || e.button !== 0) return
@@ -87,17 +119,19 @@ function ScreenMap({ widgets, displays, selected, onSelect, readOnly, canArrange
     const move = (ev: PointerEvent): void => {
       if (ev.pointerId !== e.pointerId || !useDesk.getState().editing) return
       const step = data.desktop.snap && !ev.altKey ? data.desktop.grid : 1
-      const dx = Math.round((ev.clientX - sx) / k / step) * step
-      const dy = Math.round((ev.clientY - sy) / k / step) * step
+      const dx = Math.round((ev.clientX - sx) / k)
+      const dy = Math.round((ev.clientY - sy) / k)
       if (mode==='move') {
+        const p = snapAt({ ...start, x: start.x + dx, y: start.y + dy }, step)
         act(d=>{for (const panel of d.desktop.widgets) {
           const origin=mates.find(item=>item.id===panel.id)
-          if (origin) {panel.x=origin.x+dx;panel.y=origin.y+dy}
+          if (origin) {panel.x=origin.x+p.x-start.x;panel.y=origin.y+p.y-start.y}
         }},{key:'deskmap:'+w.id})
         return
       }
+      const size = snapAt({ ...start, width: Math.max(minWidth, start.width + dx), height: Math.max(minHeight, start.height + dy) }, step)
       patchDesk(w.id, (x) => {
-        x.x = start.x; x.y = start.y; x.w = Math.max(minWidth, start.width + dx); x.h = Math.max(minHeight, start.height + dy)
+        x.x = start.x; x.y = start.y; x.w = Math.max(minWidth, size.right - start.x); x.h = Math.max(minHeight, size.bottom - start.y)
       }, 'deskmap:' + w.id)
     }
     const up = (): void => {
@@ -124,13 +158,15 @@ function ScreenMap({ widgets, displays, selected, onSelect, readOnly, canArrange
     const fit=(n:number,min:number,max:number)=>Math.max(min,Math.min(max,n))
     const [minWidth,minHeight] = desktopPanelMinimum(w,data)
     const r=rectOf(w,displays)
+    const snapped = e.shiftKey ? snapAt({ ...r, width: r.width + dx, height: r.height + dy }, distance)
+      : snapAt({ ...r, x: r.x + dx, y: r.y + dy }, distance)
     if(e.shiftKey)patchDesk(w.id,panel=>{
-        if(dx)panel.w=fit(r.width+dx,minWidth,box.x+box.width-r.x)
-        if(dy)panel.h=fit(r.height+dy,minHeight,box.y+box.height-r.y)
+        if(dx)panel.w=fit(snapped.right-r.x,minWidth,box.x+box.width-r.x)
+        if(dy)panel.h=fit(snapped.bottom-r.y,minHeight,box.y+box.height-r.y)
     },'deskmap:'+w.id)
     else {
-      const moveX=dx ? fit(r.x+dx,box.x,box.x+box.width-r.width)-r.x : 0
-      const moveY=dy ? fit(r.y+dy,box.y,box.y+box.height-r.height)-r.y : 0
+      const moveX=dx ? fit(snapped.x,box.x,box.x+box.width-r.width)-r.x : 0
+      const moveY=dy ? fit(snapped.y,box.y,box.y+box.height-r.height)-r.y : 0
       act(d=>{for(const panel of d.desktop.widgets)if(panel.id===w.id || (w.group && panel.group===w.group && !panel.hidden && widgets.some(item=>item.id===panel.id))){
         panel.x+=moveX;panel.y+=moveY
       }},{key:'deskmap:'+w.id})
@@ -139,11 +175,17 @@ function ScreenMap({ widgets, displays, selected, onSelect, readOnly, canArrange
 
   return (
     <div className="screen-map" ref={ref}>
-      <div className={`screen-map-inner${drawGrid?' show-grid':''}`} style={{ width: box.width * k, height: box.height * k, '--desk-grid':gridSize+'px' } as React.CSSProperties}>
+      <div className="screen-map-inner" style={{ width: box.width * k, height: box.height * k }}>
         {displays.map((d, i) => (
           <div key={d.id} className={`screen-tile ${d.primary ? 'primary' : ''}`} style={px(d.bounds)}>
             <span className="screen-label">{i + 1}{d.primary ? ' · Main' : ''}</span>
           </div>
+        ))}
+        {drawGrid && (displays.length ? displays.map(d => d.workArea) : [box]).map((area, i) => (
+          <div key={i} className="screen-map-grid" aria-hidden style={{
+            ...px(area), backgroundSize: `${gridSize * k}px ${gridSize * k}px`,
+            backgroundPosition: `${dotOffset(origin.x, gridSize) * k}px ${dotOffset(origin.y, gridSize) * k}px`
+          }} />
         ))}
         {widgets.map((w) => {
           const r = rectOf(w, displays)
@@ -157,6 +199,25 @@ function ScreenMap({ widgets, displays, selected, onSelect, readOnly, canArrange
             </div>
           )
         })}
+        {movingGrid && <button type="button" className="map-grid-drag" aria-label="Drag or use arrow keys to move the grid"
+          onPointerDown={e => {
+            if (e.button !== 0) return
+            try { e.currentTarget.setPointerCapture(e.pointerId) } catch { return }
+            gridDrag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, origin }
+          }}
+          onPointerMove={e => {
+            const start = gridDrag.current
+            if (start?.id !== e.pointerId) return
+            setGridOrigin({ x: start.origin.x + (e.clientX - start.x) / k, y: start.origin.y + (e.clientY - start.y) / k })
+          }}
+          onLostPointerCapture={() => { gridDrag.current = undefined }}
+          onKeyDown={e => {
+            const step = e.shiftKey ? data.desktop.grid : 1
+            if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return
+            e.preventDefault()
+            setGridOrigin({ x: origin.x + (e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0),
+              y: origin.y + (e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0) })
+          }} />}
       </div>
     </div>
   )
@@ -206,7 +267,7 @@ function ContentFields({ w, patch }: { w: DeskWidget; patch: Patch }): JSX.Eleme
   const source = link ? linkedPanel(data, link) : undefined
   const owner = link?.page ? data.pages[link.page] : undefined
   const hasLink = !!link
-  const choices = useMemo(()=>hasLink ? namedPagePanels(data.pages,panel=>widgetTitle(panel,data)?.trim() || widgetDef(panel.type).name):[],[data,hasLink])
+  const choices = useMemo(()=>hasLink ? namedPagePanels(data.pages,panel=>widgetTitle(panel,data)?.trim() || widgetDef(panel.type).name,data.connections):[],[data,hasLink])
   return <>
     {!link && <TitleField w={w} setTitle={(t) => patch((x) => { x.title = t }, 'dtitle:' + w.id)} />}
     <Field label="Show on every desktop layout"><Toggle checked={!!w.config.pinnedEverywhere} onChange={v=>patch(x=>{x.config.pinnedEverywhere=v})}/></Field>
@@ -404,9 +465,11 @@ function WorkspaceOptions({ displays }: { displays: DisplayInfo[] }) {
           })
           useDesk.setState({ selected: null })
         }}>Archive</Button>
-        <Button small disabled={!otherLayouts.length} onClick={() => removeSpace(space.id)}>Delete</Button>
       </div></Field>
-      {!!archived.length && <Field label="Archived workspaces">{archived.map(s=><Button key={s.id} small onClick={()=>act(d=>{d.desktop.spaces.find(x=>x.id===s.id)!.archived=false})}>Restore {s.name}</Button>)}</Field>}
+      {!!archived.length && <Field label="Archived workspaces">{archived.map(s => <div key={s.id} className="row gap-sm">
+        <Button small onClick={() => act(d => { const archived = d.desktop.spaces.find(x => x.id === s.id); if (archived) archived.archived = false })}>Restore {s.name}</Button>
+        <Button small kind="ghost" icon="trash" title={`Delete ${s.name}`} onClick={() => removeSpace(s.id)} />
+      </div>)}</Field>}
       </div></section>
       <section><h4>Scheduled switching</h4><WorkspaceSchedule /></section>
       <section><h4>Panel arrangements</h4>
@@ -601,7 +664,7 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
     (w.name + ' ' + w.desc + ' ' + (panelFamily(w.type,true)?.name ?? '')).toLowerCase().includes(term))
   const categoryOf = (w: (typeof WIDGETS)[number]): Cat =>
     isSystemPanel(w.type) || w.type==='network' ? 'System controls' : isDesktopLauncher(w.type) || w.type === 'launcher' ? 'Launchers' : 'Utilities'
-  const sourceItems=useMemo(()=>namedPagePanels(data.pages,panel=>widgetTitle(panel,data)?.trim() || widgetDef(panel.type).name),[data])
+  const sourceItems=useMemo(()=>namedPagePanels(data.pages,panel=>widgetTitle(panel,data)?.trim() || widgetDef(panel.type).name,data.connections),[data])
   const sources=sourceItems.filter(item=>(item.name+' '+item.pageName+' '+widgetDef(item.type).name).toLowerCase().includes(term))
   const list = available.filter(w => categoryOf(w) === cat)
   const groups=groupPanelChoices(list,true)
@@ -715,22 +778,25 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
 export function DesktopPage(): JSX.Element {
   const desk = useData((d) => d.desktop)
   const [creating, setCreating] = useState(false)
+  const [movingGrid, setMovingGrid] = useState(false)
   const selected = useDesk((s) => s.selected)
   const editing = useDesk((s) => s.editing)
   const displays = useDisplays()
   const adding = useDesk((s) => !!s.adding)
   const setAdding = (v: boolean): void => useDesk.setState({ adding: v })
   const panels = activePanels(desk)
+  const showScreenGrid = gridMode(desk.screenGrid)
+  useEffect(() => { if (!editing) setMovingGrid(false) }, [editing])
   useEffect(() => {
     const key = (e: KeyboardEvent): void => {
       const t = e.target as HTMLElement
-      if (!useDesk.getState().editing || e.key !== 'Delete' || adding || t.closest('input, textarea, select, [contenteditable="true"]')) return
+      if (!useDesk.getState().editing || e.key !== 'Delete' || adding || movingGrid || t.closest('input, textarea, select, [contenteditable="true"]')) return
       const id = useDesk.getState().selected
       if (id && getData().desktop.widgets.some((x) => x.id === id)) { e.preventDefault(); removePanel(id) }
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [adding, editing])
+  }, [adding, movingGrid])
   return (
     <div className="page full page-desktop" data-mode={editing ? "edit" : "view"}>
       <div className="page-header row between">
@@ -750,6 +816,7 @@ export function DesktopPage(): JSX.Element {
           </button>
         ))}
         <button className="space-tab add" aria-label="New desktop workspace" title="New desktop workspace" onClick={() => setCreating(true)}><Icon name="plus" size={14} /></button>
+        <MenuButton title="Desktop workspace options" items={[{ label: 'Delete desktop workspace', icon: 'trash', danger: true, onClick: () => removeSpace(desk.active) }]} />
       </div>
       <div className="desk-toolbar">
         {editing && <>
@@ -765,16 +832,23 @@ export function DesktopPage(): JSX.Element {
       {editing && <>
         <WorkspaceOptions key={desk.active} displays={displays}/>
         <div className="desktop-grid-toolbar row gap-sm wrap">
-          <Button small icon="layout" onClick={()=>act(d=>{d.desktop.showGrid=!d.desktop.showGrid})}>{desk.showGrid?'Hide grid':'Show grid'}</Button>
+          <label className="row gap-xs small"><input type="checkbox" checked={!!desk.showGrid} onChange={e => act(d => { d.desktop.showGrid = e.target.checked })}/>Grid on map</label>
+          {isDesktop && <label className="row gap-xs small">Grid on desktop
+            <select className="input input-sm" value={showScreenGrid} onChange={e => act(d => { d.desktop.screenGrid = gridMode(e.target.value) })}>
+              <option value="off">Off</option><option value="edit">While editing</option><option value="always">Always</option>
+            </select>
+          </label>}
           <label className="row gap-xs small"><input type="checkbox" checked={desk.snap} onChange={e=>act(d=>{d.desktop.snap=e.target.checked})}/>Snap to grid</label>
-          {(desk.showGrid || desk.snap) && <label className="row gap-xs small">Grid spacing
+          {(desk.showGrid || desk.snap || showScreenGrid !== 'off') && <><label className="row gap-xs small">Grid spacing
             <input type="number" aria-label="Grid spacing" className="input input-sm w-60" min={1} max={64} value={desk.grid}
               onChange={e=>{const n=e.target.valueAsNumber;if(Number.isFinite(n))act(d=>{d.desktop.grid=Math.max(1,Math.min(64,Math.round(n)))},{key:'desktop-grid'})}}/>px
-          </label>}
+          </label>
+          <Button small icon={movingGrid ? 'check' : 'move'} onClick={() => setMovingGrid(on => !on)}>{movingGrid ? 'Done moving grid' : 'Move grid'}</Button></>}
+          {movingGrid && <Button small kind="ghost" onClick={() => setGridOrigin({ x: 0, y: 0 })}>Reset origin</Button>}
         </div>
-        <small className="muted">On the monitor map, use arrow keys to move a focused panel. Hold Shift to resize or Alt for smaller steps.</small>
+        <small className="muted">{movingGrid ? 'Drag the monitor map or use arrow keys to move the grid on every screen.' : 'On the monitor map, use arrow keys to move a focused panel. Hold Shift to resize or Alt for smaller steps.'}</small>
       </>}
-      <ScreenMap widgets={panels} displays={displays} selected={selected} canArrange={editing} onSelect={(id) => useDesk.setState({ selected: id })} />
+      <ScreenMap widgets={panels} displays={displays} selected={selected} canArrange={editing} movingGrid={editing && movingGrid} onSelect={(id) => useDesk.setState({ selected: id })} />
       <div className="desk-list">
         {panels.length === 0 && editing && (
           <button className="dash-empty glass" onClick={() => setAdding(true)}>

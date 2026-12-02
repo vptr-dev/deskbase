@@ -11,7 +11,7 @@ async function test() {
     stdin:{contents:[
       "export * from './src/shared/mood-board'",
       "export * from './src/shared/system-controls'",
-      "export { linkedPanel, namedPagePanels } from './src/renderer/src/lib/widgetSources'",
+      "export { editLinkedPanel, linkedPanel, namedPagePanels } from './src/renderer/src/lib/widgetSources'",
       "export { creativeBlock } from './src/renderer/src/lib/creativeProjects'",
       "export { normalize } from './src/renderer/src/lib/defaults'",
       "export { MoodBoard } from './src/renderer/src/components/MoodBoard'",
@@ -30,7 +30,13 @@ async function test() {
       "export { WidgetConfigFields } from './src/renderer/src/components/WidgetConfig'",
       "export { migrate } from './src/main/migrations'",
       "export { addSpace, switchAppWorkspace, switchSpace } from './src/renderer/src/lib/desktop'",
-      "export { currentAppWorkspace, desktopSpaces } from './src/renderer/src/lib/workspaces'",
+      "export { currentAppWorkspace, deleteWorkspace, desktopSpaces } from './src/renderer/src/lib/workspaces'",
+      "export * from './src/shared/desktop-grid'",
+      "export { expenseCategories, baseExpense } from './src/renderer/src/lib/money'",
+      "export { projectTools } from './src/renderer/src/lib/projectTools'",
+      "export { renameTag } from './src/renderer/src/lib/tags'",
+      "export { CatalogBrowser } from './src/renderer/src/components/CatalogBrowser'",
+      "export { MoneyPage } from './src/renderer/src/pages/MoneyPage'",
       "export { VolumePanel, NetworkControls } from './src/renderer/src/components/SystemControls'"
     ].join('\n'),resolveDir:process.cwd()},
     bundle:true,write:false,platform:'node',format:'cjs',jsx:'automatic',
@@ -196,10 +202,12 @@ async function test() {
   assert.match(render(WidgetConfigFields,{...fields,section:'layout'}),/aria-label="Layout"/)
   assert.doesNotMatch(render(WidgetConfigFields,{...fields,section:'content'}),/aria-label="Layout"|Custom button/)
   testWorkspaces(entry.exports)
+  testDesktopGrid(entry.exports)
+  testPageTools(entry.exports)
   console.log('System controls and named mood-board mirrors passed.')
 }
 
-function testWorkspaces({ migrate, normalize, addSpace, switchAppWorkspace, switchSpace, currentAppWorkspace, desktopSpaces, getData, useApp }) {
+function testWorkspaces({ migrate, normalize, addSpace, switchAppWorkspace, switchSpace, currentAppWorkspace, deleteWorkspace, desktopSpaces, getData, useApp, act, undo, redo }) {
   global.cancelAnimationFrame = () => {}
   const link = { page: 'page', id: 'clock-source', block: true }
   const panel = { type: 'clock', x: 20, y: 40, w: 200, h: 100, group: 'joined', space: 'main' }
@@ -213,7 +221,7 @@ function testWorkspaces({ migrate, normalize, addSpace, switchAppWorkspace, swit
       { ...panel, id: 'pinned', config: { pinnedEverywhere: true } }
     ] } }
   const { data: migrated } = migrate(prior)
-  assert.equal(migrated.schema, 48)
+  assert.equal(migrated.schema, 51)
   assert.equal(migrated.desktop.workspaces[0].lastDesktop, 'second')
   const original = normalize(migrated)
   useApp.setState({ data: original })
@@ -251,6 +259,113 @@ function testWorkspaces({ migrate, normalize, addSpace, switchAppWorkspace, swit
   assert.equal(currentAppWorkspace(restarted.desktop).id, workId)
   assert.equal(desktopSpaces(restarted.desktop).length, 4)
   assert.equal(restarted.pages.page.title, 'Shared notes')
+  // A panel shared to a surviving layout follows it, even when its original app workspace is removed.
+  act(d => {
+    const moved = d.desktop.widgets.find(w => w.id === 'left')
+    moved.config.visibleInSpaces.push(laptop.id)
+    assert.equal(deleteWorkspace(d.desktop, 'main', true), true)
+  })
+  assert.equal(getData().desktop.workspaces.length, 1)
+  assert.equal(getData().desktop.widgets.find(w => w.id === 'left').space, laptop.id)
+  assert.equal(getData().desktop.widgets.find(w => w.id === 'pinned').space, getData().desktop.active)
+  assert.equal(getData().desktop.widgets.some(w => w.id === 'right'), false)
+  assert.ok(getData().pages.page)
+  undo()
+  assert.equal(getData().desktop.workspaces.length, 2)
+  redo()
+  assert.equal(getData().desktop.workspaces.length, 1)
+  act(d => {
+    for (const layout of desktopSpaces(d.desktop)) assert.equal(deleteWorkspace(d.desktop, layout.id, false), true)
+  })
+  assert.equal(getData().desktop.workspaces[0].id, workId)
+  assert.equal(getData().desktop.spaces.length, 1)
+  assert.equal(getData().desktop.spaces[0].name, 'Main')
+  act(d => { assert.equal(deleteWorkspace(d.desktop, workId, true), true) })
+  assert.equal(getData().desktop.workspaces.length, 1)
+  assert.equal(getData().desktop.workspaces[0].name, 'Main')
+  assert.equal(getData().desktop.widgets.length, 1) // The panel pinned to every workspace remains.
   console.log('Workspace migration, layout copies, shared sources, switching and reload passed.')
+}
+
+function testDesktopGrid({ migrate, normalize, gridOrigin, snapGridPoint, gridInterval, dotOffset }) {
+  const before = { schema: 48, pages: {}, desktop: { snap: false, showGrid: true, grid: 8 } }
+  const legacy = normalize(migrate(before).data).desktop
+  assert.equal(legacy.screenGrid, 'off')
+  assert.equal(legacy.showGrid, true)
+  assert.equal(legacy.snap, false)
+  const saved = normalize({ schema: 49, pages: {}, desktop: { screenGrid: 'always', gridOrigin: { x: 5, y: -3 } } }).desktop
+  assert.equal(saved.screenGrid, 'always')
+  assert.deepEqual(saved.gridOrigin, { x: 5, y: -3 })
+  assert.deepEqual(gridOrigin({ x: NaN, y: -9999 }), { x: 0, y: -4096 })
+  assert.equal(snapGridPoint(-1900, -1920 + saved.gridOrigin.x, 8), -1899)
+  assert.equal(snapGridPoint(-1900, -1920 + saved.gridOrigin.x, 1), -1900)
+  assert.equal(gridInterval(8, 12), 16)
+  assert.equal(dotOffset(-3, 16), 5)
+  console.log('Windows grid settings, migration, phase and negative-coordinate snapping passed.')
+}
+
+function testPageTools({ migrate, normalize, newPage, expenseCategories, baseExpense, renameTag, namedPagePanels, linkedPanel,
+  editLinkedPanel, projectTools, CatalogBrowser, MoneyPage, useApp }) {
+  const ledger = newPage('money', 'Travel ledger')
+  const doc = newPage('doc', 'Feeds')
+  ledger.tags = ['#Home', 'Home', null]
+  ledger.money = {
+    currency: 'GBP', categories: ['Travel', 'Travel'], showSummary: false, subscriptions: [], bills: [], funds: [], budgets: [],
+    expenses: [{ id: 'expense', name: 'Train', category: 'Travel', date: '2026-11-25', amount: 36, rate: .75,
+      currency: 'EUR', tags: ['#Work'], notes: 'Keep this note', shares: [{ id: 'split', name: 'Friend', amount: 5, repaid: 2 }] }]
+  }
+  doc.tags = ['Work']
+  doc.blocks = [{ id: 'columns', type: 'columns', text: '', cols: [
+    [{ id: 'source', type: 'connection', text: 'Team feed', connectionId: 'rss', tags: ['#Productivity'], panelConfig: { count: 6 } }], []
+  ] }, { id: 'image', type: 'image', text: 'Photo caption', imageAlt: 'A map', imageAlign: 'center', style: '35' },
+  { id: 'embed', type: 'embed', text: '', embedHeight: 240 }]
+  const raw = { schema: 49, settings: { defaultCurrency: 'cad', blockPins: ['h2', 'h2', false, 'table'] }, pages: { [ledger.id]: ledger, [doc.id]: doc },
+    connections: [{ id: 'rss', kind: 'rss', name: 'Updates' }], tags: { Work: '#5279c5' } }
+  const data = normalize(migrate(raw).data)
+  const savedLedger = data.pages[ledger.id]
+  const expense = savedLedger.money.expenses[0]
+  assert.equal(data.settings.defaultCurrency, 'CAD')
+  assert.deepEqual(data.settings.blockPins, ['h2', 'table'])
+  const [image, embed] = data.pages[doc.id].blocks.slice(1)
+  assert.equal(image.imageAlt, 'A map')
+  assert.equal(image.imageAlign, 'center')
+  assert.equal(image.style, '35')
+  assert.equal(embed.embedHeight, 240)
+  assert.equal(newPage('money', 'New ledger', null, data.settings.defaultCurrency).money.currency, 'CAD')
+  assert.equal(savedLedger.money.currency, 'GBP')
+  assert.deepEqual(savedLedger.tags, ['Home'])
+  assert.equal(baseExpense(expense), 27)
+  assert.equal(expense.shares[0].repaid, 2)
+  assert.deepEqual(expenseCategories(savedLedger.money), ['Travel'])
+  renameTag(data, 'Work', 'Client')
+  renameTag(data, 'Productivity', 'Planning')
+  assert.deepEqual(expense.tags, ['Client'])
+  const source = namedPagePanels(data.pages, panel => panel.title, data.connections).find(panel => panel.connectionId === 'rss')
+  assert.deepEqual(source.tags, ['Client', 'Planning'])
+  assert.equal(source.type, 'feed')
+  editLinkedPanel(data, source.source, config => { config.count = 12 })
+  const linked = linkedPanel(data, source.source)
+  assert.equal(linked.config.count, 12)
+  assert.deepEqual(linked.config.conns, ['rss'])
+  const project = newPage('project', 'Build')
+  assert.deepEqual(projectTools(project, false), [])
+  assert.deepEqual(projectTools(project, true), ['tasks'])
+  project.view.projectTab = 'trello'
+  assert.deepEqual(projectTools(project, true), ['tasks', 'trello'])
+  project.view.projectTools = ['tasks', 'tasks', 'unknown']
+  assert.deepEqual(projectTools(project, true), ['tasks'])
+  useApp.setState({ data })
+  const catalog = renderToStaticMarkup(React.createElement(CatalogBrowser, {
+    groups: ['Connections'], items: [{ id: 'feed', group: 'Connections', icon: 'rss', label: source.name, tags: source.tags, choose() {} }],
+    searchLabel: 'Search sources', empty: 'No sources match.', filterTags: true
+  }))
+  assert.match(catalog, /Filter by tag/)
+  assert.match(catalog, /Team feed/)
+  assert.match(catalog, /Client · Planning/)
+  const money = renderToStaticMarkup(React.createElement(MoneyPage, { page: savedLedger }))
+  assert.match(money, /Money tracker settings/)
+  assert.match(money, /Keep this note/)
+  assert.doesNotMatch(money, /Spent this month/)
+  console.log('Default currency, legacy amounts, tag renames, connection sources, shared catalog and project tools passed.')
 }
 test().catch(error=>{console.error(error);process.exitCode=1})

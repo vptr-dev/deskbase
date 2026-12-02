@@ -1,4 +1,6 @@
 import { RenameSource } from '../components/RenameSource'
+import { TagChoices, TagList } from '../components/Tags'
+import { CatalogBrowser, type CatalogEntry } from '../components/CatalogBrowser'
 import { isDesktop } from '../lib/api'
 import { addDesktopWidget, showPageOnDesktop } from '../lib/desktop'
 import { isMoodBoard } from '../../../shared/mood-board'
@@ -16,9 +18,9 @@ import { splitAtHeading } from '../lib/documentTools'
 import { makeChecklistTask, openChecklistTask } from '../lib/checklistTasks'
 import { EmbeddedWidget } from '../components/EmbeddedWidget'
 import { blockTextColor } from '../lib/look'
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { act, getData, openPage, toast, updatePage, useApp, useData } from '../store'
+import { act, batchButtonEdits, getData, openPage, toast, updatePage, useApp, useData } from '../store'
 import { blocksToText, clearSelection, useSelection, type ColumnRef } from '../lib/selection'
 import type { Block, BlockType, Page, PageType, WidgetType } from '../types'
 import { uid } from '../lib/util'
@@ -30,7 +32,7 @@ import { Glyph, Icon } from '../components/Icon'
 import { ToolBody } from './ToolBody'
 import { DatabaseView } from './DatabasePage'
 import {
-  BookmarkBlock, ButtonBlock, EmbedBlock, EquationBlock, ImageBlock, InlineText, LinkBlock, PagePicker, SyncedBlock, TocBlock,
+  BookmarkBlock, ButtonBlock, EmbedBlock, EquationBlock, ImageBlock, InlineText, LinkBlock, PagePicker, SyncedBlock, TocBlock, UrlInput,
   blockLink, findBlock, imageFromFile, mentionOptions, parseBlockLink, type MentionState
 } from '../components/Blocks'
 
@@ -82,6 +84,8 @@ const SLASH: SlashItem[] = [
   ...creativeOptions.filter(item=>item.name!=='Mood board').map(item => ({ type: 'studio' as const, creative: item.name, label: item.name, icon:item.icon, hint:'Inline',category:item.group,
     keywords:item.name==='Comparison'?'draft comparison sketch practice before after image text':'creative project' })),
   { type: 'tool', label: 'Existing tool', icon: 'pageLink', hint: 'Linked view', category: 'Utilities' },
+  { type: 'tool', tool: 'database', label: 'Database', icon: 'database', hint: 'Create a table with custom fields', category: 'Tracking' },
+  { type: 'database', label: 'Existing database', icon: 'database', hint: 'Link a database you already use', category: 'Tracking' },
   { type: 'toc', label: 'Table of contents', icon: 'toc', hint: '' },
   { type: 'link', label: 'Link to page', icon: 'pageLink', hint: '' },
   { type:'bookmark', label:'Web content', icon:'bookmark', hint:'Bookmark or embed', choices:[
@@ -98,6 +102,31 @@ const SLASH: SlashItem[] = [
 
 const blockMatches = (item:SlashItem,query:string):boolean => item.label.toLowerCase().includes(query) ||
   item.type.includes(query) || !!item.keywords?.includes(query) || !!item.choices?.some(choice=>blockMatches(choice,query))
+
+function BlockLibrary({ catalog, close, choose, templates }: {
+  catalog: SlashItem[]; close: () => void; choose: (item: SlashItem) => void; templates?: () => void
+}): JSX.Element {
+  const pins = useData(d => d.settings.blockPins)
+  const items: CatalogEntry[] = catalog.flatMap(parent => (parent.choices ?? [parent]).map(item => {
+    const id = [item.type, item.tool, item.panel, item.creative, item.cols].filter(Boolean).join(':')
+    return {
+      id, label: item.label, icon: item.icon, group: item.category || parent.category || 'Essentials',
+      description: item.hint.length > 4 ? item.hint : undefined,
+      keywords: [parent.label, item.keywords, item.type, item.hint].filter(Boolean).join(' '),
+      choose: () => choose(item), pinned: pins?.includes(id),
+      togglePin: () => act(d => {
+        const current = d.settings.blockPins ?? []
+        d.settings.blockPins = current.includes(id) ? current.filter(key => key !== id) : [...current, id]
+      }, { history: false })
+    }
+  }))
+  const pinned = items.filter(item => item.pinned).map(item => ({ ...item, id: 'pin:' + item.id, group: 'Pinned' }))
+  const groups = [...new Set([...pinned, ...items].map(item => item.group))]
+  return <Modal title="Insert a block" width={820} className="creation-dialog" onClose={close}>
+    <CatalogBrowser items={[...pinned, ...items]} groups={groups} searchLabel="Search blocks" empty="No matching blocks." focusSearch />
+    {templates && <div className="modal-foot"><Button small kind="ghost" icon="copy" onClick={templates}>Block templates</Button></div>}
+  </Modal>
+}
 
 function BlockVariants({item,close,choose}:{item:SlashItem;close:()=>void;choose:(option:SlashItem)=>void}):JSX.Element {
   const [query,setQuery]=useState('')
@@ -128,6 +157,16 @@ const COLOR_NAMES = ['gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purp
 const bgColor = (c?: string): string | undefined => (!c ? undefined : c.startsWith('#') ? `color-mix(in srgb, ${c} 16%, transparent)` : `var(--bc-${c})`)
 const EMPTY: Block[] = []
 const NONE: string[] = []
+const hasBlockContent = (block: Block): boolean => block.type !== 'p' || !!block.text || !!block.tags?.length
+
+function unwrapLayout(layout: Block, blocks: Block[]): Block[] {
+  const content: Block[] = blocks.length ? blocks : [{ id: uid(), type: 'p', text: '' }]
+  if (layout.tags?.length) {
+    const first = content[0]
+    content[0] = { ...first, tags: [...new Set([...first.tags ?? [], ...layout.tags])] }
+  }
+  return content
+}
 
 function ColorRows({ text, bg, onText, onBg }: { text?: string; bg?: string; onText: (c: string) => void; onBg: (c: string) => void }): JSX.Element {
   const name = (n: string): string => n[0].toUpperCase() + n.slice(1)
@@ -234,6 +273,8 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
   const [slash, setSlash] = useState<{ id: string; el: HTMLElement; q: string } | null>(null)
   const [mention, setMention] = useState<MentionState | null>(null)
   const [handleMenu, setHandleMenu] = useState<{ id: string; el: HTMLElement | { x: number; y: number } } | null>(null)
+  const [tagEditor, setTagEditor] = useState('')
+  const [addressEditor, setAddressEditor] = useState('')
   const [dragOver, setDragOver] = useDropHighlight<string>()
   useEffect(() => {
     const cancel = (): void => {
@@ -246,9 +287,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
     return () => { window.removeEventListener('blur', cancel); cancel() }
   }, [pageId, col?.block, col?.index])
   const selectionAnchor = useRef<string | null>(null)
-  const [insertQuery, setInsertQuery] = useState('')
-  const [browseBlocks, setBrowseBlocks] = useState(false)
-  const [insertMenu, setInsertMenu] = useState<{ x: number; y: number } | null>(null)
+  const [insertMenu, setInsertMenu] = useState<{ near?: string; above?: boolean } | null>(null)
   useEffect(() => {
     if (!locked) return
     setInsertMenu(null)
@@ -257,6 +296,8 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
     setMention(null)
     setFmt(null)
     setMove(null)
+    setTagEditor('')
+    setAddressEditor('')
     setDragOver(null)
   }, [locked, setDragOver])
   const columnBlock = col?.block
@@ -288,6 +329,9 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
   const edit = (fn: (b: Block[]) => void, key?: string): void => updatePage(pageId, (p) => { const l = listOf(p, col); if (l) fn(l) }, key)
   const setBlock = (id: string, fn: (b: Block) => void, key?: string): void =>
     edit((bs) => { const b = bs.find((x) => x.id === id); if (b) fn(b) }, key)
+  const indentBlock = (id: string, offset: number): void => setBlock(id, block => {
+    block.indent = Math.max(0, Math.min(4, (block.indent ?? 0) + offset))
+  })
   const current = (): Block[] => listOf(getData().pages[pageId], col) ?? EMPTY
 
   /** Wraps the selected text in marks (or takes them off when they are already there). */
@@ -372,13 +416,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
   }
 
   /** The + beside a block: a new line below (or above) with the block menu open. */
-  const addNear = (id: string, above: boolean): void => {
-    const nb: Block = { id: uid(), type: 'p', text: '/' }
-    edit((bs) => { const i = bs.findIndex((x) => x.id === id); bs.splice(above ? i : i + 1, 0, nb) })
-    clearSelection()
-    focusBlock(nb.id, 'end')
-    requestAnimationFrame(() => requestAnimationFrame(() => { const el = refs.get(nb.id); if (el) setSlash({ id: nb.id, el, q: '' }) }))
-  }
+  const addNear = (id: string, above: boolean): void => { clearSelection(); openBlockPicker(id, above) }
 
   const applySlash = (id: string, s: SlashItem, query = ''): void => {
     if (locked || !catalog.some(item=>item===s || item.choices?.includes(s))) return
@@ -394,7 +432,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
       const preset=s.creative==='Mood board' && (term==='pegboard'||term==='peg board')?'Pegboard':
         s.creative==='Mood board'&&term==='reference sheet'?'Reference sheet':s.creative
       const creative = preset ? creativeBlock(preset, pageId) : undefined
-      const tool = creative?.source ?? (s.tool ? newPage(s.tool, undefined, pageId) : undefined)
+      const tool = creative?.source ?? (s.tool ? newPage(s.tool, undefined, pageId, getData().settings.defaultCurrency) : undefined)
       let nextId = ''
       act(d => {
         const page = d.pages[pageId]
@@ -405,9 +443,10 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
         const before = line.text.replace(/\/[^/]*$/, '')
         const block: Block = creative?.block ?? (workflow
           ? {id:uid(),type:'panel',text:workflow==='custom-tracker'?'Workflow':s.label,panelType:'custom-tracker',panelConfig:{fields:workflowFields(workflow)}}
-          : { id: uid(), type: 'tool', text: '', ref: tool?.id })
+          : { id: uid(), type: s.tool === 'database' ? 'database' : 'tool', text: '', ref: tool?.id })
         const index = before ? at + 1 : at
         if (before) line.text = before
+        else if (line.tags?.length) block.tags = [...line.tags]
         list.splice(index, before ? 0 : 1, block)
         if (tool) { tool.inlineTool = true; tool.title = availablePageTitle(d.pages, tool); d.pages[tool.id] = tool; page.children.push(tool.id) }
         let next = list[index + 1]
@@ -428,11 +467,9 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
     changeType(id, s.type, s.cols)
   }
 
-  const openBlockPicker = (x: number, y: number): void => {
+  const openBlockPicker = (near?: string, above?: boolean): void => {
     setSlash(null)
-    setInsertQuery('')
-    setBrowseBlocks(false)
-    setInsertMenu({ x, y })
+    setInsertMenu({ near, above })
   }
 
   const slashMatches = (q: string): SlashItem[] => {
@@ -460,6 +497,18 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
 
   const onKey = (e: React.KeyboardEvent<HTMLTextAreaElement>, b: Block, idx: number): void => {
     const el = e.currentTarget
+    if (locked || e.nativeEvent.isComposing) return
+    if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'Enter') {
+      e.preventDefault()
+      openBlockPicker(b.id)
+      return
+    }
+    if (e.altKey && e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault()
+      e.stopPropagation()
+      indentBlock(b.id, e.key === 'ArrowRight' ? 1 : -1)
+      return
+    }
     if(e.altKey && e.shiftKey && e.key.toLowerCase()==='m'){e.preventDefault();setMove({ids:targetsOf(b.id),index:0,before:true});return}
     if (mention && ['ArrowUp', 'ArrowDown', 'Enter', 'Escape', 'Tab'].includes(e.key)) {
       if (e.key === 'Escape') { e.preventDefault(); setMention(null) }
@@ -494,7 +543,12 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
       if (k === 'h' && e.shiftKey) return run(() => paintSel(b.id, 'yellow', true))
       if (k === 'k' && sel) return run(() => linkSel(b.id))
     }
-    if (e.key === 'Enter' && !e.shiftKey && b.type !== 'code') {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && b.type === 'todo') {
+      e.preventDefault()
+      setBlock(b.id, x => { x.checked = !x.checked })
+      return
+    }
+    if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && b.type !== 'code') {
       e.preventDefault()
       const before = el.value.slice(0, el.selectionStart)
       const after = el.value.slice(el.selectionEnd)
@@ -502,11 +556,6 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
       if (listy && !el.value) { changeType(b.id, 'p'); return }
       setBlock(b.id, (x) => { x.text = before })
       insertAfter(b.id, { type: listy ? b.type : 'p', text: after, indent: TOGGLES.has(b.type) && b.open ? (b.indent ?? 0) + 1 : b.indent })
-      return
-    }
-    if (e.key === 'Enter' && e.ctrlKey && b.type === 'todo') {
-      e.preventDefault()
-      setBlock(b.id, (x) => { x.checked = !x.checked })
       return
     }
     if (e.key === 'Backspace' && el.selectionStart === 0 && el.selectionEnd === 0) {
@@ -518,21 +567,25 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
         if (prev.type === 'divider') { edit((bs) => { bs.splice(idx - 1, 1) }); return }
         if (!refs.has(prev.id)) {
           // Nothing to join with (an image, a bookmark…): an empty line just goes away.
-          if (!b.text) { edit((bs) => { bs.splice(idx, 1) }); if (blocks.length === 1) insertAfter(prev.id) }
+          if (!b.text && !b.tags?.length) { edit((bs) => { bs.splice(idx, 1) }); if (blocks.length === 1) insertAfter(prev.id) }
           return
         }
         const pos = prev.text.length
         edit((bs) => {
           bs[idx - 1].text += b.text
+          if (b.tags?.length) bs[idx - 1].tags = [...new Set([...bs[idx - 1].tags ?? [], ...b.tags])]
           bs.splice(idx, 1)
         })
         focusBlock(prev.id, pos)
       }
       return
     }
-    if (e.key === 'Tab' && ['todo', 'bullet', 'number', 'p'].includes(b.type)) {
+    if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
       e.preventDefault()
-      setBlock(b.id, (x) => { x.indent = Math.max(0, Math.min(4, (x.indent ?? 0) + (e.shiftKey ? -1 : 1))) })
+      const to = e.key === 'ArrowUp' ? idx - 1 : idx + 1
+      if (to < 0 || to >= blocks.length) return
+      edit((bs) => { const [m] = bs.splice(idx, 1); bs.splice(to, 0, m) })
+      focusBlock(b.id)
       return
     }
     if (e.key === 'ArrowUp' && idx > 0 && !el.value.slice(0, el.selectionStart).includes('\n')) {
@@ -549,14 +602,6 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
       if (!refs.has(blocks[j].id)) return
       e.preventDefault()
       focusBlock(blocks[j].id, 'start')
-      return
-    }
-    if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-      e.preventDefault()
-      const to = e.key === 'ArrowUp' ? idx - 1 : idx + 1
-      if (to < 0 || to >= blocks.length) return
-      edit((bs) => { const [m] = bs.splice(idx, 1); bs.splice(to, 0, m) })
-      focusBlock(b.id)
       return
     }
     if (e.ctrlKey && e.key.toLowerCase() === 'd') {
@@ -628,6 +673,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
     const items: MenuItem[] = [
       ...(targetsOf(id).length > 1 ? [{ label: `${targetsOf(id).length} blocks`, disabled: true }] : []),
       { label: 'Delete', icon: 'trash', danger: true, hint: 'Del', onClick: () => deleteBlocks(pageId, targetsOf(id), col) },
+      { label: 'Edit tags', icon: 'tag', onClick: () => setTagEditor(id) },
       { label: 'Duplicate', icon: 'copy', hint: 'Ctrl D', onClick: () => { const ts = targetsOf(id); edit((bs) => { const picked = bs.filter((x) => ts.includes(x.id)); const last = Math.max(...picked.map((x) => bs.indexOf(x))); bs.splice(last + 1, 0, ...picked.map(cloneBlock)) }) } },
       { label: 'Insert above', icon: 'plus', onClick: () => addNear(id, true) },
       { label: 'Insert below', icon: 'plus', onClick: () => addNear(id, false) }
@@ -635,6 +681,10 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
     if (TEXT_TYPES.has(b.type) || b.type === 'divider') {
       items.push({ label: 'Copy as synced block', icon: 'refresh', onClick: () => { navigator.clipboard.writeText(blockLink(pageId, id)).then(() => toast('Synced block copied. Paste it on an empty line.', { icon: 'refresh' })).catch(() => {}) } })
     }
+    if (TEXT_TYPES.has(b.type)) items.push(
+      { label: 'Indent', hint: 'Alt Shift →', disabled: (b.indent ?? 0) >= 4, onClick: () => indentBlock(id, 1) },
+      { label: 'Outdent', hint: 'Alt Shift ←', disabled: !b.indent, onClick: () => indentBlock(id, -1) }
+    )
     if (b.type === 'divider') {
       items.push({ divider: true, label: '' }, ...DIVIDERS.map(([v, label]) => ({ label, checked: (b.style || 'line') === v, onClick: () => setBlock(id, (x) => { x.style = v === 'line' ? undefined : v }) })))
     }
@@ -665,27 +715,33 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
       const n = b.cols?.length ?? 0
       items.push({ divider: true, label: '' },
         { label: 'Add a column', icon: 'plus', disabled: n >= 12, onClick: () => setBlock(id, (x) => { x.cols = [...(x.cols ?? []), [{ id: uid(), type: 'p', text: '' }]]; x.widths = undefined }) },
-        { label: 'Remove last column', icon: 'minus', disabled: n <= 2, onClick: () => setBlock(id, (x) => { if (!x.cols || x.cols.length <= 2) return; const last = x.cols.pop()!; x.cols[x.cols.length - 1].push(...last.filter((y) => y.text || y.type !== 'p')); x.widths = undefined }) },
+        { label: 'Merge last column', icon: 'minus', disabled: n <= 2, onClick: () => setBlock(id, (x) => { if (!x.cols || x.cols.length <= 2) return; const last = x.cols.pop()!; x.cols[x.cols.length - 1].push(...last.filter(hasBlockContent)); x.widths = undefined }) },
         { label: 'Even widths', icon: 'columns', disabled: !b.widths, onClick: () => setBlock(id, (x) => { x.widths = undefined }) },
-        { label: 'Unwrap columns', icon: 'rows', onClick: () => edit((bs) => { const i = bs.findIndex((x) => x.id === id); const inner = (bs[i].cols ?? []).flat().filter((y) => y.text || y.type !== 'p'); bs.splice(i, 1, ...(inner.length ? inner : [{ id: uid(), type: 'p' as BlockType, text: '' }])) }) })
+        { label: 'Unwrap columns', icon: 'rows', onClick: () => edit(bs => {
+          const i = bs.findIndex(x => x.id === id)
+          if (i < 0) return
+          const layout = bs[i]
+          bs.splice(i, 1, ...unwrapLayout(layout, (layout.cols ?? []).flat().filter(hasBlockContent)))
+        }) })
     }
     if (b.type === 'tabs') {
       items.push({ divider: true, label: '' },
         { label: 'Add a tab', icon: 'plus', onClick: () => setBlock(id, (x) => { x.cols = [...(x.cols ?? []), [{ id: uid(), type: 'p', text: '' }]]; x.labels = [...(x.labels ?? []), ''] }) },
         { label: 'Unwrap tabs', icon: 'rows', onClick: () => edit((bs) => {
           const i = bs.findIndex((x) => x.id === id)
+          if (i < 0) return
           const t = bs[i]
           const inner: Block[] = []
           ;(t.cols ?? []).forEach((c, ci) => {
-            const body = c.filter((y) => y.text || y.type !== 'p')
+            const body = c.filter(hasBlockContent)
             if (!body.length) return
             inner.push({ id: uid(), type: 'h3', text: t.labels?.[ci] || `Tab ${ci + 1}` }, ...body)
           })
-          bs.splice(i, 1, ...(inner.length ? inner : [{ id: uid(), type: 'p' as BlockType, text: '' }]))
+          bs.splice(i, 1, ...unwrapLayout(t, inner))
         }) })
     }
     if ((b.type === 'image' || b.type === 'bookmark' || b.type === 'embed') && b.url) {
-      items.push({ divider: true, label: '' }, { label: 'Change address', icon: 'link', onClick: () => setBlock(id, (x) => { x.url = undefined; x.meta = undefined }) })
+      items.push({ divider: true, label: '' }, { label: b.type === 'embed' ? 'Embed settings' : 'Change address', icon: 'link', onClick: () => setAddressEditor(id) })
       if (b.type === 'bookmark') items.push({ label: 'Show as embed', icon: 'embed', onClick: () => setBlock(id, (x) => { x.type = 'embed' }) })
       if (b.type === 'embed') items.push({ label: 'Show as bookmark', icon: 'bookmark', onClick: () => setBlock(id, (x) => { x.type = 'bookmark'; x.meta = undefined }) })
     }
@@ -733,28 +789,27 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
         if(index>=0)bs.splice(index+1,0,...copies)
         else if(request.id==='')bs.push(...copies)
       })} replace={replacement=>{edit(bs=>{const i=bs.findIndex(x=>x.id===request.id);if(i>=0)bs.splice(i,1,replacement)});lineAfter(replacement.id)}}/>}
-        {insertMenu && <Popover anchor={insertMenu} onClose={() => setInsertMenu(null)} width={300} className="block-catalog" stablePoint>
-          <div className="row gap-xs block-catalog-search">
-            <input className="input input-sm grow" autoFocus type="search" aria-label="Find a block" placeholder="Find a block" value={insertQuery} onChange={event => setInsertQuery(event.target.value)} onKeyDown={event => {
-              if (event.key !== 'ArrowDown' && event.key !== 'Enter') return
-              const first = event.currentTarget.closest('.block-catalog')?.querySelector<HTMLButtonElement>('[role="menuitem"]')
-              if (!first) return
-              event.preventDefault()
-              if (event.key === 'Enter') first.click()
-              else first.focus()
-            }} />
-            <Button small onClick={() => setBrowseBlocks(!browseBlocks)}>{browseBlocks ? 'Essentials' : 'Browse all'}</Button>
-          </div>
-          <Menu onClose={() => setInsertMenu(null)} items={groupedBlockItems(browseBlocks && !insertQuery.trim() ? catalog : slashMatches(insertQuery), item => {
+        {insertMenu && <BlockLibrary catalog={catalog} close={() => setInsertMenu(null)}
+          choose={item => {
+            setInsertMenu(null)
+            batchButtonEdits(() => {
               const tail = current().at(-1)
-              const id = tail?.type === 'p' && !tail.text ? tail.id : insertAfter(tail?.id ?? '')
-              applySlash(id, item, insertQuery)
-            })} />
-          {insertQuery.trim() && !slashMatches(insertQuery).length && <p className="pad small muted">No matching blocks</p>}
-          {!compatibleOnly && <div className="block-catalog-templates"><Button small kind="ghost" icon="copy" onClick={()=>{
-            setInsertMenu(null);setRequest({action:'shelf',id:current().at(-1)?.id ?? ''})
-          }}>Block templates</Button></div>}
-        </Popover>}
+              let id = insertMenu.near ? undefined : tail?.type === 'p' && !tail.text ? tail.id : undefined
+              if (!id) {
+                const placeholder: Block = { id: uid(), type: 'p', text: '' }
+                edit(bs => {
+                  const index = bs.findIndex(b => b.id === insertMenu.near)
+                  bs.splice(index < 0 ? bs.length : index + (insertMenu.above ? 0 : 1), 0, placeholder)
+                })
+                id = placeholder.id
+              }
+              applySlash(id, item)
+            })
+          }}
+          templates={compatibleOnly || insertMenu.above ? undefined : () => {
+            setInsertMenu(null)
+            setRequest({ action: 'shelf', id: insertMenu.near ?? current().at(-1)?.id ?? '' })
+          }} />}
       {blocks.map((b, idx) => {
         if (hidden.has(b.id)) return null
         num = b.type === 'number' ? num + 1 : 0
@@ -773,7 +828,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
           onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>) => live.current.onKey(e, b, idx),
           onChange: (v: string) => live.current.onChange(b, v, refs.get(b.id) ?? null),
           onPaste: (e: React.ClipboardEvent<HTMLTextAreaElement>) => live.current.onPaste(e, b),
-          placeholder: idx === 0 && blocks.length === 1 && !col ? '' : b.type.startsWith('h') || headLevel ? 'Heading' : b.type === 'p' ? '' : isToggle ? 'Toggle' : 'List item'
+          placeholder: idx === 0 && blocks.length === 1 && b.type === 'p' ? 'Type / for blocks' : b.type.startsWith('h') || headLevel ? 'Heading' : b.type === 'p' ? '' : isToggle ? 'Toggle' : 'List item'
         }
         let content: JSX.Element
         switch (b.type) {
@@ -893,7 +948,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
                 </button>
               </div>
             )}
-            <div className="block-main">{content}</div>
+            <div className="block-main">{content}{!!b.tags?.length && <TagList tags={b.tags} />}</div>
           </div>
         )
         }} />
@@ -901,12 +956,11 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
       {!locked && <div className="blocks-tail" role="button" tabIndex={0} aria-label="Insert a block"
         onContextMenu={e => {
           e.preventDefault(); e.stopPropagation()
-          openBlockPicker(e.clientX, e.clientY)
+          openBlockPicker()
         }} onKeyDown={e => {
           if (!['Enter', ' ', 'ContextMenu', 'F10'].includes(e.key) || (e.key === 'F10' && !e.shiftKey)) return
           e.preventDefault()
-          const box = e.currentTarget.getBoundingClientRect()
-          openBlockPicker(box.left, box.top)
+          openBlockPicker()
         }} onClick={() => {
           const last = blocks[blocks.length - 1]
           if (!last || last.text || last.type !== 'p') insertAfter(last?.id ?? '')
@@ -923,6 +977,27 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
           </div>
         </Popover>
       )}
+      {!locked && tagEditor && blocks.some(b => b.id === tagEditor) && <Modal title="Block tags" width={360} onClose={() => setTagEditor('')}>
+        <TagChoices tags={blocks.find(b => b.id === tagEditor)?.tags ?? []} set={tags => setBlock(tagEditor, block => { block.tags = tags })} />
+      </Modal>}
+      {!locked && addressEditor && (() => {
+        const block = blocks.find(b => b.id === addressEditor)
+        if (!block) return null
+        return <Modal title={block.type === 'embed' ? 'Embed settings' : 'Change address'} width={470} onClose={() => setAddressEditor('')}>
+          <div className="modal-body form">
+            <UrlInput placeholder="Address" initial={block.url ?? ''} onSubmit={url => {
+              if (url !== block.url) setBlock(block.id, b => { b.url = url; b.meta = undefined })
+              setAddressEditor('')
+            }} />
+            {block.type === 'embed' && <label>Frame height<select className="input" value={block.embedHeight ?? ''} onChange={e => {
+              const value = Number(e.target.value)
+              setBlock(block.id, b => { b.embedHeight = value || undefined })
+            }}>
+              <option value="">Automatic</option><option value={240}>Compact</option><option value={400}>Medium</option><option value={640}>Tall</option>
+            </select></label>}
+          </div>
+        </Modal>
+      })()}
       {fmt && !locked && !slash && !mention && (
         createPortal(
         <div className="fmt-bar" style={{ top: Math.max(8, fmt.top - 42), left: Math.max(8, fmt.left) }} onMouseDown={(e) => e.preventDefault()}>
@@ -1004,7 +1079,9 @@ function InlineTool({ block, pageId, locked, onPick }: { block: Block; pageId: s
     </header>
     {picking && !locked && <SourceSelect label="Shared source" value={target.id} options={candidates.map(page => ({ value: page.id, label: page.title || info.name }))} onChange={id => { onPick(id); setPicking(false) }} />}
     {renaming && !locked && <RenameSource page={target} onClose={() => setRenaming(false)} />}
-    <div className="inline-tool-body"><ToolBody key={target.id} page={target} embedded layoutReadOnly={locked} /></div>
+    <div className="inline-tool-body"><ToolBody key={target.id} page={target} embedded layoutReadOnly={locked}
+      projectNotes={target.type === 'project' && target.blocks.some(block => block.text || block.type !== 'p' || block.tags?.length)
+        ? <BlockEditor pageId={target.id} locked={locked || target.locked} /> : undefined} /></div>
   </section>
 }
 
@@ -1046,6 +1123,7 @@ function InlineDatabase({ block, pageId, locked, set }: { block: Block; pageId: 
 
 /** Notion-style tabs: each tab holds its own blocks. Double-click a tab to rename it, right-click for more. */
 function TabsBlock({ block, pageId, locked, compatibleOnly, set }: { block: Block; pageId: string; locked?: boolean; compatibleOnly?: boolean; set: (fn: (b: Block) => void, key?: string) => void }): JSX.Element {
+  const tabId = useId()
   const [active, setActive] = useState(0)
   useLayoutEffect(() => {
     const reveal = (event: Event): void => {
@@ -1078,13 +1156,27 @@ function TabsBlock({ block, pageId, locked, compatibleOnly, set }: { block: Bloc
   }
   return (
     <div className="tabs-block">
-      <div className="tabs-bar" role="tablist">
+      <div className="tabs-bar" role="tablist" aria-label="Block tabs">
         {Array.from({ length: n }, (_, i) => (renaming === i && !locked ? (
           <input key={i} className="tabs-input" autoFocus value={labels[i] ?? ''} placeholder={`Tab ${i + 1}`}
             onChange={(e) => set((x) => { const ls = x.labels ?? []; while (ls.length < n) ls.push(''); ls[i] = e.target.value; x.labels = ls }, 'tabname:' + block.id)}
-            onBlur={() => setRenaming(null)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') setRenaming(null) }} />
+            onBlur={() => setRenaming(null)} onKeyDown={e => {
+              if (e.key !== 'Enter' && e.key !== 'Escape') return
+              e.preventDefault()
+              setRenaming(null)
+              requestAnimationFrame(() => document.getElementById(`${tabId}-${i}`)?.focus())
+            }} />
         ) : (
-          <button key={i} role="tab" aria-selected={i === at} className={`tabs-tab ${i === at ? 'active' : ''} ${tabTarget === String(i) ? 'drop-target-tab' : ''}`}
+          <button key={i} type="button" role="tab" id={`${tabId}-${i}`} aria-controls={tabId + '-panel'} aria-selected={i === at}
+            tabIndex={i === at ? 0 : -1} className={`tabs-tab ${i === at ? 'active' : ''} ${tabTarget === String(i) ? 'drop-target-tab' : ''}`}
+            onKeyDown={e => {
+              if (e.key === 'F2' && !locked) { e.preventDefault(); setRenaming(i); return }
+              if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
+              e.preventDefault()
+              const next = e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : (i + (e.key === 'ArrowRight' ? 1 : n - 1)) % n
+              setActive(next)
+              document.getElementById(`${tabId}-${next}`)?.focus()
+            }}
             draggable={!locked} onDragStart={e => {
               e.stopPropagation(); draggedTab.current = i; e.dataTransfer.setData('application/x-deskbase-tab', block.id); e.dataTransfer.effectAllowed = 'move'
             }} onDragEnd={() => { draggedTab.current = null }} onDragOver={e => {
@@ -1118,7 +1210,7 @@ function TabsBlock({ block, pageId, locked, compatibleOnly, set }: { block: Bloc
           </button>
         )}
       </div>
-      <div className="tabs-body">
+      <div className="tabs-body" role="tabpanel" id={tabId + '-panel'} aria-labelledby={`${tabId}-${at}`}>
         <BlockEditor key={at} pageId={pageId} locked={locked} compatibleOnly={compatibleOnly} col={{ block: block.id, index: at }} />
       </div>
       {menu && (

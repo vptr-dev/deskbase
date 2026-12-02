@@ -2,19 +2,14 @@ import { useState } from 'react'
 import { openFromClick } from '../lib/tabs'
 import { CONN_INFO, notionPagesOf } from '../lib/connections'
 import { openView, useData } from '../store'
-import type { Block, ConnectionKind } from '../types'
+import type { Block } from '../types'
+import { connectionPanel } from '../lib/widgetSources'
 import { Icon } from './Icon'
 import { PanelBody } from './PanelBody'
 import { Button, Modal, SourceSelect } from './ui'
 import { ConnFields } from './WidgetConfig'
 import { WidgetActionHost } from './WidgetActionHost'
 import { WidgetBody } from './Widgets'
-
-function panelType(kind: Exclude<ConnectionKind, 'notion'>) {
-  if (kind === 'calendar') return 'events' as const
-  if (kind === 'rss') return 'feed' as const
-  return kind
-}
 
 export function InlineConnection({ block, locked, patch }: {
   block: Block
@@ -25,15 +20,12 @@ export function InlineConnection({ block, locked, patch }: {
   const connections = useData(d => d.connections)
   const connection = connections.find(c => c.id === block.connectionId)
   const data = useData(d => d)
-  const type = connection && connection.kind !== 'notion' ? panelType(connection.kind) : null
+  const linked = connectionPanel(block, connections)
+  const type = linked?.type
   const set = (key: string, value: unknown): void => {
     patch(b => { (b.panelConfig ??= {})[key] = value })
   }
-  const widget = {
-    id: block.id,
-    type: type ?? ('note' as const),
-    config: { conns: connection ? [connection.id] : [], count: 8, summary: true, ...block.panelConfig, conn: connection?.id }
-  }
+  const widget = linked ?? { id: block.id, type: 'note' as const, config: {} }
   const select = (id: string): void => patch(b => {
     if (connections.find(item => item.id === id)?.kind !== connection?.kind) delete b.panelConfig
     else if (b.panelConfig) delete b.panelConfig.conns

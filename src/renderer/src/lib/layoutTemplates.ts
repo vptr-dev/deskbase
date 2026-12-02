@@ -117,13 +117,14 @@ function layoutCopier(snapshot: AppData, d: AppData, mode: TemplateMode) {
   return { copyPage, config }
 }
 
-export function createFromPageLayout(templateId: string, parent: string | null, title: string | undefined, mode: TemplateMode): string {
+export function createFromPageLayout(templateId: string, parent: string | null, title: string | undefined, mode: TemplateMode, tags?: string[]): string {
   const snapshot = getData()
   let id = ''
   act(d => {
     const page = snapshot.pages[templateId]
     const copier = layoutCopier(snapshot, d, mode)
     id = copier.copyPage(templateId, parent, title)
+    if (tags?.length) d.pages[id].tags = [...new Set([...d.pages[id].tags ?? [], ...tags])]
     if (mode === 'linked' && !['doc','dashboard'].includes(page.type)) {
       const copy = d.pages[id]
       copy.type = 'doc'; delete copy.db; delete copy.wishlist

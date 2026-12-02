@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { act, duplicatePage, movePage, openPage, openView, openSettings, renamePageTitle, setOverlay, setSettings, trashPage, updatePage, useApp, useData } from '../store'
 import { newTab, openFromClick } from '../lib/tabs'
 import { typeInfo } from '../lib/defaults'
-import { switchAppWorkspace } from '../lib/desktop'
+import { removeSpace, switchAppWorkspace } from '../lib/desktop'
 import { currentAppWorkspace } from '../lib/workspaces'
 import { NewWorkspace } from './NewWorkspace'
 import { api, type UpdateStatus } from '../lib/api'
@@ -388,6 +388,8 @@ function SpaceSwitcher(): JSX.Element {
         </div>
         <button className="menu-item" onClick={() => { setCreating(true); setEl(null) }}><span className="menu-icon"><Icon name="plus" size={14} /></span><span className="menu-label">New app workspace</span></button>
         <button className="menu-item" onClick={() => { openView('@desktop'); setEl(null) }}><span className="menu-icon"><Icon name="monitor" size={14} /></span><span className="menu-label">Desktop workspaces</span></button>
+        <div className="menu-divider" />
+        <button className="menu-item danger" onClick={() => { removeSpace(active.id, true); setEl(null) }}><span className="menu-icon"><Icon name="trash" size={14} /></span><span className="menu-label">Delete app workspace</span></button>
       </div>
     </Popover>}
     {creating && <NewWorkspace app close={() => setCreating(false)} />}

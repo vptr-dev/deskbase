@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import {
   type ChecklistEntry, type FieldKind, type WorkflowConfig, type WorkflowField,
   type WorkflowType, type WorkflowValues, WORKFLOW_BLOCKS, nextWorkflowDate, startWorkflowRun, workflowFields, workflowValues
@@ -120,6 +120,7 @@ export function WorkflowBlockSettings({ type, config, set, patch }: Props & {
   const [section,setSection]=useState<'fields'|'layout'|'repeat'>('fields')
   const [starter,setStarter]=useState('')
   const [repeatDraft,setRepeatDraft]=useState(config.repeat)
+  useEffect(() => { setRepeatDraft(config.repeat) }, [config.repeat])
   const scheduleId=useId()
   const hasCompleted = Object.values(values).some(value => Array.isArray(value) && value.some(entry => entry.checked))
   const resetChecks = (): void => {
@@ -166,6 +167,9 @@ export function WorkflowBlockSettings({ type, config, set, patch }: Props & {
         <label>Help text<input className="input input-sm" value={field.help ?? ''} onChange={event=>saveField(field.id,{help:event.target.value})}/></label>
         {field.kind==='select' && <WorkflowChoices field={field} change={options=>saveField(field.id,{options})}/>}
         {!['heading','checklist','note'].includes(field.kind) && <label className="row gap-xs"><input type="checkbox" checked={!!field.wide} onChange={event=>saveField(field.id,{wide:event.target.checked})}/> Full width</label>}
+        <Button small kind="ghost" icon="copy" onClick={() => set('fields', [
+          ...fields.slice(0, index + 1), { ...field, id: uid() }, ...fields.slice(index + 1)
+        ])}>Duplicate field settings</Button>
       </details>}
     </div>)}
     <div className="row wrap gap-sm">
@@ -212,8 +216,11 @@ export function WorkflowBlockSettings({ type, config, set, patch }: Props & {
 }
 
 function WorkflowChoices({field,change}:{field:WorkflowField;change:(options:string[])=>void}): JSX.Element {
-  const [draft,setDraft]=useState((field.options ?? []).join('\n'))
+  const saved = (field.options ?? []).join('\n')
+  const parse = (text: string): string[] => [...new Set(text.split('\n').map(line => line.trim()).filter(Boolean))]
+  const [draft,setDraft]=useState(saved)
+  useEffect(() => { setDraft(current => parse(current).join('\n') === saved ? current : saved) }, [saved])
   return <label>Options, one per line<textarea className="input input-sm" rows={2} value={draft} onChange={event=>{
-    const text=event.target.value;setDraft(text);change([...new Set(text.split('\n').map(line=>line.trim()).filter(Boolean))])
+    const text=event.target.value;setDraft(text);change(parse(text))
   }}/></label>
 }

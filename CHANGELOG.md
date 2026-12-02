@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 1.5.0 — 2026-12-02
+
+- Added a searchable block browser with pinning, direct variants, and new or existing databases.
+- Fixed to-do and block movement shortcuts, kept Tab available for focus navigation, and added arrow-key navigation to tab blocks.
+- Added image width, alignment and alternative text controls, embed sizes, and keyboard-accessible equation editing.
+- Improved inline panel and page pickers and made workflow settings easier to duplicate.
+
+- Added a searchable default currency next to weather location. Money trackers support custom categories, transaction notes and tags, filters and a configurable summary.
+- Unified the page and source browsers, with Connections in both. Added reusable tags to pages and blocks.
+- Added an optional project overview, target date and status. The project tools menu lets you choose which tabs appear.
+
+- Added a movable, click-through Windows desktop grid with an edit-only or always-visible mode and independently controlled snapping.
+- Added confirmed deletion and undo for app workspaces and desktop layouts, including the last layout. Shared panels and pages stay available.
+
 ## 1.4.0 — 2026-12-02
 
 - Split app workspaces from their desktop layouts. New workspaces can start blank or copy an existing setup while keeping links to the same pages.

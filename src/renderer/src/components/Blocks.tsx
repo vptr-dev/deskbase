@@ -11,7 +11,7 @@ import { openFromClick } from '../lib/tabs'
 import { addDays, friendlyDay, today } from '../lib/util'
 import type { Block, Page } from '../types'
 import { Glyph, Icon } from './Icon'
-import { AutoText, Popover, Segmented, type AutoTextProps } from './ui'
+import { AutoText, Button, Popover, Segmented, type AutoTextProps } from './ui'
 
 type SetBlock = (fn: (b: Block) => void, key?: string) => void
 type Click = { ctrlKey?: boolean; metaKey?: boolean; button?: number; shiftKey?: boolean }
@@ -121,15 +121,15 @@ export function InlineText({ locked, ...props }: AutoTextProps & { locked?: bool
 
 // ---------- small shared pieces ----------
 
-function UrlInput({ placeholder, onSubmit, autoFocus = true }: { placeholder: string; onSubmit: (v: string) => void; autoFocus?: boolean }): JSX.Element {
-  const [v, setV] = useState('')
+export function UrlInput({ placeholder, onSubmit, autoFocus = true, initial }: { placeholder: string; onSubmit: (v: string) => void; autoFocus?: boolean; initial?: string }): JSX.Element {
+  const [v, setV] = useState(initial ?? '')
   const submit = (): void => { const t = v.trim(); if (t) onSubmit(/^[a-z][\w+.-]*:/i.test(t) ? t : 'https://' + t) }
   return (
     <div className="url-input">
-      <input className="input input-sm" autoFocus={autoFocus} placeholder={placeholder} value={v} onChange={(e) => setV(e.target.value)}
+      <input className="input input-sm" aria-label={placeholder} autoFocus={autoFocus} placeholder={placeholder} value={v} onChange={(e) => setV(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submit() } if (e.key === 'Escape') (e.target as HTMLInputElement).blur() }}
-        onPaste={(e) => { const t = e.clipboardData.getData('text').trim(); if (/^https?:\/\/\S+$/i.test(t)) { e.preventDefault(); onSubmit(t) } }} />
-      <button className="btn btn-sm" onClick={submit}>Add</button>
+        onPaste={(e) => { const t = e.clipboardData.getData('text').trim(); if (initial === undefined && /^https?:\/\/\S+$/i.test(t)) { e.preventDefault(); onSubmit(t) } }} />
+      <button type="button" className="btn btn-sm" disabled={!v.trim()} onClick={submit}>{initial === undefined ? 'Add' : 'Save'}</button>
     </div>
   )
 }
@@ -198,6 +198,7 @@ export async function imageFromFile(file: Blob): Promise<string> {
 
 export function ImageBlock({ block, locked, set }: { block: Block; locked?: boolean; set: SetBlock }): JSX.Element {
   const [linking, setLinking] = useState(false)
+  const [options, setOptions] = useState<HTMLButtonElement | null>(null)
   const upload = async (file?: File | null): Promise<void> => {
     const f = file ?? (await pickImage())
     if (!f) return
@@ -218,20 +219,45 @@ export function ImageBlock({ block, locked, set }: { block: Block; locked?: bool
       </Empty>
     )
   }
-  const width = IMG_WIDTHS.includes(block.style ?? '') ? block.style! : '100'
+  const width = Number(block.style) >= 10 && Number(block.style) <= 100 ? String(Number(block.style)) : '100'
   return (
-    <figure className="img-block" style={{ width: width + '%' }}
+    <figure className="img-block" data-align={block.imageAlign} style={{ width: width + '%' }}
       onDragOver={(e) => { if (!locked && e.dataTransfer.types.includes('Files')) e.preventDefault() }}
       onDrop={(e) => { const f = [...e.dataTransfer.files].find((x) => x.type.startsWith('image/')); if (f && !locked) { e.preventDefault(); upload(f) } }}>
-      <img src={block.url} alt={block.text || ''} draggable={false} />
+      <img src={block.url} alt={block.imageAlt ?? block.text} draggable={false} />
       {!locked && (
         <div className="img-tools">
-          {IMG_WIDTHS.map((w) => <button key={w} className={w === width ? 'active' : ''} title={`${w}% wide`} onClick={() => set((b) => { b.style = w })}>{w === '100' ? 'Full' : w + '%'}</button>)}
-          <button title="Replace" onClick={() => upload()}><Icon name="upload" size={12} /></button>
+          <button type="button" aria-label="Image options" aria-expanded={!!options} title="Image options"
+            onClick={e => setOptions(options ? null : e.currentTarget)}><Icon name="settings" size={14} /></button>
         </div>
       )}
+      {options && !locked && <Popover anchor={options} width={280} align="end" onClose={reason => {
+        if (reason === 'escape') options.focus()
+        setOptions(null)
+      }}>
+        <div className="image-options">
+          <span className="small muted">Width</span>
+          <Segmented small value={width} options={IMG_WIDTHS.map(value => ({ value, label: value + '%' }))} onChange={value => set(b => { b.style = value })} />
+          <label>Custom width ({width}%)<input type="range" value={width} min={10} max={100} onChange={e => {
+            const value = e.target.valueAsNumber
+            if (Number.isFinite(value) && value >= 10 && value <= 100) set(b => { b.style = String(value) }, 'img-size:' + block.id)
+          }} /></label>
+          <label>Alignment<select className="input input-sm" value={block.imageAlign ?? 'left'} onChange={e => {
+            const value = e.target.value as Block['imageAlign']
+            set(b => { b.imageAlign = value })
+          }}><option value="left">Left</option><option value="center">Centre</option><option value="right">Right</option></select></label>
+          <label>Alternative text<input className="input input-sm" value={block.imageAlt ?? block.text}
+            placeholder="Describe the image" onChange={e => {
+              const value = e.target.value
+              set(b => { b.imageAlt = value }, 'img-alt:' + block.id)
+            }} /></label>
+          {block.imageAlt !== undefined && <button type="button" className="link small" onClick={() => set(b => { delete b.imageAlt })}>Use caption as alternative text</button>}
+          <Button small icon="upload" onClick={() => { setOptions(null); void upload() }}>Replace image</Button>
+        </div>
+      </Popover>}
       {(block.text || !locked) && (
-        <AutoText className="img-caption" value={block.text} placeholder="Caption" onChange={(v) => set((b) => { b.text = v }, 'cap:' + block.id)} />
+        locked ? <figcaption className="img-caption">{block.text}</figcaption>
+          : <AutoText className="img-caption" aria-label="Image caption" value={block.text} placeholder="Caption" onChange={(v) => set((b) => { b.text = v }, 'cap:' + block.id)} />
       )}
     </figure>
   )
@@ -268,7 +294,7 @@ export function EmbedBlock({ block, locked, set }: { block: Block; locked?: bool
   const e = embedSrc(block.url)
   return (
     <div className="embed">
-      <div className="embed-frame" style={e.ratio ? { aspectRatio: String(e.ratio) } : { height: e.height }}>
+      <div className="embed-frame" style={block.embedHeight ? { height: block.embedHeight } : e.ratio ? { aspectRatio: String(e.ratio) } : { height: e.height }}>
         <iframe src={e.src} title={host(block.url)} loading="lazy" allow="autoplay; encrypted-media; fullscreen; picture-in-picture; clipboard-write" allowFullScreen
           sandbox="allow-scripts allow-same-origin allow-popups allow-presentation allow-forms" referrerPolicy="strict-origin-when-cross-origin" />
       </div>
@@ -280,17 +306,20 @@ export function EmbedBlock({ block, locked, set }: { block: Block; locked?: bool
 // ---------- equation ----------
 
 export function renderTex(tex: string, display = true): string {
-  try { return katex.renderToString(tex, { displayMode: display, throwOnError: false, output: 'html', strict: 'ignore' }) } catch { return '' }
+  try { return katex.renderToString(tex, { displayMode: display, throwOnError: false, output: 'htmlAndMathml', strict: 'ignore' }) } catch { return '' }
 }
 
 export function EquationBlock({ block, locked, set }: { block: Block; locked?: boolean; set: SetBlock }): JSX.Element {
   const [editing, setEditing] = useState(!block.text && !locked)
+  const active = editing && !locked
   const html = useMemo(() => renderTex(block.text), [block.text])
   return (
-    <div className={`equation ${editing ? 'editing' : ''}`}>
-      {block.text ? <div className="equation-out" onClick={() => !locked && setEditing(true)} dangerouslySetInnerHTML={{ __html: html }} /> : !editing && <div className="equation-out muted" onClick={() => !locked && setEditing(true)}>Empty equation</div>}
-      {editing && (
+    <div className={`equation ${active ? 'editing' : ''}`}>
+      {block.text && <div className="equation-out" onClick={locked ? undefined : () => setEditing(true)} dangerouslySetInnerHTML={{ __html: html }} />}
+      {!active && !locked && <Button small kind="ghost" icon="edit" onClick={() => setEditing(true)}>{block.text ? 'Edit equation' : 'Write an equation'}</Button>}
+      {active && (
         <AutoText className="equation-src" autoFocus value={block.text} placeholder="E = mc^2" spellCheck={false}
+          aria-label="Equation source"
           onChange={(v) => set((b) => { b.text = v }, 'tex:' + block.id)}
           onBlur={() => setEditing(false)}
           onKeyDown={(e) => { if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Escape') { e.preventDefault(); setEditing(false) } }} />
@@ -310,9 +339,10 @@ export function ButtonBlock({ block, locked, set, addTodos }: { block: Block; lo
       <button className={`btn ${block.style === 'plain' ? '' : 'btn-primary'}`} onClick={run} onAuxClick={(e) => { if (e.button === 1) run(e) }}>
         <Icon name={a.kind === 'link' ? 'external' : a.kind === 'page' ? 'pageLink' : 'checkSquare'} size={14} /> {block.text || 'Button'}
       </button>
-      {!locked && <button className="icon-btn button-cfg" title="Edit button" onClick={(e) => setCfg(e.currentTarget)}><Icon name="settings" size={14} /></button>}
+      {!locked && <button type="button" className="icon-btn button-cfg" title="Edit button" aria-expanded={!!cfg}
+        onClick={e => setCfg(cfg ? null : e.currentTarget)}><Icon name="settings" size={14} /></button>}
       {cfg && !locked && (
-        <Popover anchor={cfg} onClose={() => setCfg(null)} width={300}>
+        <Popover anchor={cfg} onClose={reason => { if (reason === 'escape') cfg.focus(); setCfg(null) }} width={300}>
           <div className="button-form">
             <label>Label<input className="input input-sm" autoFocus value={block.text} placeholder="Button" onChange={(e) => set((b) => { b.text = e.target.value }, 'btn:' + block.id)} /></label>
             <ButtonActionFields localTodos action={a} onChange={action => set(b => { b.action = action }, 'btn-action:' + block.id)} />
@@ -328,25 +358,46 @@ export function ButtonBlock({ block, locked, set, addTodos }: { block: Block; lo
 
 export function PagePicker({ onPick, exclude, only, toolsOnly }: { onPick: (id: string) => void; exclude?: string; only?: Page['type']; toolsOnly?: boolean }): JSX.Element {
   const [q, setQ] = useState('')
+  const [limit, setLimit] = useState(12)
+  const search = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
   const pages = useData((d) => d.pages)
   const recent = useData((d) => d.recent)
-  const ql = q.trim().toLowerCase()
-  const list = (ql
-    ? Object.values(pages).filter((p) => !p.deletedAt && (p.title || 'untitled').toLowerCase().includes(ql))
-    : [...recent.map((id) => pages[id]).filter(Boolean), ...Object.values(pages)].filter((p, i, all) => p && !p.deletedAt && all.indexOf(p) === i)
-  ).filter((p) => p.id !== exclude && !p.rowOf && (!toolsOnly || p.type !== 'doc') && (!only || p.type === only)).slice(0, 8)
+  const terms = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const matches = [...new Set([...recent, ...Object.keys(pages)])].flatMap(id => {
+    const p = pages[id]
+    if (!p || p.deletedAt || p.id === exclude || p.rowOf || (toolsOnly && (p.type === 'doc' || p.template))
+      || (only && p.type !== only) || (p.inlineTool && !toolsOnly && !only)) return []
+    const parent = p.parentId ? pages[p.parentId]?.title : undefined
+    const type = typeInfo(p.type).name
+    const text = [p.title || 'Untitled', type, parent, ...p.tags ?? []].join(' ').toLowerCase()
+    return terms.every(term => text.includes(term)) ? [{ page: p, detail: [parent, type].filter(Boolean).join(' · ') }] : []
+  })
   return (
     <div className="page-picker">
-      <input className="input input-sm" autoFocus placeholder="Find a page" value={q} onChange={(e) => setQ(e.target.value)}
-        onKeyDown={(e) => { if (e.key === 'Enter' && list[0]) { e.preventDefault(); onPick(list[0].id) } }} />
-      <div className="page-picker-list">
-        {list.map((p) => (
-          <button key={p.id} className="menu-item" onClick={() => onPick(p.id)}>
-            <Glyph value={p.icon || typeInfo(p.type).icon} size={15} color={p.iconColor || undefined} /> <span className="ellipsis">{p.title || 'Untitled'}</span>
+      <input ref={search} className="input input-sm" autoFocus aria-label="Find a page" placeholder="Find a page" value={q} onChange={e => { setQ(e.target.value); setLimit(12) }}
+        onKeyDown={e => {
+          if (!matches.length) return
+          if (e.key === 'Enter') { e.preventDefault(); onPick(matches[0].page.id) }
+          if (e.key === 'ArrowDown') { e.preventDefault(); listRef.current?.querySelector('button')?.focus() }
+        }} />
+      <div className="page-picker-list" ref={listRef} onKeyDown={e => {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+        const buttons = Array.from(e.currentTarget.querySelectorAll('button'))
+        const next = buttons[buttons.indexOf(e.target as HTMLButtonElement) + (e.key === 'ArrowDown' ? 1 : -1)]
+        e.preventDefault()
+        if (next) next.focus()
+        else if (e.key === 'ArrowUp') search.current?.focus()
+      }}>
+        {matches.slice(0, limit).map(({ page: p, detail }) => (
+          <button type="button" key={p.id} className="menu-item" onClick={() => onPick(p.id)}>
+            <Glyph value={p.icon || typeInfo(p.type).icon} size={15} color={p.iconColor || undefined} />
+            <span className="page-picker-name"><strong>{p.title || 'Untitled'}</strong><small className="muted">{detail}</small></span>
           </button>
         ))}
-        {!list.length && <div className="muted small pad">No pages</div>}
+        {!matches.length && <div className="muted small pad">{terms.length ? 'No matching pages' : 'No pages to choose'}</div>}
       </div>
+      {matches.length > limit && <Button small kind="ghost" onClick={() => setLimit(limit + 40)}>Show more pages</Button>}
     </div>
   )
 }

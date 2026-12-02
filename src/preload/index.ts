@@ -1,5 +1,6 @@
 import type { LauncherKind, LauncherPickMode, LaunchRequest } from '../shared/desktop-launcher'
 import type { AudioDirection, SystemSetting } from '../shared/system-controls'
+import type { DesktopGrid } from '../shared/desktop-grid'
 import { contextBridge, ipcRenderer } from 'electron'
 
 const api = {
@@ -80,6 +81,7 @@ const api = {
     update: (spec: unknown) => ipcRenderer.invoke('desk:update', spec),
     close: (id: string) => ipcRenderer.invoke('desk:close', id),
     edit: (on: boolean) => ipcRenderer.invoke('desk:edit', on),
+    grid: (config: DesktopGrid) => ipcRenderer.invoke('desk:grid', config),
     drag: (id: string, phase: 'start' | 'move', x: number, y: number, mode: 'move' | 'resize', free: boolean, grid: number) => ipcRenderer.send('desk:drag', id, phase, x, y, mode, free, grid),
     dragEnd: (id: string) => ipcRenderer.invoke('desk:dragEnd', id),
     bounds: (id: string) => ipcRenderer.invoke('desk:bounds', id),

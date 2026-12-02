@@ -1,17 +1,19 @@
 import { focusBlock, plainText } from '../lib/links'
 import type { Block } from '../types'
-import { pageCatalog, pageGroups, type PageGroup } from '../lib/pageCatalog'
+import { pageCatalog, pageGroups } from '../lib/pageCatalog'
 import { sourceNameTaken } from '../lib/pageNames'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { newTab, reopenTab } from '../lib/tabs'
-import { updatePage, createFolder, createCreativePage, createToolDocument, createPage, getData, openPage, openSettings, openView, setOverlay, setSettings, setAppearance, toast, useApp, useData, undo, redo } from '../store'
+import { updatePage, createConnectionPage, createFolder, createCreativePage, createToolDocument, createPage, getData, openPage, openSettings, openView, setOverlay, setSettings, setAppearance, toast, useApp, useData, undo, redo } from '../store'
 import { PAGE_TYPES, typeInfo } from '../lib/defaults'
-import { useFeeds } from '../lib/connections'
+import { CONN_INFO, useFeeds } from '../lib/connections'
 import { api, isDesktop } from '../lib/api'
 import { exportAll } from '../lib/exporters'
 import { createFromPageLayout, type TemplateMode } from '../lib/layoutTemplates'
 import { uid } from '../lib/util'
 import { Button, Empty, Modal, SourceSelect } from './ui'
+import { CatalogBrowser, type CatalogEntry } from './CatalogBrowser'
+import { RecordTags } from './Tags'
 import { Glyph, Icon } from './Icon'
 import { toggleAssistant } from './Assistant'
 import { QuickAdd } from './TaskItems'
@@ -49,32 +51,29 @@ export function QuickAddDialog(): JSX.Element {
 export function NewPageDialog(): JSX.Element {
   const arg = useApp((s) => s.overlayArg) as { parentId: string | null; folder?: boolean } | null
   const [title, setTitle] = useState('')
+  const [tags, setTags] = useState<string[]>([])
   const [mode, setMode] = useState<TemplateMode>('linked')
-  const [group, setGroup] = useState<PageGroup | null>(null)
-  const [query, setQuery] = useState('')
   const [nameError, setNameError] = useState('')
-  const searching = !!query.trim()
-  const catalog = pageCatalog.filter(item => (searching || !group || item.group === group)
-    && (item.name + ' ' + item.desc + ' ' + item.group).toLowerCase().includes(query.trim().toLowerCase()))
   const rejectDuplicate = (type: (typeof PAGE_TYPES)[number]['type']): boolean => {
     if (!sourceNameTaken(getData().pages, type, title)) return false
     setNameError('That source name is already in use. Choose another name.')
     return true
   }
   const templates = useData((d) => Object.values(d.pages).filter((p) => p.template && !p.rowOf && !p.deletedAt))
+  const connections = useData(d => d.connections)
   const make = (type: (typeof PAGE_TYPES)[number]['type']): void => {
     if (rejectDuplicate(type)) return
-    const id = createToolDocument(type, arg?.parentId ?? null, title.trim() || undefined)
+    const id = createToolDocument(type, arg?.parentId ?? null, title.trim() || undefined, tags)
     ;(window as any).__lastCreated = id
     setOverlay(null)
   }
   const fromTemplate = (tplId: string): void => {
-    const id = createFromPageLayout(tplId, arg?.parentId ?? null, title.trim() || undefined, mode)
+    const id = createFromPageLayout(tplId, arg?.parentId ?? null, title.trim() || undefined, mode, tags)
     openPage(id)
     setOverlay(null)
   }
   const makeFolder = (): void => {
-    createFolder(arg?.parentId ?? null, title)
+    createFolder(arg?.parentId ?? null, title, tags)
     setOverlay(null)
   }
   if (arg?.folder) return <Modal title="New folder" width={400} onClose={() => setOverlay(null)}>
@@ -84,8 +83,30 @@ export function NewPageDialog(): JSX.Element {
       <Button kind="primary" type="submit" icon="folder">Create folder</Button>
     </form>
   </Modal>
+  const withConnection = (id?: string, name = 'Connection'): void => {
+    createConnectionPage(id, title.trim() || name, arg?.parentId ?? null, true, tags)
+    setOverlay(null)
+  }
+  const items: CatalogEntry[] = pageCatalog.map(item => ({
+    id: item.name, label: item.name, icon: item.icon, description: item.desc, group: item.group,
+    choose: () => {
+      if (!item.creative) { make(item.type); return }
+      createCreativePage(item.name, arg?.parentId ?? null, title, tags)
+      setOverlay(null)
+    }
+  }))
+  items.push({ id: 'connection', group: 'Connections', icon: 'plug', label: 'Connection page',
+    description: 'Choose a connection after opening the page', choose: () => withConnection() })
+  for (const connection of connections) {
+    const info = CONN_INFO[connection.kind]
+    items.push({ id: 'connection:' + connection.id, group: 'Connections', icon: info.icon,
+      label: connection.name || info.name, description: `${info.name}${connection.off ? ' · Paused' : ''}`,
+      choose: () => withConnection(connection.id, connection.name || info.name) })
+  }
+  items.push(...templates.map(t => ({ id: t.id, group: 'Templates', icon: t.icon || typeInfo(t.type).icon,
+    label: t.title || 'Untitled', description: typeInfo(t.type).name, tags: t.tags, choose: () => fromTemplate(t.id) })))
   return (
-    <Modal onClose={() => setOverlay(null)} width={820} title="New page" className="creation-dialog">
+    <Modal onClose={() => setOverlay(null)} width={820} title="Add a page" className="creation-dialog">
       <div className="creation-fields">
         <label htmlFor="newpage-title">Page name</label>
         <div className="creation-name">
@@ -94,53 +115,15 @@ export function NewPageDialog(): JSX.Element {
           <Button small kind="primary" icon="plus" onClick={() => make('doc')}>Blank page</Button>
           <Button small icon="folder" onClick={makeFolder}>Folder</Button>
         </div>
+        <RecordTags tags={tags} set={setTags} label="Add page tags" />
         {nameError && <p className="source-error" role="alert">{nameError}</p>}
       </div>
-      <div className="modal-body creation-browser">
-        <nav className="creation-categories" aria-label="Page categories">
-          {[null, ...pageGroups].map(category => <button type="button" className="chip-btn" aria-pressed={!searching && group === category}
-            key={category ?? 'all'} onClick={() => { setGroup(category); setQuery('') }}>{category || 'All types'}</button>)}
-          {templates.length > 0 && <button type="button" className="chip-btn" onClick={() => {
-            setGroup(null); setQuery(''); requestAnimationFrame(() => document.querySelector('.creation-templates')?.scrollIntoView({ block: 'nearest' }))
-          }}>Templates</button>}
-        </nav>
-        <div className="creation-results">
-          <div className="creation-search"><Icon name="search" size={15} />
-            <input className="input" type="search" aria-label="Find a page type" placeholder="Search page types" value={query} onChange={e => setQuery(e.target.value)} />
-          </div>
-        {pageGroups.map(category => {
-          const items=catalog.filter(item => item.group===category)
-          if (!items.length) return null
-          return <section className="creation-group" key={category}>
-            <h4>{category}</h4>
-            <div className="type-grid">{items.map(item => (
-              <button key={item.name} type="button" className="type-card" onClick={() => {
-                if (!item.creative) { make(item.type); return }
-                createCreativePage(item.name,arg?.parentId ?? null,title)
-                setOverlay(null)
-              }}>
-                <span className="type-icon"><Icon name={item.icon} size={17}/></span>
-                <span className="creation-card-text"><strong className="strong">{item.name}</strong><small className="muted">{item.desc}</small></span>
-              </button>
-            ))}</div>
-          </section>
-        })}
-        {!catalog.length && <p className="small muted">No page types match.</p>}
-        {!group && !searching && templates.length > 0 && <section className="creation-group creation-templates">
-          <h4>Templates</h4>
-          <label>Template lists<select className="input input-sm" value={mode} onChange={e => setMode(e.target.value as TemplateMode)}><option value="linked">Link to existing lists</option><option value="fresh">Start with fresh lists</option></select></label>
-          <div className="type-grid">
-            {templates.map((t) => (
-              <button key={t.id} className="type-card" onClick={() => fromTemplate(t.id)}>
-                <span className="type-icon"><Glyph value={t.icon} fallback={typeInfo(t.type).icon} size={18} /></span>
-                <span className="strong">{t.title || 'Untitled'}</span>
-                <span className="muted small">{typeInfo(t.type).name}</span>
-              </button>
-            ))}
-          </div>
-        </section>}
-        </div>
-      </div>
+      <CatalogBrowser items={items} groups={[...pageGroups, 'Connections', ...(templates.length ? ['Templates'] : [])]}
+        searchLabel="Search page types" empty="No page types match." filterTags groupContent={group => group === 'Templates' ? (
+          <label className="row gap-xs small">Template lists<select className="input input-sm" value={mode} onChange={e => setMode(e.target.value as TemplateMode)}>
+            <option value="linked">Link to existing lists</option><option value="fresh">Start with fresh lists</option>
+          </select></label>
+        ) : undefined} />
     </Modal>
   )
 }
@@ -150,7 +133,8 @@ interface Result { id: string; icon: string; title: string; sub?: string; run: (
 
 function matchingContent(blocks: Block[], terms: string[]): Block | undefined {
   for (const block of blocks) {
-    if (terms.every(term => block.text.toLowerCase().includes(term))) return block
+    const text = [block.text, ...block.tags ?? []].join(' ').toLowerCase()
+    if (terms.every(term => text.includes(term))) return block
     for (const column of block.cols ?? []) {
       const match = matchingContent(column, terms)
       if (match) return match
@@ -169,7 +153,7 @@ export function CommandPalette(): JSX.Element {
     const ql = q.trim().toLowerCase()
     const out: Result[] = []
     const pages = Object.values(data.pages).filter(p => !p.deletedAt && !p.inlineTool)
-    const terms = ql.split(/\s+/).filter(Boolean)
+    const terms = ql.split(/\s+/).map(term => term.replace(/^#(?=\w)/, '')).filter(Boolean)
     const matches = (text: string): boolean => terms.every(term => text.toLowerCase().includes(term))
     const pageResults = (group: string, items: typeof pages): void => {
       for (const p of items) out.push({
@@ -189,7 +173,7 @@ export function CommandPalette(): JSX.Element {
     } else {
       const hits = pages.flatMap(page => {
         const title = (page.title || 'Untitled').toLowerCase()
-        const rank = title === ql ? 0 : title.startsWith(ql) ? 1 : matches(title) ? 2 : 3
+        const rank = title === ql ? 0 : title.startsWith(ql) ? 1 : matches([title, ...page.tags ?? []].join(' ')) ? 2 : 3
         const block = rank === 3 ? matchingContent(page.blocks, terms) : undefined
         return rank < 3 || block ? [{ page, rank, block }] : []
       }).sort((a, b) => a.rank - b.rank || Number(!!b.page.favorite) - Number(!!a.page.favorite) ||
@@ -198,7 +182,7 @@ export function CommandPalette(): JSX.Element {
         pageResults('Pages', [page])
         if (block) {
           const result = out.at(-1)!
-          const text = plainText(block.text)
+          const text = plainText(block.text) || block.tags?.join(' · ') || ''
           const at = text.toLowerCase().indexOf(terms[0])
           const start = Math.max(0, at - 28)
           result.sub = (start ? '…' : '') + text.slice(start, start + 108)
@@ -207,10 +191,12 @@ export function CommandPalette(): JSX.Element {
       }
     }
     if (ql) {
-      for (const t of Object.values(data.tasks).filter((t) => data.pages[t.pageId] && !data.pages[t.pageId].deletedAt && matches(t.title + ' ' + t.notes)).slice(0, 8)) {
+      for (const t of Object.values(data.tasks).filter((t) => data.pages[t.pageId] && !data.pages[t.pageId].deletedAt
+        && matches([t.title, t.notes, ...t.tags ?? []].join(' '))).slice(0, 8)) {
         out.push({ id: 't' + t.id, icon: t.done ? 'circle-check' : 'circle', title: t.title, sub: data.pages[t.pageId]?.title, group: 'Tasks', run: () => openPage(t.pageId) })
       }
-      for (const j of Object.values(data.journal).filter((j) => data.pages[j.pageId] && !data.pages[j.pageId].deletedAt && matches(j.title + ' ' + j.text)).slice(0, 5)) {
+      for (const j of Object.values(data.journal).filter((j) => data.pages[j.pageId] && !data.pages[j.pageId].deletedAt
+        && matches([j.title, j.text, ...j.tags ?? []].join(' '))).slice(0, 5)) {
         out.push({ id: 'j' + j.id, icon: 'notebook-pen', title: j.title || j.date, sub: j.text.slice(0, 80), group: 'Journal', run: () => openPage(j.pageId) })
       }
       for (const h of Object.values(data.habits).filter((h) => data.pages[h.pageId] && !data.pages[h.pageId].deletedAt && matches(h.name)).slice(0, 5)) {
@@ -305,7 +291,8 @@ export const SHORTCUTS: [string, string][] = [
   ['Ctrl J', 'Assistant'], ['Ctrl Z / Ctrl Shift Z', 'Undo / redo'], ['Ctrl [ / Ctrl ]', 'Back / forward'], ['Ctrl T / Ctrl W', 'New tab / close tab'], ['Ctrl Tab', 'Next tab'], ['Ctrl Shift T', 'Reopen closed tab'], ['Ctrl or middle click', 'Open a page in a new tab'], ['Ctrl /', 'Shortcuts'], ['Ctrl Shift L', 'Toggle dark mode'], ['Ctrl Shift Space', 'Quick add task (anywhere)'], ['Ctrl / Shift click', 'Select several tasks'],
   ['Ctrl + / Ctrl -', 'Zoom text'], ['Ctrl 1…9', 'Open sidebar page 1…9'], ['/', 'Block menu (in a page)'], ['# , ## , ###', 'Headings'], ['- or *', 'Bulleted list'],
   ['[]', 'To-do block'], ['1.', 'Numbered list'], ['>>', 'Toggle block'], ['"', 'Quote'], ['---', 'Divider'], ['Tab / Shift Tab', 'Indent block'],
-  ['Alt ↑ / Alt ↓', 'Move block'], ['Ctrl D', 'Duplicate block'], ['Ctrl Enter', 'Check a to-do block'], ['F2', 'Rename page in sidebar'], ['F6 / Shift F6','Move focus between sidebar, page and panel'],
+  ['Alt ↑ / Alt ↓', 'Move block'], ['Alt Shift ← / →', 'Outdent or indent block'], ['Alt Enter', 'Browse blocks to insert'],
+  ['Ctrl D', 'Duplicate block'], ['Ctrl Enter', 'Check a to-do block'], ['F2', 'Rename page or block tab'], ['F6 / Shift F6','Move focus between sidebar, page and panel'],
   ['Alt Shift R','Reopen last dialog'], ['Shift F10','Open panel actions']
 ]
 export function ShortcutsDialog(): JSX.Element {

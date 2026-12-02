@@ -251,25 +251,28 @@ export function reopenOverlay(): boolean {
 }
 
 // ---------- pages ----------
-export function createPage(type: PageType, parentId: string | null = null, title?: string, index?: number): string {
-  const page = newPage(type, title, parentId)
+export function createPage(type: PageType, parentId: string | null = null, title?: string, index?: number, tags?: string[]): string {
+  const page = newPage(type, title, parentId, getData().settings.defaultCurrency)
+  if (tags?.length) page.tags = tags
   return insertPage(page, index)
 }
 
-export function createFolder(parentId: string | null, title?: string): string {
+export function createFolder(parentId: string | null, title?: string, tags?: string[]): string {
   const folder = newPage('doc', title?.trim() || 'New folder', parentId)
   folder.icon = 'folder'
   folder.view = { folder: true, wordCount: false }
   folder.expanded = true
+  if (tags?.length) folder.tags = tags
   return insertPage(folder, undefined, undefined, false)
 }
 
 /** A tool created from New page starts inside an editable document. */
-export function createToolDocument(type: PageType, parentId: string | null, title?: string): string {
-  if (type === 'doc') return createPage(type, parentId, title)
+export function createToolDocument(type: PageType, parentId: string | null, title?: string, tags?: string[]): string {
+  if (type === 'doc') return createPage(type, parentId, title, undefined, tags)
   const info = typeInfo(type)
   const page = newPage('doc', title || info.name, parentId)
-  const source = newPage(type, page.title, page.id)
+  const source = newPage(type, page.title, page.id, getData().settings.defaultCurrency)
+  if (tags?.length) page.tags = tags
   source.inlineTool = true
   page.icon = info.icon
   page.children.push(source.id)
@@ -277,9 +280,19 @@ export function createToolDocument(type: PageType, parentId: string | null, titl
   return insertPage(page, undefined, source)
 }
 
-export function createCreativePage(kind: string, parentId: string | null, title: string): string {
+export function createCreativePage(kind: string, parentId: string | null, title: string, tags?: string[]): string {
   const {page,source} = creativeProject(kind,title,parentId)
+  if (tags?.length) page.tags = tags
   return insertPage(page,undefined,source)
+}
+
+export function createConnectionPage(connectionId: string | undefined, title: string, parentId: string | null = null, navigate = true, tags?: string[]) {
+  const page = newPage('doc', title.trim() || 'Connection', parentId)
+  const id = uid()
+  page.icon = 'plug'
+  page.blocks.unshift({ id, type: 'connection', text: connectionId ? title.trim() : '', connectionId })
+  if (tags?.length) page.tags = tags
+  return { page: insertPage(page, undefined, undefined, navigate), id, block: true as const }
 }
 
 function insertPage(page: Page, index?: number, source?: Page, navigate = true): string {

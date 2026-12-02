@@ -11,7 +11,7 @@ import { emojiToIcon, isEmoji } from '../shared/emoji-icons'
 import { migratePagePanels } from '../shared/page-panel-sources'
 import type { AppData } from '../renderer/src/types'
 
-export const CURRENT_SCHEMA = 48
+export const CURRENT_SCHEMA = 51
 
 type Raw = Record<string, any>
 
@@ -343,6 +343,15 @@ migrations[47] = d => {
   }
   return d
 }
+
+// The Windows grid has its own visibility mode and can share an offset with snapping.
+migrations[48] = d => d
+
+// Default currency, page and block tags, and optional project tools keep their defaults on read.
+migrations[49] = d => d
+
+// Block picker pins and image options have the same defaults as existing pages.
+migrations[50] = d => d
 
 export function migrate(input: Raw): { data: Raw; from: number; changed: boolean } {
   let data: Raw = input && typeof input === 'object' ? input : {}

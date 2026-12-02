@@ -20,6 +20,50 @@ export function panelInWorkspace(panel: DeskWidget, id: string): boolean {
     (Array.isArray(panel.config.visibleInSpaces) && panel.config.visibleInSpaces.includes(id))
 }
 
+/** Remove owned panels while retaining panels that also live on surviving layouts. */
+export function deleteWorkspace(desk: Desktop, id: string, appWorkspace: boolean): boolean {
+  const group = appWorkspace ? desk.workspaces.find(w => w.id === id) : undefined
+  const space = appWorkspace ? undefined : desk.spaces.find(s => s.id === id)
+  if (!group && !space) return false
+
+  const removed = new Set(group ? desk.spaces.filter(s => s.workspaceId === id).map(s => s.id) : [id])
+  if (group) desk.workspaces = desk.workspaces.filter(w => w.id !== id)
+  desk.spaces = desk.spaces.filter(s => !removed.has(s.id))
+
+  const active = desk.spaces.find(s => s.id === desk.active && !s.archived)
+  let owner = desk.workspaces.find(w => w.id === (active?.workspaceId ?? space?.workspaceId)) ?? desk.workspaces[0]
+  if (!owner) {
+    owner = { id: uid(), name: 'Main', icon: 'layout' }
+    desk.workspaces.push(owner)
+  }
+  for (const workspace of desk.workspaces) {
+    const layouts = desktopSpaces(desk, workspace.id)
+    const preferred = layouts.find(s => s.id === workspace.lastDesktop) ?? layouts[0]
+    if (preferred) workspace.lastDesktop = preferred.id
+    else {
+      const main = { id: uid(), workspaceId: workspace.id, name: 'Main', icon: 'monitor' }
+      desk.spaces.push(main)
+      workspace.lastDesktop = main.id
+    }
+  }
+  desk.active = active?.id ?? desk.workspaces.find(w => w.id === owner.id)!.lastDesktop!
+  owner.lastDesktop = desk.active
+  const surviving = new Set(desk.spaces.map(s => s.id))
+  desk.widgets = desk.widgets.filter(panel => {
+    const shared = Array.isArray(panel.config.visibleInSpaces)
+      ? panel.config.visibleInSpaces.filter((key: string) => surviving.has(key)) : []
+    if (Array.isArray(panel.config.visibleInSpaces)) panel.config.visibleInSpaces = shared
+    if (!removed.has(panel.space)) return true
+    if (panel.config.pinnedEverywhere) panel.space = desk.active
+    else if (shared[0]) {
+      panel.space = shared[0]
+      panel.config.visibleInSpaces = shared.slice(1)
+    } else return false
+    return true
+  })
+  return true
+}
+
 /** Copy panel placement and settings while retaining links to page content. */
 export function copyDesktopSpaces(desk: Desktop, originals: DeskSpace[], workspaceId: string, name?: string): Map<string, string> {
   const spaces = new Map(originals.map(s => [s.id, uid()]))

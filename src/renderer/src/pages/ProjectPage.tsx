@@ -1,18 +1,71 @@
 import { ProjectLabPage } from '../components/ProjectLab'
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Page } from '../types'
 import { toast, updatePage, useData } from '../store'
 import { api, isDesktop } from '../lib/api'
 import { boardKey, type TrelloAccess, type TrelloBoard, type TrelloCard, type TrelloEdit } from '../../../shared/trello'
-import { Button, ConfirmButton, Modal, Segmented } from '../components/ui'
+import { Button, ConfirmButton, MenuButton, Modal, Segmented } from '../components/ui'
 import { TasksPage } from './TasksPage'
+import { LayoutViewContext } from '../components/ModeSwitch'
+import { PROJECT_TOOLS, projectTools, type ProjectTool } from '../lib/projectTools'
+import { today } from '../lib/util'
 
-export function ProjectPage({ page }: { page: Page }): JSX.Element {
-  const tab = page.view?.projectTab === 'trello' ? 'trello' : page.view?.projectTab === 'lab' ? 'lab' : 'tasks'
+type ProjectTab = ProjectTool | 'overview'
+
+export function ProjectPage({ page, notes }: { page: Page; notes?: ReactNode }): JSX.Element {
+  const allTasks = useData(d => d.tasks)
+  const tasks = useMemo(() => Object.values(allTasks).filter(task => task.pageId === page.id && !task.archived), [allTasks, page.id])
+  const hasSavedTasks = useMemo(() => Object.values(allTasks).some(task => task.pageId === page.id), [allTasks, page.id])
+  const viewing = useContext(LayoutViewContext) || !!page.locked
+  const tools = projectTools(page, hasSavedTasks)
+  const [picked, setPicked] = useState<ProjectTab | undefined>()
+  const wanted = (viewing ? picked : undefined) ?? page.view?.projectTab
+  const tab: ProjectTab = tools.includes(wanted) ? wanted : 'overview'
+  const tabs = [{ value: 'overview' as const, label: 'Overview' }, ...tools.map(tool => PROJECT_TOOLS.find(item => item.value === tool)!)]
+  const status = typeof page.view?.projectStatus === 'string' ? page.view.projectStatus : ''
+  const due = typeof page.view?.projectDue === 'string' ? page.view.projectDue : ''
+  const completed = tasks.filter(task => task.done).length
+  const overdue = tasks.filter(task => !task.done && task.due && task.due < today()).length
+  const choose = (next: ProjectTab): void => {
+    if (viewing) setPicked(next)
+    else updatePage(page.id, p => { (p.view ??= {}).projectTab = next })
+  }
+  const toggleTool = (tool: ProjectTool): void => {
+    const selected = tools.includes(tool)
+    const next = selected ? tools.filter(item => item !== tool) : [...tools, tool]
+    const nextTab = selected ? (tab === tool ? 'overview' : tab) : tool
+    updatePage(page.id, p => { p.view = { ...p.view, projectTools: next, projectTab: nextTab } })
+  }
   return <div className="project-page">
-    <Segmented value={tab} options={[{ value: 'tasks', label: 'Project tasks' }, { value: 'trello', label: 'Trello board' }, { value: 'lab', label: 'Project lab' }]}
-      onChange={projectTab => updatePage(page.id, p => { p.view = { ...p.view, projectTab } })} />
-    {tab === 'tasks' ? <TasksPage pageId={page.id} /> : tab === 'lab' ? <ProjectLabPage page={page}/> : <TrelloWorkspace page={page} />}
+    <div className="project-toolbar row gap-sm wrap">
+      {tabs.length > 1 && <Segmented<ProjectTab> value={tab} options={tabs} onChange={choose} />}
+      {!viewing && <MenuButton icon="plus" label="Project tools" title="Manage project tools" items={PROJECT_TOOLS.map(tool => ({
+        label: tool.label, icon: tool.icon, checked: tools.includes(tool.value), onClick: () => toggleTool(tool.value)
+      }))} />}
+    </div>
+    {tab === 'overview' ? <>
+      {(status || due || (tools.includes('tasks') && tasks.length > 0)) && <div className="project-overview glass">
+        {status && <span><small>Status</small><strong>{status}</strong></span>}
+        {due && <span><small>Target date</small><strong>{due}</strong></span>}
+        {tools.includes('tasks') && tasks.length > 0 && <span><small>Completed</small><strong>{completed} of {tasks.length}</strong>
+          <progress value={completed} max={tasks.length} aria-label="Project tasks completed" /></span>}
+        {tools.includes('tasks') && overdue > 0 && <span><small>Overdue</small><strong>{overdue}</strong></span>}
+      </div>}
+      {!viewing && <details className="lab-section project-details">
+        <summary>Project details</summary>
+        <div className="project-meta">
+          <label>Status<input className="input input-sm" value={status} placeholder="Add a status" onChange={e => {
+            const value = e.target.value
+            updatePage(page.id, p => { (p.view ??= {}).projectStatus = value }, 'project-status:' + page.id)
+          }} /></label>
+          <label>Target date<input type="date" className="input input-sm" value={due} onChange={e => {
+            const value = e.target.value
+            updatePage(page.id, p => { (p.view ??= {}).projectDue = value })
+          }} /></label>
+        </div>
+      </details>}
+      {notes}
+    </> : tab === 'tasks' ? <TasksPage pageId={page.id} layoutReadOnly={viewing} /> : tab === 'lab' ? <ProjectLabPage page={page}/> : <TrelloWorkspace page={page} />}
   </div>
 }
 

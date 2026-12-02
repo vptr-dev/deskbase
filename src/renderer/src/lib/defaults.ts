@@ -14,9 +14,12 @@ import { normalizePanelModes } from '../../../shared/panel-families'
 import { boardOptions, boardStrings, isMoodBoard } from '../../../shared/mood-board'
 import { normalizeFasting, spanDuration, streakUnits, validTime } from './timeTracking'
 import { uid } from './util'
+import { gridMode, gridOrigin } from '../../../shared/desktop-grid'
+import { currencyCode, DEFAULT_CURRENCY, emptyMoney } from './money'
+import { cleanTags } from './tags'
 
 /** Matches CURRENT_SCHEMA in src/main/migrations.ts (saving stamps that value anyway). */
-export const SCHEMA = 48
+export const SCHEMA = 51
 
 export const PAGE_TYPES: { type: PageType; name: string; icon: string; desc: string }[] = [
   { type: 'doc', name: 'Page', icon: 'file-text', desc: 'Notes and documents' },
@@ -29,7 +32,7 @@ export const PAGE_TYPES: { type: PageType; name: string; icon: string; desc: str
   { type: 'habits', name: 'Habits', icon: 'repeat', desc: 'Daily habits and streaks' },
   { type: 'homehub', name:'Home', icon:'home', desc:'Morning view, photos, routines and memories' },
   { type: 'mediaqueue', name:'Media queue', icon:'play', desc:'Saved videos, articles and podcast episodes' },
-  { type: 'money', name:'Money', icon:'wallet', desc:'Expenses, subscriptions, bills and savings' },
+  { type: 'money', name:'Money tracker', icon:'wallet', desc:'Expenses, subscriptions, bills and savings' },
   { type: 'outings', name:'People & trips', icon:'map', desc:'Contacts, trips, errands and home inventory' },
   { type: 'household', name: 'Household', icon: 'home', desc: 'Recipes, weekly meals and household stock' },
   { type: 'journal', name: 'Journal', icon: 'notebook-pen', desc: 'Daily notes and entries' },
@@ -171,6 +174,7 @@ export const DEFAULT_SETTINGS: Settings = {
   weekStart: 1,
   use24h: localUses24h(),
   place: null,
+  defaultCurrency: DEFAULT_CURRENCY,
   fahrenheit: false,
   startPage: 'last',
   lastPage: null,
@@ -208,7 +212,7 @@ export function newDatabase(): DbSchema {
   }
 }
 
-export function newPage(type: PageType, title?: string, parentId: string | null = null): Page {
+export function newPage(type: PageType, title?: string, parentId: string | null = null, defaultCurrency?: string): Page {
   const info = typeInfo(type)
   const now = Date.now()
   const page: Page = {
@@ -227,6 +231,7 @@ export function newPage(type: PageType, title?: string, parentId: string | null 
   }
   if (type === 'database') page.db = newDatabase()
   if (type === 'dashboard') page.widgets = []
+  if (type === 'money' && defaultCurrency) page.money = emptyMoney(defaultCurrency)
   if(type==='calendar')page.view={...page.view,sourceIds:[page.id]}
   return page
 }
@@ -264,6 +269,10 @@ const optionalColor = (v: unknown): string | undefined => typeof v === 'string' 
 function normBlocks(list: any[]): Block[] {
   return list.filter((b) => b && typeof b === 'object').map((b) => {
     const out: Block = { ...b, id: typeof b.id === 'string' && b.id ? b.id : uid(), type: typeof b.type === 'string' ? b.type : 'p', text: typeof b.text === 'string' ? b.text : '' }
+    if (b.tags !== undefined) out.tags = cleanTags(b.tags)
+    if (out.imageAlign !== undefined && !['left', 'center', 'right'].includes(out.imageAlign)) delete out.imageAlign
+    if (out.imageAlt !== undefined && typeof out.imageAlt !== 'string') delete out.imageAlt
+    if (out.embedHeight !== undefined && (!Number.isFinite(out.embedHeight) || out.embedHeight < 180 || out.embedHeight > 1000)) delete out.embedHeight
     if (out.iconColor !== undefined && !optionalColor(out.iconColor)) delete out.iconColor
     if (out.type === 'studio' || out.type === 'mood-board') out.entries = Array.isArray(b.entries) ? b.entries.filter((item:any)=>item && typeof item.id==='string').map((item:any)=>({...item,title:typeof item.title==='string'?item.title:'',notes:typeof item.notes==='string'?item.notes:''})) : []
     if (isMoodBoard(out)) {
@@ -377,6 +386,7 @@ export function normalize(raw: any): AppData {
     ;(d as any)[k] = obj(raw[k])
   }
   for (const p of Object.values(d.pages)) {
+    if (p.tags !== undefined) p.tags = cleanTags(p.tags)
     p.icon = p.icon ? emojiToIcon(p.icon, typeInfo(p.type).icon) : ''
     p.children = Array.isArray(p.children) ? [...new Set(p.children.filter((c: unknown) => typeof c === 'string'))] : []
     if(p.type==='workout')p.workouts=(Array.isArray(p.workouts)?p.workouts:[]).filter(w=>w&&typeof w.exercise==='string'&&Number.isFinite(w.reps)&&Number.isFinite(w.sets)&&Number.isFinite(w.weight))
@@ -421,13 +431,17 @@ export function normalize(raw: any): AppData {
     }
     if (p.type==='money') {
       const money=p.money
+      const ledger = currencyCode(money?.currency, money ? DEFAULT_CURRENCY : d.settings.defaultCurrency)
       const clean=<T extends {id:string;name:string}>(list:T[]|undefined):T[]=>Array.isArray(list)?list.filter(i=>i && typeof i.id==='string'&&typeof i.name==='string'):[]
       const amount=(v:number)=>Number.isFinite(v)?Math.max(0,Math.min(1e9,v)):0
       p.money={
-        currency:typeof money?.currency==='string' && /^[A-Z]{3}$/.test(money.currency)?money.currency:'GBP',
+        currency: ledger,
+        categories: Array.isArray(money?.categories) ? [...new Set(money.categories.filter(s => typeof s === 'string' && s.trim()).map(s => s.trim()))] : undefined,
+        showSummary: money?.showSummary !== false,
         expenses:clean(money?.expenses).filter(e=>validDay(e.date)).map(e=>({
           ...e,category:typeof e.category==='string'?e.category:'Other',amount:amount(e.amount),
-          currency:typeof e.currency==='string'?e.currency:'GBP',rate:Number.isFinite(e.rate)&&e.rate>0?Math.min(e.rate,1e9):1,
+          currency:currencyCode(e.currency, ledger),rate:Number.isFinite(e.rate)&&e.rate>0?Math.min(e.rate,1e9):1,
+          tags: cleanTags(e.tags), notes: typeof e.notes === 'string' ? e.notes : undefined,
           shares:clean(e.shares).map(s=>({...s,amount:amount(s.amount),repaid:Math.min(amount(s.amount),amount(s.repaid))}))
         })),
         subscriptions:clean(money?.subscriptions).map(s=>({...s,amount:amount(s.amount),months:Math.max(1,Math.min(24,Math.round(amount(s.months))))})),
@@ -717,6 +731,8 @@ export function normalizeLook(raw: any): Look {
 function normalizeSettings(raw: any): Settings {
   const s = { ...DEFAULT_SETTINGS, ...obj(raw) } as Settings & { widget?: unknown }
   delete s.widget
+  s.defaultCurrency = currencyCode(s.defaultCurrency)
+  s.blockPins = Array.isArray(s.blockPins) ? [...new Set(s.blockPins.filter(id => typeof id === 'string'))] : undefined
   if (s.accent !== 'windows' && (typeof s.accent !== 'string' || !/^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i.test(s.accent))) s.accent = DEFAULT_SETTINGS.accent
   s.submenuSide=s.submenuSide==='left'?'left':'right'
   const menuLabels=(list:unknown):string[]=>Array.isArray(list)?[...new Set(list.filter((v):v is string=>typeof v==='string' && v.length>0 && v.length<=140))]:[]
@@ -903,6 +919,8 @@ function normalizeDesktop(raw: any): Desktop {
     snap: r.snap !== false,
     grid: num(r.grid, 1, 64, 8),
     showGrid: r.showGrid === true,
+    screenGrid: gridMode(r.screenGrid),
+    gridOrigin: gridOrigin(r.gridOrigin),
     style: normalizeStyle(r.style),
     widgets: (Array.isArray(r.widgets) ? r.widgets : [])
       .filter((w: any) => w && typeof w === 'object' && w.id && w.type)

@@ -9,14 +9,13 @@ import { useState } from 'react'
 import type { Block } from '../types'
 import { Icon } from './Icon'
 import { PanelBody } from './PanelBody'
-import { MenuButton, Modal, SourceSelect } from './ui'
+import { Button, MenuButton, Modal } from './ui'
+import { CatalogBrowser } from './CatalogBrowser'
 import { WidgetActionHost } from './WidgetActionHost'
 import { WidgetConfigFields } from './WidgetConfig'
 import { WIDGETS, WidgetBody } from './Widgets'
 
 const excludedFromInlinePicker = new Set(['dashboard', 'media', 'workspaces', 'network', 'battery', 'system', 'reading', 'mood-board'])
-const panels = WIDGETS.filter(({type}) => !excludedFromInlinePicker.has(type) && !isDesktopOnlyPanel(type) &&
-  (!isWorkflowType(type) || type==='custom-tracker'))
 
 export function InlinePanel({ block, pageId, locked, patch }: {
   block: Block
@@ -26,17 +25,27 @@ export function InlinePanel({ block, pageId, locked, patch }: {
 }): JSX.Element {
   const data = useData(d => d)
   const [configuring, setConfiguring] = useState(false)
+  const [choosing, setChoosing] = useState(false)
   const definition = WIDGETS.find(panel => panel.type === block.panelType)
-  const picker = <SourceSelect label="Panel type" value={definition?.type ?? ''} onChange={type => {
-    const next = panels.find(item => item.type === type)
-    if (next) patch(b => {
-      b.panelType = next.type
-      b.panelConfig = structuredClone(next.config ?? {})
-    })
-  }} options={[...panels,...(definition&&isWorkflowType(definition.type)&&definition.type!=='custom-tracker'?[definition]:[])].map(panel => ({
-    value: panel.type, label: panel.name, group: panelFamily(panel.type,false)?.name ?? panel.group
-  }))} />
-  if (!definition) return <div className="widget inline-panel inline-panel-empty">{locked ? 'Panel unavailable' : picker}</div>
+  if (!definition) {
+    const panels = choosing ? WIDGETS.filter(({ type }) => !excludedFromInlinePicker.has(type) && !isDesktopOnlyPanel(type) &&
+      (!isWorkflowType(type) || type === 'custom-tracker')) : []
+    const items = panels.map(panel => ({
+      id: panel.type, label: panel.name, group: panel.group, icon: panel.icon,
+      description: panel.desc, keywords: panelFamily(panel.type, false)?.name,
+      choose: () => {
+        patch(b => { b.panelType = panel.type; b.panelConfig = structuredClone(panel.config ?? {}) })
+        setChoosing(false)
+      }
+    }))
+    return <div className="widget inline-panel inline-panel-empty">
+      {locked ? 'Panel unavailable' : <Button small icon="layout" onClick={() => setChoosing(true)}>Choose a panel</Button>}
+      {choosing && !locked && <Modal title="Choose a panel" width={820} className="creation-dialog" onClose={() => setChoosing(false)}>
+        <CatalogBrowser items={items} groups={[...new Set(items.map(item => item.group))]} searchLabel="Search panels"
+          empty="No panels match." focusSearch />
+      </Modal>}
+    </div>
+  }
   const widget = {
     id: block.id,
     type: definition.type,

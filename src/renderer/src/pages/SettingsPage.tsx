@@ -10,6 +10,8 @@ import type { AppData, AssistantPreset, AssistantSettings as AssistantSettingsT 
 import { api, isDesktop, type AppInfo, type UpdateStatus } from '../lib/api'
 import { exportAll, tasksToCsv } from '../lib/exporters'
 import { today } from '../lib/util'
+import { CurrencySelect } from '../components/CurrencySelect'
+import { cleanTag, renameTag, tagChoices, TAG_COLOR } from '../lib/tags'
 import { desktopSpaceName, desktopSpaces, panelInWorkspace } from '../lib/workspaces'
 import { Button, Modal, IconPickerButton, PreferenceGroup, Segmented, SideIndex, SourceSelect, Toggle, useSectionIndex } from '../components/ui'
 import { Icon } from '../components/Icon'
@@ -25,17 +27,11 @@ function DesktopSettings(): JSX.Element {
   const desk = useData((d) => d.desktop)
   const visible = desk.widgets.filter(w => !w.hidden && panelInWorkspace(w, desk.active)).length
   const layouts = desktopSpaces(desk).length
-  const place = useData((d) => d.settings.place)
-  const fahrenheit = useData((d) => d.settings.fahrenheit)
   return <>
     <h3>Desktop</h3>
     <p className="muted small set-intro">Each app workspace can have several layouts for its Windows desktop panels.</p>
     <Row label="Show panels on the desktop"><Toggle checked={desk.enabled} onChange={(v) => act((d) => { d.desktop.enabled = v })} /></Row>
     <Row label="Panels" sub={`${visible} on this layout · ${layouts} desktop layout${layouts === 1 ? '' : 's'}`}><Button small icon="monitor" onClick={() => openView('@desktop')}>Open Desktop</Button></Row>
-    <PreferenceGroup label="Weather preferences">
-    <Row label="Weather place" sub={place ? place.name : 'For weather and daylight panels'}><PlaceSearch compact /></Row>
-    <Row label="Temperature"><Segmented small value={fahrenheit ? 'f' : 'c'} onChange={(v) => setSettings((s) => { s.fahrenheit = v === 'f' })} options={[{ value: 'c', label: '°C' }, { value: 'f', label: '°F' }]} /></Row>
-    </PreferenceGroup>
   </>
 }
 
@@ -216,6 +212,11 @@ export function SettingsPage(): JSX.Element {
                   .filter(page => !page.deletedAt && !page.rowOf && !page.template)
                   .map(page => ({ value: page.id, label: page.title || 'Untitled' }))]} />
             </Row>
+            <Row label="Weather location" sub={s.place?.name || 'For weather and daylight panels'}><PlaceSearch compact /></Row>
+            <Row label="Default currency" sub="Used when you create a money tracker">
+              <CurrencySelect label="Default currency" value={s.defaultCurrency} onChange={code => set(x => { x.defaultCurrency = code })} />
+            </Row>
+            <Row label="Temperature"><Segmented small value={s.fahrenheit ? 'f' : 'c'} onChange={v => set(x => { x.fahrenheit = v === 'f' })} options={[{ value: 'c', label: '°C' }, { value: 'f', label: '°F' }]} /></Row>
             <PreferenceGroup label="Dates, tasks and writing">
             <Row label="Week starts on"><Segmented small value={s.weekStart} onChange={(v) => set((x) => { x.weekStart = v })} options={[{ value: 1, label: 'Monday' }, { value: 0, label: 'Sunday' }]} /></Row>
             <Row label="Time format"><Segmented small value={s.use24h ? 1 : 0} onChange={(v) => set((x) => { x.use24h = v === 1 })} options={[{ value: 0, label: '12-hour' }, { value: 1, label: '24-hour' }]} /></Row>
@@ -458,16 +459,28 @@ function updText(u: UpdateStatus): string {
   }
 }
 
-function TagManager():JSX.Element {
- const d=useData(x=>x), names=[...new Set([...Object.keys(d.tags),...Object.values(d.tasks).flatMap(t=>t.tags),...Object.values(d.journal).flatMap(j=>j.tags)])].sort()
- const [selected,setSelected]=useState(''),[name,setName]=useState(''),[color,setColor]=useState('#5279c5')
- return <details><summary>Manage tags</summary><form className="row gap-sm wrap" onSubmit={e=>{e.preventDefault();const next=name.trim().replace(/^#+/,'');if(!next||Object.hasOwn(Object.prototype,next))return
- act(data=>{if(selected&&next!==selected){
- for(const record of [...Object.values(data.tasks),...Object.values(data.journal)]) record.tags=[...new Set(record.tags.map(t=>t===selected?next:t))]
- for(const rule of data.rules)if(rule.tag===selected)rule.tag=next
- for(const page of Object.values(data.pages)){if(page.view?.tag===selected)page.view.tag=next;for(const view of page.view?.taskViews??[])if(view.options?.tag===selected)view.options.tag=next}
- delete data.tags[selected]
- };data.tags[next]=color});setSelected(next);setName(next)
- }}><label>Tag<select className="input" value={selected} onChange={e=>{const tag=e.target.value;setSelected(tag);setName(tag);setColor(d.tags[tag]||'#5279c5')}}><option value="">New tag</option>{names.map(t=><option key={t}>{t}</option>)}</select></label>
- <label>Name<input required className="input" value={name} onChange={e=>setName(e.target.value)}/></label><label>Color<input type="color" value={color} onChange={e=>setColor(e.target.value)}/></label><button className="btn btn-sm">Save tag</button></form></details>
+function TagManager(): JSX.Element {
+  const data = useData(d => d)
+  const [selected, setSelected] = useState('')
+  const [name, setName] = useState('')
+  const [color, setColor] = useState(TAG_COLOR)
+  return <details><summary>Manage tags</summary><form className="row gap-sm wrap" onSubmit={e => {
+    e.preventDefault()
+    const next = cleanTag(name)
+    if (!next) return
+    act(d => {
+      if (selected && selected !== next) renameTag(d, selected, next)
+      d.tags[next] = color
+    })
+    setSelected(next)
+    setName(next)
+  }}>
+    <label>Tag<select className="input" value={selected} onChange={e => {
+      const tag = e.target.value
+      setSelected(tag); setName(tag); setColor(data.tags[tag] || TAG_COLOR)
+    }}><option value="">New tag</option>{tagChoices(data).map(tag => <option key={tag}>{tag}</option>)}</select></label>
+    <label>Name<input required className="input" value={name} onChange={e => setName(e.target.value)} /></label>
+    <label>Color<input type="color" value={color} onChange={e => setColor(e.target.value)} /></label>
+    <button className="btn btn-sm">Save tag</button>
+  </form></details>
 }

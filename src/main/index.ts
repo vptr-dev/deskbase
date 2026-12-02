@@ -19,7 +19,8 @@ import { readBrightness, setBrightness, stopBrightness } from './brightness'
 import { openSystemSetting, readOrSetAudio, readWifi } from './system-controls'
 import { backdrop } from './wallpaper'
 import { listVersions, saveVersion } from './history'
-import { attachDesktopHost, closeAllWidgets, deskBounds, deskClose, deskDrag, deskDragEnd, deskEdit, deskFocus, deskMenu, deskPrepare, deskShow, deskUpdate, listDisplays, type DeskSpec } from './desktop'
+import { attachDesktopHost, closeAllWidgets, deskBounds, deskClose, deskDrag, deskDragEnd, deskEdit, deskFocus, deskGrid, deskMenu, deskPrepare, deskShow, deskUpdate, listDisplays, type DeskSpec } from './desktop'
+import type { DesktopGrid } from '../shared/desktop-grid'
 
 type Material = 'mica' | 'acrylic' | 'none'
 
@@ -264,6 +265,10 @@ async function applyTray(): Promise<void> {
       ...(deskSpaces.length ? [{ type: 'separator' as const }] : []),
       { label: 'Show panels on the desktop', type: 'checkbox' as const, checked: p.desktop, click: () => mainWindow?.webContents.send('desk:command', '', 'toggle') },
       { label: 'Switch desktop Edit / View', enabled: p.desktop, click: () => mainWindow?.webContents.send('desk:command', '', 'arrange') },
+      { label: 'Delete current desktop workspace…', enabled: deskSpaces.length > 0, click: () => {
+        showWindow()
+        mainWindow?.webContents.send('desk:command', '', 'delete-space')
+      } },
       { type: 'separator' },
       { label: 'Quit', click: () => { quitting = true; app.quit() } }
     ]))
@@ -403,6 +408,9 @@ function registerIpc(): void {
   ipcMain.handle('desk:update', (_e, spec: DeskSpec) => deskUpdate(spec))
   ipcMain.handle('desk:close', (_e, id: string) => deskClose(id))
   ipcMain.handle('desk:edit', (_e, on: boolean) => deskEdit(on))
+  ipcMain.handle('desk:grid', (e, config: DesktopGrid) => {
+    if (e.sender === mainWindow?.webContents) deskGrid(config)
+  })
   ipcMain.on('desk:drag', (_e, id: string, phase: 'start' | 'move', x: number, y: number, mode: 'move' | 'resize', free: boolean, grid: number) => deskDrag(id, phase, x, y, mode, free, grid))
   ipcMain.handle('desk:dragEnd', (_e, id: string) => deskDragEnd(id))
   ipcMain.handle('desk:bounds', (_e, id: string) => deskBounds(id))

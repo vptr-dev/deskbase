@@ -1,4 +1,4 @@
-import { useContext } from 'react'
+import { useContext, type ReactNode } from 'react'
 import { LayoutViewContext } from '../components/ModeSwitch'
 import { HomePage } from './HomePage'
 import { MediaQueuePage } from './MediaQueuePage'
@@ -21,19 +21,19 @@ import { DatabasePage, DatabaseView } from './DatabasePage'
 import { DashboardPage } from './DashboardPage'
 import { ProjectPage } from './ProjectPage'
 
-export function ToolBody({ page, embedded = false, layoutReadOnly }: { page: Page; embedded?: boolean; layoutReadOnly?: boolean }): JSX.Element | null {
+export function ToolBody({ page, embedded = false, layoutReadOnly, projectNotes }: { page: Page; embedded?: boolean; layoutReadOnly?: boolean; projectNotes?: ReactNode }): JSX.Element | null {
   const parentViewing = useContext(LayoutViewContext)
   const viewing = parentViewing || layoutReadOnly || !!page.locked
   return <LayoutViewContext.Provider value={viewing}>
-    <ToolContent page={page} embedded={embedded} viewing={viewing} />
+    <ToolContent page={page} embedded={embedded} viewing={viewing} projectNotes={projectNotes} />
   </LayoutViewContext.Provider>
 }
 
-function ToolContent({ page, embedded, viewing }: { page: Page; embedded: boolean; viewing: boolean }): JSX.Element | null {
+function ToolContent({ page, embedded, viewing, projectNotes }: { page: Page; embedded: boolean; viewing: boolean; projectNotes?: ReactNode }): JSX.Element | null {
   switch (page.type) {
     case 'today': return <TodayPage pageId={page.id} />
     case 'tasks': return <TasksPage pageId={page.id} layoutReadOnly={viewing} />
-    case 'project': return <ProjectPage page={page} />
+    case 'project': return <ProjectPage page={page} notes={projectNotes} />
     case 'board': return <BoardPage pageId={page.id} />
     case 'calendar': return <CalendarPage pageId={page.id} layoutReadOnly={viewing} />
     case 'habits': return <HabitsPage pageId={page.id} />

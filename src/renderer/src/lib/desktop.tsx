@@ -4,7 +4,8 @@ import { ensureDesktopPanelSource, pagePanel } from '../../../shared/page-panel-
 import { scheduledSwitch } from './workspaceSchedule'
 import { confirmAction } from './confirmation'
 import { rememberWorkspaceNavigation, showWorkspaceNavigation } from './tabs'
-import { copyDesktopSpaces, currentAppWorkspace, desktopSpaceName, desktopSpaces, panelInWorkspace } from './workspaces'
+import { copyDesktopSpaces, currentAppWorkspace, deleteWorkspace, desktopSpaceName, desktopSpaces, panelInWorkspace } from './workspaces'
+import { gridMode, gridOrigin, type DesktopGrid } from '../../../shared/desktop-grid'
 import { WidgetActionHost } from '../components/WidgetActionHost'
 import { PanelBody } from '../components/PanelBody'
 import { createRoot, type Root } from 'react-dom/client'
@@ -163,38 +164,32 @@ export function addSpace(name: string, source?: string, appWorkspace = false): v
   useDesk.setState({ selected: null })
 }
 
-export function removeSpace(id: string): void {
+export function removeSpace(id: string, appWorkspace = false): void {
   const desk = getData().desktop
   const space = desk.spaces.find(s => s.id === id)
-  if (!space || !desktopSpaces(desk, space.workspaceId).some(s => s.id !== id)) return
+  const target = appWorkspace ? desk.workspaces.find(w => w.id === id) : space
+  if (!target) return
+  const last = appWorkspace ? desk.workspaces.length === 1 : !desktopSpaces(desk, space!.workspaceId).some(s => s.id !== id)
+  const subject = appWorkspace ? 'app workspace' : 'desktop workspace'
+  const contents = appWorkspace ? 'its desktop layouts and panels exclusive to them' : 'its layout and any panels exclusive to it'
   confirmAction({
-    title: 'Delete desktop workspace?',
-    message: 'This removes "' + space.name + '" and its workspace-only panels.',
-    action: 'Delete workspace',
-    confirm: () => deleteSpace(id)
-  })
-}
-
-function deleteSpace(id: string): void {
-  const d = getData().desktop
-  const space = d.spaces.find(s => s.id === id)
-  const fallback = space && desktopSpaces(d, space.workspaceId).find(s => s.id !== id)
-  if (!space || !fallback) return
-  act((x) => {
-    x.desktop.spaces = x.desktop.spaces.filter((s) => s.id !== id)
-    const owner = x.desktop.workspaces.find(w => w.id === space.workspaceId)!
-    if (owner.lastDesktop === id) owner.lastDesktop = fallback.id
-    for (const w of x.desktop.widgets) {
-      if (Array.isArray(w.config.visibleInSpaces)) w.config.visibleInSpaces = w.config.visibleInSpaces.filter((key: string) => key !== id)
-      if (w.space !== id) continue
-      if (w.config.pinnedEverywhere) w.space = fallback.id
-      else if (w.config.visibleInSpaces?.length) w.space = w.config.visibleInSpaces[0]
+    title: `Delete ${subject}?`,
+    message: `“${target.name || 'Workspace'}” will be removed along with ${contents}. Your pages and shared panels are kept.${last ? ' A blank workspace will take its place.' : ''}`,
+    action: `Delete ${subject}`,
+    confirm: () => {
+      const previous = currentAppWorkspace(getData().desktop)
+      let deleted = false
+      act(({ desktop }) => { deleted = deleteWorkspace(desktop, id, appWorkspace) })
+      if (!deleted) return
+      const next = getData().desktop
+      const owner = currentAppWorkspace(next)
+      useDesk.setState({ selected: null })
+      if (owner.id !== previous.id && useApp.getState().current !== '@desktop') {
+        showWorkspaceNavigation(owner.id, next.spaces.find(s => s.id === next.active)?.landingPage)
+      }
+      toast(`${target.name || 'Workspace'} deleted`, { undo: true })
     }
-    x.desktop.widgets = x.desktop.widgets.filter(w => w.space !== id)
-    if (x.desktop.active === id) x.desktop.active = fallback.id
   })
-  useDesk.setState({ selected: null })
-  toast(`${space.name} deleted`, { undo: true })
 }
 
 /** Next or previous workspace (tray, hotkey). */
@@ -340,6 +335,7 @@ export function runCommand(id: string, cmd: string): void {
   if (cmd === 'toggle') { act((d) => { d.desktop.enabled = !d.desktop.enabled }); return }
   if (cmd === 'arrange') { setDeskEditing(!useDesk.getState().editing); return }
   if (cmd === 'open') { openView('@desktop'); return }
+  if (cmd === 'delete-space') { openView('@desktop'); removeSpace(getData().desktop.active); return }
   if (cmd === 'add') { setDeskEditing(true); useDesk.setState({ adding: true }); openView('@desktop'); void api.showMain(); return }
   if (cmd.startsWith('space:')) { switchSpace(cmd.slice(6)); return }
   if (cmd === 'next-space') { cycleSpace(1); return }
@@ -716,6 +712,18 @@ async function reconcile(): Promise<void> {
 /** Starts the desktop widgets for this session. Call once after the data has loaded. */
 export function startDesktop(): () => void {
   if (!isDesktop) return () => {}
+  let lastGrid = ''
+  const syncGrid = (desk: AppData['desktop']): void => {
+    const config: DesktopGrid = {
+      mode: desk.enabled ? gridMode(desk.screenGrid) : 'off', step: desk.grid,
+      origin: gridOrigin(desk.gridOrigin)
+    }
+    const key = JSON.stringify(config)
+    if (key === lastGrid) return
+    lastGrid = key
+    void api.desk.grid(config).catch(() => { if (lastGrid === key) lastGrid = '' })
+  }
+  syncGrid(getData().desktop)
   let lastCheck: number | undefined
   const schedule = (): void => {
     const now = Date.now()
@@ -750,7 +758,11 @@ export function startDesktop(): () => void {
   let lastSurface = surfaceMaterial(getData().settings.look, true)
   const unsub = useApp.subscribe((s) => {
     const surface = surfaceMaterial(s.data.settings.look, true)
-    if (s.data.desktop !== last || surface !== lastSurface) { last = s.data.desktop; lastSurface = surface; reconcile(); syncWall() }
+    if (s.data.desktop !== last || surface !== lastSurface) {
+      last = s.data.desktop; lastSurface = surface
+      syncGrid(last)
+      reconcile(); syncWall()
+    }
   })
   // Titles and contents follow the data on their own; specs only change with the desktop settings.
   const offClosed = api.desk.onClosed((id) => {

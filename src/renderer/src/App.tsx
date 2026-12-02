@@ -4,6 +4,7 @@ import { applyActions } from './lib/assistant'
 import { RoutinePromptDialog, useTimerRoutines } from './components/ButtonActions'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ConfirmationDialog } from './components/ConfirmationDialog'
+import { RecordTags } from './components/Tags'
 import { APP_VIEWS, act, boot, createPage, duplicatePage, flushSave, toast, getData, isView, onConfetti, openPage, openView, openSettings, redo, renamePageTitle, reopenOverlay, setOverlay, setSettings, setAppearance, trashPage, undo, updatePage, useApp, useData } from './store'
 import { api } from './lib/api'
 import { COVERS, coverStyle, typeInfo } from './lib/defaults'
@@ -164,7 +165,7 @@ function PageView({ id }: { id: string }): JSX.Element | null {
   }, [id])
   if (!page) return null
   const info = typeInfo(page.type)
-  const showNotes = page.type !== 'doc' && page.view?.notes
+  const showNotes = page.type !== 'doc' && page.type !== 'project' && page.view?.notes
   const listPage = page.type === 'list' || page.type === 'reading'
   return (
     <LayoutViewContext.Provider value={!!page.locked}>
@@ -197,6 +198,7 @@ function PageView({ id }: { id: string }): JSX.Element | null {
           }}
         />
       </div>
+      <RecordTags tags={page.tags} label="Edit page tags" set={page.locked ? undefined : tags => updatePage(id, p => { p.tags = tags })} />
       </div>
       {page.rowOf && <RowProps rowId={page.id} />}
       <SubpageList page={page} />
@@ -204,11 +206,12 @@ function PageView({ id }: { id: string }): JSX.Element | null {
         <BlockEditor pageId={id} locked={page.locked} />
         {page.locked && <QuickPageNote pageId={id} />}
       </div>}
-      {page.type!=='doc' && (listPage || !showNotes) && (!page.locked || page.blocks.some(block=>block.text || block.type!=='p')) && <details className="list-notes"
+      {page.type!=='doc' && page.type!=='project' && (listPage || !showNotes) && (!page.locked || page.blocks.some(block=>block.text || block.type!=='p')) && <details className="list-notes"
         open={page.blocks.some(block=>block.type!=='p'||!!block.text.trim()) || undefined}>
         <summary>Page blocks</summary><BlockEditor pageId={id} locked={page.locked} compatibleOnly={listPage} />
       </details>}
-      {page.type === 'doc' ? <DocPage pageId={page.id} /> : <ToolBody page={page} />}
+      {page.type === 'doc' ? <DocPage pageId={page.id} /> : <ToolBody page={page}
+        projectNotes={page.type === 'project' ? <BlockEditor pageId={page.id} locked={page.locked} /> : undefined} />}
       {page.type !== 'dashboard' && <Backlinks pageId={id} />}
     </div>
     </LayoutViewContext.Provider>

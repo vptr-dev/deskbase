@@ -10,6 +10,7 @@ import { type AiConfig, type AiProvider, type ChatMessage, type ChatOptions, PRO
 import type { ImportResult, NotionPageInfo } from '../../../shared/import-types'
 import type { BrightnessReading } from '../../../shared/brightness'
 import type { AudioDirection, AudioLevel, SystemSetting, WifiState } from '../../../shared/system-controls'
+import type { DesktopGrid } from '../../../shared/desktop-grid'
 
 export interface AppInfo {
   version: string
@@ -93,6 +94,7 @@ export interface Bridge {
     update(spec: DeskSpec): Promise<void>
     close(id: string): Promise<void>
     edit(on: boolean): Promise<void>
+    grid(config: DesktopGrid): Promise<void>
     drag(id: string, phase: 'start' | 'move', x: number, y: number, mode: 'move' | 'resize', free: boolean, grid: number): void
     dragEnd(id: string): Promise<(Rect & { id: string })[]>
     bounds(id: string): Promise<Rect | null>
@@ -370,6 +372,7 @@ const browserBridge: Bridge = {
     update: async () => {},
     close: async () => {},
     edit: async () => {},
+    grid: async () => {},
     drag: () => {},
     dragEnd: async () => [],
     bounds: async () => null,

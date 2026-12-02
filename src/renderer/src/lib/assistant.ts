@@ -261,7 +261,7 @@ function findOrCreatePage(type: PageType, title: string): string {
   const d = getData()
   const found = Object.values(d.pages).find((p) => p.type === type && !p.deletedAt && !p.template)
   if (found) return found.id
-  const p = newPage(type, title)
+  const p = newPage(type, title, null, d.settings.defaultCurrency)
   act((dr) => { dr.pages[p.id] = p; dr.rootOrder.push(p.id) })
   return p.id
 }
@@ -328,7 +328,7 @@ export function applyAction(a: AiAction): boolean {
     case 'create_page': {
       const type = types.includes(a.pageType as PageType) ? (a.pageType as PageType) : 'doc'
       if (typeof a.title === 'string' && sourceNameTaken(d.pages, type, a.title)) return false
-      const p = newPage(type, a.title || 'Untitled')
+      const p = newPage(type, a.title || 'Untitled', null, d.settings.defaultCurrency)
       p.title = availablePageTitle(d.pages, p)
       if (a.icon) p.icon = emojiToIcon(a.icon, 'file-text')
       if (a.markdown) p.blocks = markdownToBlocks(a.markdown)

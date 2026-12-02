@@ -1,20 +1,31 @@
-import { useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { parseCsv } from '../../../shared/markdown'
 import { addDays, addMonths, diffDays, today, uid } from '../lib/util'
 import { validDay } from '../lib/recurrence'
-import { updatePage } from '../store'
+import { updatePage, useData } from '../store'
 import type { MoneyData, MoneyExpense, Page } from '../types'
-import { Button, Segmented } from '../components/ui'
+import { Button, Modal, Segmented } from '../components/ui'
+import { CurrencySelect } from '../components/CurrencySelect'
+import { Icon } from '../components/Icon'
+import { RecordTags } from '../components/Tags'
+import { baseExpense as base, emptyMoney, expenseCategories } from '../lib/money'
 
-export const emptyMoney=():MoneyData=>({currency:'GBP',expenses:[],subscriptions:[],funds:[],bills:[],budgets:[]})
 const amount=(v:string)=>Number.isFinite(Number(v))?Math.max(0,Math.min(1_000_000_000,Number(v))):0
-const currencyPattern=/^[A-Z]{3}$/
-const base=(item:MoneyExpense)=>Math.round(item.amount*item.rate*100)/100
 function Field({label,value,set,type='text'}:{label:string;value:string|number;set:(v:string)=>void;type?:string}) {
   return <label>{label}<input type={type} className="input input-sm" value={value} onChange={e=>set(e.target.value)} min={type==='number'?0:undefined} step={type==='number'?'any':undefined}/></label>
 }
 type Change=(fn:(data:MoneyData)=>void)=>void
 type Format=(n:number)=>string
+const total = (values: number[]): number => values.reduce((sum, n) => sum + n, 0)
+
+function CategoryField({ value, set, options, label = 'Category' }: {
+  value: string; set: (value: string) => void; options: string[]; label?: string
+}): JSX.Element {
+  const id = useId()
+  return <label>{label}<input className="input input-sm" value={value} list={id} onChange={e => set(e.target.value)} />
+    <datalist id={id}>{options.map(name => <option key={name} value={name} />)}</datalist>
+  </label>
+}
 
 function Statement({data,change}:{data:MoneyData;change:Change}) {
   const [raw,setRaw]=useState('')
@@ -45,42 +56,119 @@ function Statement({data,change}:{data:MoneyData;change:Change}) {
   </div></details>
 }
 
-function Expenses({data,change,format}:{data:MoneyData;change:Change;format:Format}) {
-  const [draft,set]=useState({name:'',date:today(),category:'',amount:'',currency:'',rate:'1'})
-  const [person,setPerson]=useState('')
-  const [share,setShare]=useState('')
-  function add():void {
-    if(!draft.name.trim() || !validDay(draft.date) || !draft.amount)return
-    const currency=draft.currency.trim().toUpperCase() || data.currency
-    const rate=currency===data.currency?1:Number(draft.rate)
-    if(!currencyPattern.test(currency)||!Number.isFinite(rate)||rate<=0||rate>1e9)return
-    change(d=>d.expenses.push({id:uid(),name:draft.name.trim(),date:draft.date,category:draft.category.trim()||'Other',amount:amount(draft.amount),currency,rate}))
-    set({...draft,name:'',amount:''})
-  }
-  return <div className="doc-tool-dialog">
-    <form className="purchase-budget" onSubmit={e=>{e.preventDefault();add()}}>
-      {([['name','Expense','text'],['date','Date','date'],['category','Category','text'],['amount','Original amount','number'],['currency','Original currency','text'],['rate','Exchange rate to '+data.currency,'number']] as const)
-        .map(([id,label,type])=><Field key={id} type={type} label={label} value={draft[id]} set={value=>set({...draft,[id]:value})}/>)}
-      <Button small type="submit" disabled={!draft.name.trim() || !draft.amount}>Add expense</Button>
-    </form>
-    <Statement data={data} change={change}/>
-    {data.expenses.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(item=>{
-      const unassigned=Math.max(0,base(item)-(item.shares??[]).reduce((sum,s)=>sum+s.amount,0))
-      const edit=(fn:(row:MoneyExpense)=>void)=>change(d=>{const row=d.expenses.find(x=>x.id===item.id);if(row)fn(row)})
-      return <details key={item.id} className="lab-section"><summary>{item.name} · {format(base(item))} · {item.date}</summary>
-        <div className="doc-tool-dialog"><p>{item.category}{item.currency!==data.currency && ' · Original '+item.amount+' '+item.currency+' at '+item.rate}</p>
-          <div className="row gap-xs wrap"><Field label="Share with" value={person} set={setPerson}/><Field label={'Share amount ('+data.currency+')'} type="number" value={share} set={setShare}/>
-            <Button small disabled={!person.trim()||amount(share)<=0||amount(share)>unassigned} onClick={()=>{edit(row=>{(row.shares??=[]).push({id:uid(),name:person.trim(),amount:amount(share),repaid:0})});setPerson('');setShare('')}}>Add share</Button>
+function ExpenseForm({ data, item, save, cancel }: {
+  data: MoneyData; item?: MoneyExpense; save: (expense: MoneyExpense) => void; cancel?: () => void
+}): JSX.Element {
+  const [draft, setDraft] = useState(() => ({
+    name: item?.name ?? '', date: item?.date ?? today(), category: item?.category ?? '',
+    amount: String(item?.amount ?? ''), currency: item?.currency ?? data.currency, rate: String(item?.rate ?? 1),
+    notes: item?.notes ?? '', tags: item?.tags ?? []
+  }))
+  const set = (key: keyof typeof draft, value: string | string[]): void => setDraft(d => ({ ...d, [key]: value }))
+  const foreign = draft.currency !== data.currency
+  const rate = foreign ? Number(draft.rate) : 1
+  const next: MoneyExpense = { ...draft, id: item?.id ?? '', name: draft.name.trim(), category: draft.category.trim() || 'Other', amount: amount(draft.amount), rate }
+  const overallocated = base(next) < total((item?.shares ?? []).map(share => share.amount))
+  const originalAmount = Number(draft.amount)
+  const valid = next.name && validDay(next.date) && draft.amount.trim() && Number.isFinite(originalAmount) && originalAmount >= 0
+    && Number.isFinite(rate) && rate > 0 && rate <= 1e9 && !overallocated
+  return <form className="money-form" onSubmit={e => {
+    e.preventDefault()
+    if (!valid) return
+    save({ ...next, id: item?.id ?? uid() })
+    if (!item) setDraft(d => ({ ...d, name: '', amount: '', notes: '', tags: [] }))
+  }}>
+    <div className="money-fields">
+      <Field label="Expense" value={draft.name} set={v => set('name', v)} />
+      <Field label={`Amount (${draft.currency})`} type="number" value={draft.amount} set={v => set('amount', v)} />
+      <Field label="Date" type="date" value={draft.date} set={v => set('date', v)} />
+      <CategoryField value={draft.category} set={v => set('category', v)} options={expenseCategories(data)} />
+    </div>
+    <details className="lab-section" open={foreign || undefined}>
+      <summary>Currency, notes and tags</summary>
+      <div className="money-fields money-extra">
+        <label>Original currency<CurrencySelect label="Original currency" value={draft.currency} onChange={code => setDraft(d => ({ ...d, currency: code, rate: code === data.currency ? '1' : '' }))} /></label>
+        {foreign && <Field label={`Exchange rate to ${data.currency}`} type="number" value={draft.rate} set={v => set('rate', v)} />}
+        <label className="money-notes">Notes<textarea className="input input-sm" value={draft.notes} onChange={e => set('notes', e.target.value)} rows={2} /></label>
+        <RecordTags tags={draft.tags} set={tags => set('tags', tags)} label="Edit expense tags" />
+      </div>
+    </details>
+    {overallocated && <small role="status" className="danger">The total must cover the existing shares.</small>}
+    <div className="row gap-xs wrap">
+      <Button small kind="primary" type="submit" icon={item ? 'check' : 'plus'} disabled={!valid}>{item ? 'Save expense' : 'Add expense'}</Button>
+      {cancel && <Button small onClick={cancel}>Cancel</Button>}
+    </div>
+  </form>
+}
+
+function ExpenseRow({ item, data, change, format }: { item: MoneyExpense; data: MoneyData; change: Change; format: Format }): JSX.Element {
+  const [person, setPerson] = useState('')
+  const [share, setShare] = useState('')
+  const [editing, setEditing] = useState(false)
+  const unassigned = Math.max(0, base(item) - total((item.shares ?? []).map(s => s.amount)))
+  const edit = (fn: (row: MoneyExpense) => void): void => change(d => {
+    const row = d.expenses.find(x => x.id === item.id)
+    if (row) fn(row)
+  })
+  return <details className="lab-section money-record">
+    <summary><Icon className="money-record-chevron" name="chevron" size={13} /><strong className="money-record-name">{item.name}</strong>
+      <small>{item.category} · {item.date}</small><strong className="money-amount">{format(base(item))}</strong></summary>
+    <div className="doc-tool-dialog">
+      {editing ? <ExpenseForm data={data} item={item} save={next => { edit(row => Object.assign(row, next)); setEditing(false) }} cancel={() => setEditing(false)} /> : <>
+        {item.currency !== data.currency && <span className="muted small">{item.amount} {item.currency} · Rate {item.rate}</span>}
+        {item.notes && <p className="money-note">{item.notes}</p>}
+        <RecordTags tags={item.tags} />
+        <div className="row gap-xs"><Button small icon="edit" onClick={() => setEditing(true)}>Edit expense</Button>
+          <Button small kind="ghost" onClick={() => change(d => { d.expenses = d.expenses.filter(row => row.id !== item.id) })}>Remove expense</Button></div>
+      </>}
+      <details className="lab-section"><summary>Split expense{item.shares?.length ? ` (${item.shares.length})` : ''}</summary>
+        <div className="doc-tool-dialog">
+          <div className="money-fields"><Field label="Share with" value={person} set={setPerson} />
+            <Field label={`Share amount (${data.currency})`} type="number" value={share} set={setShare} />
+            <Button small disabled={!person.trim() || amount(share) <= 0 || amount(share) > unassigned} onClick={() => {
+              edit(row => { (row.shares ??= []).push({ id: uid(), name: person.trim(), amount: amount(share), repaid: 0 }) })
+              setPerson(''); setShare('')
+            }}>Add share</Button>
           </div>
-          {(item.shares || []).map(s=><div key={s.id} className="row gap-xs wrap"><strong>{s.name} · {format(s.amount)}</strong>
-            <Field label="Repaid" type="number" value={s.repaid} set={v=>edit(row=>{const entry=row.shares?.find(r=>r.id===s.id);if(entry)entry.repaid=Math.min(entry.amount,amount(v))})}/>
-            <span>{format(s.amount-s.repaid)} outstanding</span>
-            <Button small onClick={()=>edit(row=>{row.shares=row.shares?.filter(r=>r.id!==s.id)})}>Remove share</Button>
+          {(item.shares ?? []).map(s => <div key={s.id} className="row gap-xs wrap">
+            <strong>{s.name} · {format(s.amount)}</strong>
+            <Field label="Repaid" type="number" value={s.repaid} set={v => edit(row => {
+              const entry = row.shares?.find(r => r.id === s.id)
+              if (entry) entry.repaid = Math.min(entry.amount, amount(v))
+            })} />
+            <span>{format(s.amount - s.repaid)} outstanding</span>
+            <Button small onClick={() => edit(row => { row.shares = row.shares?.filter(r => r.id !== s.id) })}>Remove share</Button>
           </div>)}
-          <Button small onClick={()=>change(d=>{d.expenses=d.expenses.filter(row=>row.id!==item.id)})}>Remove expense</Button>
         </div>
       </details>
-    })}
+    </div>
+  </details>
+}
+
+function Expenses({ data, change, format }: { data: MoneyData; change: Change; format: Format }): JSX.Element {
+  const [query, setQuery] = useState('')
+  const [month, setMonth] = useState('')
+  const [category, setCategory] = useState('')
+  const categories = expenseCategories(data)
+  const activeCategory = categories.includes(category) ? category : ''
+  const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
+  const shown = data.expenses.filter(item => {
+    const text = [item.name, item.category, item.notes, ...item.tags ?? []].join(' ').toLowerCase()
+    return (!month || item.date.startsWith(month)) && (!activeCategory || item.category === activeCategory) && terms.every(term => text.includes(term))
+  }).sort((a, b) => b.date.localeCompare(a.date))
+  return <div className="doc-tool-dialog">
+    <ExpenseForm key={data.currency} data={data} save={item => change(d => { d.expenses.push(item) })} />
+    <Statement data={data} change={change} />
+    {!!data.expenses.length && <div className="money-filters">
+      <input className="input input-sm" type="search" aria-label="Search expenses" placeholder="Search expenses" value={query} onChange={e => setQuery(e.target.value)} />
+      <input className="input input-sm" type="month" aria-label="Filter by month" value={month} onChange={e => setMonth(e.target.value)} />
+      <select className="input input-sm" aria-label="Filter by category" value={activeCategory} onChange={e => setCategory(e.target.value)}>
+        <option value="">All categories</option>{categories.map(name => <option key={name}>{name}</option>)}
+      </select>
+      {shown.length > 0 && <strong>{format(total(shown.map(base)))}</strong>}
+    </div>}
+    {!!data.expenses.length && !shown.length && <p className="muted small">No matching expenses.</p>}
+    {shown.map(item => <ExpenseRow key={item.id} item={item} data={data} change={change} format={format} />)}
   </div>
 }
 
@@ -164,31 +252,78 @@ function MonthEnd({data,change,format}:{data:MoneyData;change:Change;format:Form
       <span>Outstanding · {format(sum(bills.filter(b=>!b.paid).map(b=>b.actual ?? b.minimum)))}–{format(sum(bills.filter(b=>!b.paid).map(b=>b.actual ?? b.maximum)))}</span>
       <span>Set aside · {format(sum(data.funds.map(f=>f.saved)))}</span>
     </div>
-    <div className="row gap-sm wrap"><Field label="Budget category" value={category} set={setCategory}/><Field label="Planned amount" type="number" value={limit} set={setLimit}/>
+    <div className="row gap-sm wrap"><CategoryField label="Budget category" value={category} set={setCategory} options={expenseCategories(data)}/><Field label="Planned amount" type="number" value={limit} set={setLimit}/>
       <Button small disabled={!category.trim() || !limit || !month} onClick={()=>change(d=>{
         const name=category.trim()
         const existing=d.budgets.find(b=>b.month===month && b.name===name)
         if(existing)existing.amount=amount(limit)
         else d.budgets.push({id:uid(),name,month,amount:amount(limit)})
       })}>Save budget</Button></div>
-    <table className="money-table"><thead><tr><th>Category</th><th>Planned</th><th>Actual</th></tr></thead><tbody>
+    <div className="money-table-scroll"><table className="money-table"><thead><tr><th>Category</th><th>Planned</th><th>Actual</th></tr></thead><tbody>
       {categories.map(name=><tr key={name}><td>{name}</td><td>{format(budgets.find(b=>b.name===name)?.amount || 0)}</td><td>{format(sum(actual.filter(e=>e.category===name).map(base)))}</td></tr>)}
-    </tbody></table>
+    </tbody></table></div>
   </div>
 }
 
-export function MoneyPage({page}:{page:Page}) {
-  const [tab,setTab]=useState<'expenses'|'commitments'|'month'>('expenses')
-  const data=page.money || emptyMoney()
-  const format=(value:number)=>new Intl.NumberFormat(undefined,{style:'currency',currency:data.currency}).format(value)
-  const change:Change=fn=>updatePage(page.id,p=>fn(p.money??=emptyMoney()))
-  const lockedCurrency=!!(data.expenses.length+data.budgets.length+data.subscriptions.length+data.bills.length+data.funds.length)
-  return <div className="money-page doc-tool-dialog">
-    <div className="row between gap-sm wrap"><Segmented value={tab} onChange={setTab} options={[{value:'expenses',label:'Expenses'},{value:'commitments',label:'Bills & subscriptions'},{value:'month',label:'Month end'}]}/>
-      <label>Ledger currency <select className="input input-sm" disabled={lockedCurrency} value={data.currency} onChange={e=>change(d=>{d.currency=e.target.value})}>
-        {['GBP','USD','EUR','CAD','AUD','JPY','INR'].map(currency=><option key={currency}>{currency}</option>)}
+function MoneySettings({ data, change, close }: { data: MoneyData; change: Change; close: () => void }): JSX.Element {
+  const [category, setCategory] = useState('')
+  const [name, setName] = useState('')
+  const categories = expenseCategories(data)
+  const used = data.expenses.some(e => e.category === category) || data.budgets.some(b => b.name === category)
+  const lockedCurrency = !!(data.expenses.length + data.budgets.length + data.subscriptions.length + data.bills.length + data.funds.length)
+  const next = name.trim()
+  const taken = categories.some(c => c !== category && c.toLowerCase() === next.toLowerCase())
+  return <Modal title="Money tracker settings" width={460} onClose={close}>
+    <div className="modal-body form">
+      <label>Ledger currency{lockedCurrency ? <span className="muted small">{data.currency} · Set when the first record was added</span>
+        : <CurrencySelect label="Ledger currency" value={data.currency} onChange={code => change(d => { d.currency = code })} />}</label>
+      <label className="row gap-xs"><input type="checkbox" checked={data.showSummary !== false} onChange={e => change(d => { d.showSummary = e.target.checked })} />Show summary</label>
+      <label>Categories<select className="input" value={category} onChange={e => { setCategory(e.target.value); setName(e.target.value) }}>
+        <option value="">New category</option>{categories.map(c => <option key={c}>{c}</option>)}
       </select></label>
+      <form className="row gap-xs" onSubmit={e => {
+        e.preventDefault()
+        if (!next || taken) return
+        change(d => {
+          d.categories = [...new Set([...(d.categories ?? []).filter(c => c !== category), next])]
+          if (category) {
+            for (const expense of d.expenses) if (expense.category === category) expense.category = next
+            for (const budget of d.budgets) if (budget.name === category) budget.name = next
+          }
+        })
+        setCategory(next); setName(next)
+      }}>
+        <input className="input grow" aria-label="Category name" placeholder="Category name" value={name} onChange={e => setName(e.target.value)} />
+        <Button small type="submit" disabled={!next || taken}>{category ? 'Rename' : 'Add'}</Button>
+      </form>
+      {taken && <small className="danger" role="status">That category already exists.</small>}
+      {category && !used && <Button small kind="ghost" onClick={() => {
+        change(d => { d.categories = d.categories?.filter(c => c !== category) })
+        setCategory(''); setName('')
+      }}>Remove unused category</Button>}
+    </div>
+  </Modal>
+}
+
+export function MoneyPage({ page }: { page: Page }): JSX.Element {
+  const [tab, setTab] = useState<'expenses' | 'commitments' | 'month'>('expenses')
+  const [settings, setSettings] = useState(false)
+  const defaultCurrency = useData(d => d.settings.defaultCurrency)
+  const data = page.money ?? emptyMoney(defaultCurrency)
+  const format = useMemo(() => new Intl.NumberFormat(undefined, { style: 'currency', currency: data.currency }).format, [data.currency])
+  const change: Change = fn => updatePage(page.id, p => fn(p.money ??= emptyMoney(defaultCurrency)))
+  const spending = total(data.expenses.filter(expense => expense.date.startsWith(today().slice(0, 7))).map(base))
+  return <div className="money-page doc-tool-dialog">
+    {data.showSummary !== false && <div className="money-overview">
+      <div className="glass"><small>Spent this month</small><strong>{format(spending)}</strong></div>
+      <div className="glass"><small>Monthly subscriptions</small><strong>{format(total(data.subscriptions.filter(s => !s.pausedUntil || s.pausedUntil <= today()).map(s => s.amount / s.months)))}</strong></div>
+      <div className="glass"><small>Set aside</small><strong>{format(total(data.funds.map(fund => fund.saved)))}</strong></div>
+    </div>}
+    <div className="money-toolbar row between gap-sm wrap">
+      <Segmented value={tab} onChange={setTab} options={[{value:'expenses',label:'Expenses'},{value:'commitments',label:'Commitments'},{value:'month',label:'Budgets'}]}/>
+      <Button small icon="settings" title="Money tracker settings" onClick={() => setSettings(true)}>{data.currency}</Button>
     </div>
     {tab==='expenses'?<Expenses data={data} change={change} format={format}/>:tab==='commitments'?<Commitments data={data} change={change} format={format}/>:<MonthEnd data={data} change={change} format={format}/>}
+    {settings && <MoneySettings data={data} change={change} close={() => setSettings(false)} />}
   </div>
 }

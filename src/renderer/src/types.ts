@@ -75,6 +75,10 @@ export interface MoodBoardSettings {
   showStrings?: boolean
 }
 export interface Block {
+  tags?: string[]
+  imageAlign?: 'left' | 'center' | 'right'
+  imageAlt?: string
+  embedHeight?: number
   entries?: StudioEntry[]
   moodBoard?: MoodBoardSettings
   boardStrings?: BoardString[]
@@ -218,10 +222,14 @@ export interface HouseholdData {
 }
 export interface MoneyExpense {
   id:string; name:string; date:string; category:string; amount:number; currency:string; rate:number
+  notes?: string
+  tags?: string[]
   shares?:{id:string;name:string;amount:number;repaid:number}[]
 }
 export interface MoneyData {
   currency:string
+  categories?: string[]
+  showSummary?: boolean
   expenses:MoneyExpense[]
   subscriptions:{id:string;name:string;amount:number;previous?:number;renewal:string;cancelBy:string;months:number;pausedUntil?:string}[]
   funds:{id:string;name:string;target:number;saved:number;due:string}[]
@@ -265,6 +273,7 @@ export interface HomeProfile {
   reading?:{active:boolean;page?:string;style:'paper'|'dark'|'soft';font:'serif'|'system';hidden?:string[]}
 }
 export interface Page {
+  tags?: string[]
   /** Backing data for a panel owned by its parent document. */
   inlineTool?: boolean
   home?:HomeProfile
@@ -482,6 +491,8 @@ export interface Desktop {
   /** grid step in px when snapping */
   grid: number
   showGrid?: boolean
+  screenGrid?: import('../../shared/desktop-grid').DesktopGridMode
+  gridOrigin?: import('../../shared/desktop-grid').GridOrigin
 }
 
 // ---------- appearance ----------
@@ -739,6 +750,7 @@ export interface FocusSession {
 /** A place for weather and daylight. */
 export interface Place { name: string; lat: number; lon: number }
 export interface Settings {
+  blockPins?: string[]
   timeAwareness?: { layout?: 'marks' | 'bars' | 'rings'; lifeStart?: string; horizonYears?: number; shape?: 'lines' | 'squares' | 'dots' }
   submenuSide?:'left'|'right'
   panelMenus?:Partial<Record<WidgetType,{pinned:string[];hidden:string[]}>>
@@ -754,6 +766,7 @@ export interface Settings {
   theme: 'system' | 'light' | 'dark'
   /** where weather and daylight panels look, unless a panel picks its own place */
   place: Place | null
+  defaultCurrency: string
   fahrenheit: boolean
   accent: string
   material: 'mica' | 'acrylic' | 'none'

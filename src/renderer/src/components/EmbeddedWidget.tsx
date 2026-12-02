@@ -12,7 +12,7 @@ import { Icon } from './Icon'
 import { Button } from './ui'
 
 export function embeddablePanels(data: AppData, pageId?: string) {
-  const options = namedPagePanels(data.pages,panel=>widgetTitle(panel,data).trim() || widgetDef(panel.type).name)
+  const options = namedPagePanels(data.pages,panel=>widgetTitle(panel,data).trim() || widgetDef(panel.type).name,data.connections)
     .filter(panel=>!isDesktopOnlyPanel(panel.type) && !(panel.source.page===pageId && panel.source.pageView))
   for (const panel of data.desktop.widgets) {
     if (panel.config.deskLink || isDesktopOnlyPanel(panel.type)) continue
@@ -30,12 +30,12 @@ export function EmbeddedWidget({ block, pageId, locked, select }: { block: Block
   const origin = source && !source.block && !source.pageView ? sourceWidget(data,source) : undefined
   const link = (origin?.config.deskLink as WidgetSource | undefined) ?? source
   const w = link && linkedPanel(data,link)
-  if (!w || !link || isDesktopOnlyPanel(w.type) || choosing) {
+  if (!w || !link || isDesktopOnlyPanel(w.type)) {
     const options = locked ? [] : embeddablePanels(data,pageId)
     const trashed = link?.page && data.pages[link.page]?.deletedAt
     return <div className="embed-widget-picker">
-      {(source && !choosing || locked) && <span className="muted small">{trashed ? 'Source is in Trash.' : 'Panel unavailable'}</span>}
-      {!locked && <PanelSourcePicker options={options} source={link} choose={panel=>{select(panel.source);setChoosing(false)}}/>}
+      {(source || locked) && <span className="muted small">{trashed ? 'Source is in Trash.' : 'Panel unavailable'}</span>}
+      {!locked && <PanelSourcePicker options={options} source={link} choose={panel => select(panel.source)} />}
       {!!trashed && <Button small kind="ghost" onClick={()=>openView('@trash')}>Open Trash</Button>}
     </div>
   }
@@ -50,5 +50,7 @@ export function EmbeddedWidget({ block, pageId, locked, select }: { block: Block
     <div className="widget-head"><Icon name={widgetDef(w.type).icon} size={14} /><strong className="grow">{name}</strong>
       {!locked && <button className="icon-btn" title="Choose a different source" onClick={() => setChoosing(true)}><Icon name="link" size={13} /></button>}</div>
     <PanelBody><WidgetBody w={w} patchConfig={patch} setConfig={(k,v) => patch(c => { c[k] = v })} /></PanelBody>
+    {choosing && !locked && <PanelSourcePicker options={embeddablePanels(data, pageId)} source={link}
+      initialOpen onDismiss={() => setChoosing(false)} choose={panel => select(panel.source)} />}
   </WidgetActionHost>
 }
