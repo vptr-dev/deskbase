@@ -27,6 +27,7 @@ import { DAYS_SHORT, addDays, dayKey, diffDays, friendlyDay, longDate, parseDay,
 import { countRows, datedRows, rowsOf, setRowDone, type DatedRow } from '../lib/db'
 import { BarChart, Button, Checkbox, Progress, Ring, Sparkline, useDoc } from './ui'
 import { cycleSpace, setDeskEditing, switchSpace, useDesk } from '../lib/desktop'
+import { desktopSpaces } from '../lib/workspaces'
 import { Glyph, Icon } from './Icon'
 import { TaskSnooze } from "./TaskTiming"
 import { TaskRepeatEditor } from './TaskRepeatEditor'
@@ -532,8 +533,7 @@ function ScopedWidgetBody(props: WidgetBodyProps): JSX.Element {
     return (id || extra?.length) && aggregateSources ? scopedData(data, [id, ...(extra ?? [])].filter(Boolean)) : null
   }, [id, data, aggregateSources, extra, calendars])
   if (ancestors.includes(props.w.id)) return <div className="small muted">This widget is already displayed above.</div>
-  const button = props.w.config.footerButton
-  return <RenderingWidgets.Provider value={[...ancestors,props.w.id]}><WidgetScope.Provider value={scope}><WidgetContent {...props} /></WidgetScope.Provider>{button && props.w.type !== 'button' && <div className="widget-action"><CustomButton config={button} /></div>}</RenderingWidgets.Provider>
+  return <RenderingWidgets.Provider value={[...ancestors,props.w.id]}><WidgetScope.Provider value={scope}><WidgetContent {...props} /></WidgetScope.Provider></RenderingWidgets.Provider>
 }
 
 function WidgetContent({ w, setConfig, locked, desktop, preview, patchConfig }: WidgetBodyProps): JSX.Element {
@@ -992,7 +992,7 @@ function WeekWidget(): JSX.Element {
 
 function WorkspaceSwitcher({look}:{look?:string}):JSX.Element {
  const desk=useData(d=>d.desktop)
- const spaces=desk.spaces.filter(s=>!s.archived)
+ const spaces=desktopSpaces(desk)
  const current=spaces.find(s=>s.id===desk.active)
  if(look==='picker')return <select className="input input-sm space-picker" aria-label="Switch workspace" value={desk.active} onChange={e=>switchSpace(e.target.value)}>{spaces.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select>
  if(look==='cycle' || !look)return <div className="space-stepper" aria-label="Workspaces">

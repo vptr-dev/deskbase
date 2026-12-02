@@ -6,7 +6,7 @@
 
 ## Install
 
-Download **`Deskbase-Setup-1.3.0.exe`** from the [latest release](https://github.com/vptr-dev/deskbase/releases/latest), then run the installer and follow the prompts. If Deskbase is already installed, check for the update from Settings and choose **Restart to install** when it is ready.
+Download **`Deskbase-Setup-1.4.0.exe`** from the [latest release](https://github.com/vptr-dev/deskbase/releases/latest), then run the installer and follow the prompts. If Deskbase is already installed, check for the update from Settings and choose **Restart to install** when it is ready.
 
 ## Pages and panels
 
@@ -64,7 +64,7 @@ Combine planners and connected calendars in one view. Use **View options** to se
 
 ## Workspaces, launchers and themes
 
-Open **Desktop → Workspace settings** to choose a landing page, set quiet hours, save panel positions as an arrangement or archive a workspace. In a panel’s **Place** settings, preview its destination before moving it. Use **Also show in** to share one panel across selected workspaces.
+Switch app workspaces from the sidebar. Each app workspace holds its own Windows desktop layouts, and all use the same page library. In the sidebar or on the Desktop page, create a blank workspace or copy an existing one. Open **Desktop > Desktop workspace settings** to move, archive or schedule layouts, or save panel positions as an arrangement. Use **Also show in** to share a panel across selected layouts.
 
 Launchers can open shortcuts in sequence, open an alternate target, browse a local folder or show recently modified files with exclusions. Import Windows shortcuts through a preview. In **Appearance → Themes**, choose **Custom theme** to preview and save matching sidebar, page and panel styles.
 

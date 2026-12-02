@@ -93,6 +93,8 @@ if (!process.versions.electron) {
         const b=await evaluate(main,'__desk.api.desk.bounds('+JSON.stringify(restored.id)+')')
         return b&&Object.keys(expected).every(k=>b[k]===expected[k])
       })
+      assert.equal(await evaluate(main, '__desk.getData().desktop.workspaces.some(w => w.name === "QA app workspace")'), true)
+      assert.equal(await evaluate(main, '__desk.getData().desktop.spaces.some(s => s.name === "QA copied layout")'), true)
       console.log('Saved and native bounds match after a second Electron launch.');return
     }
     // Exercise the packaged renderer's microphone policy with a generated device.
@@ -355,6 +357,29 @@ if (!process.versions.electron) {
     await evaluate(main,'__desk.openView("@time")')
     await waitFor('time marks rendered in app',()=>evaluate(main,'!!document.querySelector(".time-page .pk-tl-mark-grid")'))
     console.log('The app can create its first habit and render time left.')
+
+    await evaluate(main, '__desk.openView("@desktop")')
+    await waitFor('desktop workspace creation', () => evaluate(main, '!!document.querySelector(\'button[aria-label="New desktop workspace"]\')'))
+    await evaluate(main, 'document.querySelector(\'button[aria-label="New desktop workspace"]\').click()')
+    await setInput(main, '[aria-label="New desktop workspace"] input', 'QA copied layout')
+    await evaluate(main, `(() => {
+      const select = document.querySelector('[aria-label="New desktop workspace"] select')
+      select.value = 'copy:' + __desk.getData().desktop.active
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })()`)
+    await evaluate(main, 'document.querySelector(\'[aria-label="New desktop workspace"] button.btn-primary\').click()')
+    await waitFor('copied desktop panels', () => evaluate(main, '(() => { const d = __desk.getData().desktop; return d.spaces.find(s => s.id === d.active).name === "QA copied layout" && d.widgets.some(w => w.space === d.active && w.title === "Size probe") })()'))
+    await evaluate(main, 'document.querySelector(\'.space-chip[title="Switch app workspace"]\').click()')
+    await evaluate(main, '[...document.querySelectorAll(".space-menu button")].find(b => b.innerText === "New app workspace").click()')
+    await setInput(main, '[aria-label="New app workspace"] input', 'QA app workspace')
+    await evaluate(main, 'document.querySelector(\'[aria-label="New app workspace"] button.btn-primary\').click()')
+    await waitFor('separate app workspace layouts', () => evaluate(main, 'document.querySelector(".space-name").innerText === "QA app workspace" && document.querySelectorAll(".space-tab:not(.add)").length === 1'))
+    await evaluate(main, 'document.querySelector(".space-chip").click()')
+    await evaluate(main, '[...document.querySelectorAll(".space-item")].find(b => b.innerText.trim() === "Main").click()')
+    await waitFor('last desktop layout restored', () => evaluate(main, 'document.querySelector(".space-tab.active").innerText.includes("QA copied layout")'))
+    await evaluate(main, '[...document.querySelectorAll(".space-tab:not(.add)")].find(b => b.innerText.includes("QA backup workspace")).click()')
+    await waitFor('desktop switching stays on Desktop', () => evaluate(main, '!!document.querySelector(".page-desktop") && document.querySelector(".space-tab.active").innerText.includes("QA backup workspace")'))
+    console.log('App workspace creation and desktop layout copying passed.')
 
     await evaluate(main,'__desk.api.save(__desk.getData())')
   }

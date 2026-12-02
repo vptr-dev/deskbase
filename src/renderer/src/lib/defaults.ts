@@ -16,7 +16,7 @@ import { normalizeFasting, spanDuration, streakUnits, validTime } from './timeTr
 import { uid } from './util'
 
 /** Matches CURRENT_SCHEMA in src/main/migrations.ts (saving stamps that value anyway). */
-export const SCHEMA = 46
+export const SCHEMA = 48
 
 export const PAGE_TYPES: { type: PageType; name: string; icon: string; desc: string }[] = [
   { type: 'doc', name: 'Page', icon: 'file-text', desc: 'Notes and documents' },
@@ -143,8 +143,9 @@ export const DEFAULT_WIDGET_STYLE: WidgetStyle = {
   blur: 28
 }
 
-export const MAIN_SPACE = { id: 'main', name: 'Main', icon: 'monitor' }
-export const DEFAULT_DESKTOP: Desktop = { enabled: true, spaces: [MAIN_SPACE], active: 'main', style: { ...DEFAULT_WIDGET_STYLE }, widgets: [], snap: true, grid: 8 }
+const MAIN_WORKSPACE = { id: 'main', name: 'Main', icon: 'layout' }
+export const MAIN_SPACE = { id: 'main', name: 'Main', icon: 'monitor', workspaceId: MAIN_WORKSPACE.id }
+export const DEFAULT_DESKTOP: Desktop = { enabled: true, workspaces: [MAIN_WORKSPACE], spaces: [MAIN_SPACE], active: 'main', style: { ...DEFAULT_WIDGET_STYLE }, widgets: [], snap: true, grid: 8 }
 
 export const COLORS = ['#0a84ff', '#5e5ce6', '#bf5af2', '#ff375f', '#ff453a', '#ff9f0a', '#e5b000', '#30d158', '#00c7be', '#40c8e0', '#8e8e93', '#a2845e']
 
@@ -249,7 +250,7 @@ export function freshData(): AppData {
     countdowns: [],
     values: {},
     rules: [],
-    desktop: { ...DEFAULT_DESKTOP, spaces: [{ ...MAIN_SPACE }], style: { ...DEFAULT_WIDGET_STYLE }, widgets: [] },
+    desktop: { ...DEFAULT_DESKTOP, workspaces: [{ ...MAIN_WORKSPACE }], spaces: [{ ...MAIN_SPACE }], style: { ...DEFAULT_WIDGET_STYLE }, widgets: [] },
     connections: []
   }
 }
@@ -837,10 +838,21 @@ function normalizeDesktopConfig(raw: unknown, type: string): Record<string, any>
 
 function normalizeDesktop(raw: any): Desktop {
   const r = obj(raw)
+  const workspaces: Desktop['workspaces'] = (Array.isArray(r.workspaces) ? r.workspaces : [])
+    .filter((s: any) => s && typeof s.id === 'string' && s.id)
+    .map((s: any) => ({
+      id: s.id, name: typeof s.name === 'string' && s.name.trim() ? s.name : 'Workspace',
+      icon: s.icon === '' ? '' : emojiToIcon(s.icon, 'layout'),
+      iconColor: typeof s.iconColor === 'string' ? s.iconColor : undefined,
+      lastDesktop: typeof s.lastDesktop === 'string' ? s.lastDesktop : undefined
+    }))
+  if (!workspaces.length) workspaces.push({ ...MAIN_WORKSPACE })
+  const owners = new Set(workspaces.map(s => s.id))
   const spaces: Desktop['spaces'] = (Array.isArray(r.spaces) ? r.spaces : [])
     .filter((s: any) => s && typeof s.id === 'string' && s.id)
     .map((s: any) => ({
       id: s.id, name: typeof s.name === 'string' && s.name.trim() ? s.name : 'Workspace',
+      workspaceId: owners.has(s.workspaceId) ? s.workspaceId : workspaces[0].id,
       icon: s.icon === '' ? '' : emojiToIcon(s.icon, 'monitor'),
       iconColor: typeof s.iconColor === 'string' ? s.iconColor : undefined,
       switchAt: workspaceTime(s.switchAt),
@@ -865,8 +877,17 @@ function normalizeDesktop(raw: any): Desktop {
           }))
         }))
     }))
-  if (!spaces.length) spaces.push({ ...MAIN_SPACE })
-  if (spaces.every(s => s.archived)) spaces[0].archived = false
+  for (const workspace of workspaces) {
+    const children = spaces.filter(s => s.workspaceId === workspace.id)
+    if (!children.length) {
+      const id = spaces.length ? uid() : MAIN_SPACE.id
+      spaces.push({ ...MAIN_SPACE, id, workspaceId: workspace.id })
+      workspace.lastDesktop = id
+    } else if (!children.some(s => !s.archived)) children[0].archived = false
+    if (!spaces.some(s => s.workspaceId === workspace.id && s.id === workspace.lastDesktop && !s.archived)) {
+      workspace.lastDesktop = spaces.find(s => s.workspaceId === workspace.id && !s.archived)?.id
+    }
+  }
   const active = spaces.some(s => s.id === r.active && !s.archived) ? r.active : spaces.find(s => !s.archived)!.id
   const known = new Set(spaces.map((s: any) => s.id))
   return {
@@ -876,10 +897,12 @@ function normalizeDesktop(raw: any): Desktop {
     schedulePaused: raw?.schedulePaused === true,
     scheduleCatchUp: raw?.scheduleCatchUp === true,
     enabled: r.enabled !== false,
+    workspaces,
     spaces,
     active,
     snap: r.snap !== false,
     grid: num(r.grid, 1, 64, 8),
+    showGrid: r.showGrid === true,
     style: normalizeStyle(r.style),
     widgets: (Array.isArray(r.widgets) ? r.widgets : [])
       .filter((w: any) => w && typeof w === 'object' && w.id && w.type)

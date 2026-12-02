@@ -4,6 +4,7 @@ import { act, getData } from '../store'
 import { newPage } from './defaults'
 import { uid } from './util'
 import { ensureDesktopPanelSource, type WidgetSource } from '../../../shared/page-panel-sources'
+import { currentAppWorkspace } from './workspaces'
 
 export type TemplateMode = 'linked' | 'fresh'
 type PanelConfig = Record<string, any>
@@ -132,31 +133,23 @@ export function createFromPageLayout(templateId: string, parent: string | null, 
   return id
 }
 
-export function savePanelLayout(name: string): void {
-  const desktop = getData().desktop
-  const panels = structuredClone(desktop.widgets.filter(w => w.space === desktop.active))
-  act(d => {
-    d.desktop.templates ??= []
-    d.desktop.templates.push({ id: uid(), name: name.trim(), panels })
-  })
-}
-
-export function createFromPanelLayout(templateId: string, name: string, mode: TemplateMode): void {
+export function createFromPanelLayout(templateId: string, name: string): string | undefined {
   const snapshot = getData()
   const template = snapshot.desktop.templates?.find(t => t.id === templateId)
   if (!template) return
+  const space = uid()
   act(d => {
-    const space = uid(), groups = new Map<string, string>()
-    d.desktop.spaces.push({ id: space, name: name.trim() || template.name, icon: 'layout' })
-    const copier = layoutCopier(snapshot, d, mode)
+    const groups = new Map<string, string>()
+    d.desktop.spaces.push({ id: space, workspaceId: currentAppWorkspace(snapshot.desktop).id, name: name.trim() || template.name, icon: 'monitor' })
     for (const original of template.panels) {
       const w: DeskWidget = structuredClone(original)
       w.id = uid(); w.space = space; w.createdAt = Date.now()
       if (w.group) { if (!groups.has(w.group)) groups.set(w.group, uid()); w.group = groups.get(w.group) }
-      copier.config(w.config, null, w.type)
+      delete w.config.pinnedEverywhere
+      delete w.config.visibleInSpaces
       ensureDesktopPanelSource(d,w)
       d.desktop.widgets.push(w)
     }
-    d.desktop.active = space; d.desktop.enabled = true
   })
+  return space
 }

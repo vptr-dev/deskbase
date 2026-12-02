@@ -898,12 +898,6 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
         )
         }} />
       })}
-      {!locked && !col && <div className="block-add-actions">
-        <Button small kind="ghost" icon="plus" onClick={event=>{
-          const anchor=event.currentTarget.getBoundingClientRect()
-          openBlockPicker(anchor.left,anchor.bottom)
-        }}>Add block</Button>
-      </div>}
       {!locked && <div className="blocks-tail" role="button" tabIndex={0} aria-label="Insert a block"
         onContextMenu={e => {
           e.preventDefault(); e.stopPropagation()

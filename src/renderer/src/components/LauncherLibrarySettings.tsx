@@ -16,9 +16,10 @@ const kinds: { value: ShortcutKind; label: string }[] = [
 
 const newEntry = (): CustomShortcut => ({ id: 'manual:' + uid(), name: '', kind: 'exe', target: '', category: '' })
 
-export function LauncherLibrarySettings({ kind, config, set, patch }: {
+export function LauncherLibrarySettings({ kind, config, set, patch, hideLayout }: {
   kind: LauncherKind; config: LauncherConfig; set: (key: string, value: unknown) => void
   patch: (recipe: (config: LauncherConfig) => void) => void
+  hideLayout?:boolean
 }): JSX.Element {
   const games = kind === 'games'
   const [draft, setDraft] = useState<CustomShortcut | null>(null)
@@ -68,11 +69,11 @@ export function LauncherLibrarySettings({ kind, config, set, patch }: {
         {games ? 'Find installed games' : 'Include Windows Start menu apps'}
         <Toggle checked={config.detect !== false} onChange={value => set('detect', value)} />
       </label>
-      <div className="launcher-setting-field">
+      {!hideLayout && <div className="launcher-setting-field">
         <span>Layout</span>
         <Segmented small value={config.launcherView ?? (games ? 'grid' : 'list')} onChange={value => set('launcherView', value)}
           options={[{ value: 'grid', label: 'Grid' }, { value: 'list', label: 'List' }]} />
-      </div>
+      </div>}
       <div className="launcher-setting-field">
         <span>Open on</span>
         <SourceSelect label="Launcher starting view" value={config.startTab ?? 'library'} onChange={value => set('startTab', value)}

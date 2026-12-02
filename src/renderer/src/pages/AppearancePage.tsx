@@ -132,7 +132,7 @@ const APP_INDEX = [
 ]
 const DESK_INDEX = [
   { id: 'themes', label: 'Themes', icon: 'palette' }, { id: 'd-background', label: 'Background', icon: 'layers' }, { id: 'd-edges', label: 'Edges', icon: 'shapes' },
-  { id: 'd-text', label: 'Text and titles', icon: 'type' }, { id: 'd-spacing', label: 'Spacing and arranging', icon: 'move' }, { id: 'd-reset', label: 'Reset', icon: 'restore' }
+  { id: 'd-text', label: 'Text and titles', icon: 'type' }, { id: 'd-spacing', label: 'Spacing', icon: 'move' }, { id: 'd-reset', label: 'Reset', icon: 'restore' }
 ]
 
 /** Everything about how the desktop panels look. Edits the style every panel shares. */
@@ -152,12 +152,8 @@ function DesktopPlace(): JSX.Element {
     </Section>
     <Section id="d-edges" title="Edges" icon="shapes"><StyleFields desktop part="edges" style={st} set={set} /></Section>
     <Section id="d-text" title="Text and titles" icon="type"><StyleFields desktop part="text" style={st} set={set} /></Section>
-    <Section id="d-spacing" title="Spacing and arranging" icon="move">
+    <Section id="d-spacing" title="Spacing" icon="move">
       <StyleFields desktop part="spacing" style={st} set={set} />
-      <div className="form-grid style-fields">
-        <Field label="Snap while moving"><Toggle checked={desk.snap} onChange={(v) => act((d) => { d.desktop.snap = v })} /></Field>
-        {desk.snap && <Field label="Grid"><Segmented small value={desk.grid} onChange={(v) => act((d) => { d.desktop.grid = v })} options={[1, 4, 8, 16, 24].map((n) => ({ value: n, label: n === 1 ? 'Off' : `${n}px` }))} /></Field>}
-      </div>
     </Section>
     <Section id="d-reset" title="Reset" icon="restore">
       <Row label="Panel style" sub="Restore the shared desktop style"><Button small kind="ghost" icon="restore" onClick={() => confirmAction({ title: 'Reset the desktop panel style?', message: 'This restores the default shared look for your panels.', action: 'Reset style', confirm: () => act(d => { d.desktop.style = { ...DEFAULT_WIDGET_STYLE } }) })}>Reset</Button></Row>

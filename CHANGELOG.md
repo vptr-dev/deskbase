@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.4.0 — 2026-12-02
+
+- Split app workspaces from their desktop layouts. New workspaces can start blank or copy an existing setup while keeping links to the same pages.
+- Added an editable desktop grid with independent snapping and made combined panels share surfaces and edges.
+- Simplified desktop panel style and layout options, and made action buttons separate panels that can join others.
+- Cleaned up grouped panel pickers, menu dismissal, the sidebar reveal area and page block controls.
+
 ## 1.3.0 — 2026-12-02
 
 - Grouped related blocks and panel views so each view retains its own settings.

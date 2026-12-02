@@ -444,12 +444,14 @@ export interface DeskWidget {
   space: string
   createdAt: number
 }
-/** A workspace: its own set of panels on the screen. Pages are shared by all workspaces. */
+/** App workspaces group desktop layouts. The page library is shared. */
+export interface AppWorkspace { id: string; name: string; icon: string; iconColor?: string; lastDesktop?: string }
 export interface PanelPlacement { x: number; y: number; w: number; h: number }
 export interface WorkspaceArrangement { id: string; name: string; positions: Record<string, PanelPlacement> }
 export interface WorkspaceSwitchRule { id: string; time: string; days: number[]; zone?: string }
 
 export interface DeskSpace {
+  workspaceId: string
   landingPage?: string
   arrangements?: WorkspaceArrangement[]
   archived?: boolean
@@ -464,6 +466,7 @@ export interface DeskSpace {
   icon: string
 }
 export interface Desktop {
+  workspaces: AppWorkspace[]
   schedulePaused?: boolean
   scheduleCatchUp?: boolean
   templates?: { id: string; name: string; panels: DeskWidget[] }[]
@@ -478,6 +481,7 @@ export interface Desktop {
   snap: boolean
   /** grid step in px when snapping */
   grid: number
+  showGrid?: boolean
 }
 
 // ---------- appearance ----------

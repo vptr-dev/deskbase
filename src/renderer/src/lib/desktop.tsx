@@ -4,14 +4,16 @@ import { ensureDesktopPanelSource, pagePanel } from '../../../shared/page-panel-
 import { scheduledSwitch } from './workspaceSchedule'
 import { confirmAction } from './confirmation'
 import { rememberWorkspaceNavigation, showWorkspaceNavigation } from './tabs'
+import { copyDesktopSpaces, currentAppWorkspace, desktopSpaceName, desktopSpaces, panelInWorkspace } from './workspaces'
 import { WidgetActionHost } from '../components/WidgetActionHost'
 import { PanelBody } from '../components/PanelBody'
 import { createRoot, type Root } from 'react-dom/client'
 import { create } from 'zustand'
 import { act, getData, openView, toast, useApp, useData } from '../store'
-import type { DeskWidget, WidgetStyle, WidgetType } from '../types'
+import type { AppData, DeskWidget, WidgetStyle, WidgetType } from '../types'
 import { api, type DeskSpec, type Backdrop, type DisplayInfo, isDesktop } from './api'
 import { panelMinimum } from '../../../shared/panelBounds'
+import { joinedPanelEdges, panelDock } from '../../../shared/panel-joins'
 import { activePanelMode } from '../../../shared/panel-families'
 import { isWorkflowType as usesWorkflowBounds } from './workflowBlocks'
 import { useEffect, useRef, useState } from 'react'
@@ -69,7 +71,7 @@ function useScreenPos(doc: Document, x: number, y: number): { x: number; y: numb
   return pos
 }
 
-function Frost({ doc, w, material, radius, amount: blur }: { doc: Document; w: DeskWidget; material: string; radius: number; amount: number }): JSX.Element | null {
+function Frost({ doc, w, material, radius, amount: blur }: { doc: Document; w: DeskWidget; material: string; radius: number|string; amount: number }): JSX.Element | null {
   const wp = useWall((s) => s.wp)
   const displays = useWall((s) => s.displays)
   const sat = useData((d) => d.settings.look.saturation)
@@ -100,9 +102,7 @@ export function setDeskEditing(on: boolean): void {
 
 export const findDesk = (id: string): DeskWidget | undefined => getData().desktop.widgets.find((w) => w.id === id)
 
-/** Panels of the workspace on screen. */
-export const panelInWorkspace = (w: DeskWidget, id: string): boolean =>
-  w.space === id || !!w.config.pinnedEverywhere || (Array.isArray(w.config.visibleInSpaces) && w.config.visibleInSpaces.includes(id))
+export { panelInWorkspace } from './workspaces'
 
 export const activePanels = (d = getData().desktop): DeskWidget[] => d.widgets.filter(w => panelInWorkspace(w, d.active))
 
@@ -110,32 +110,63 @@ export function switchSpace(id: string): void {
   const d = getData().desktop
   const target = d.spaces.find(s => s.id === id && !s.archived)
   if (d.active === id || !target) return
-  rememberWorkspaceNavigation(d.active)
-  act((x) => { x.desktop.active = id; x.desktop.enabled = true })
+  const previous = currentAppWorkspace(d)
+  const changesAppWorkspace = previous.id !== target.workspaceId
+  if (changesAppWorkspace) rememberWorkspaceNavigation(previous.id)
+  act(({ desktop }) => {
+    desktop.workspaces.find(w => w.id === previous.id)!.lastDesktop = desktop.active
+    desktop.workspaces.find(w => w.id === target.workspaceId)!.lastDesktop = id
+    desktop.active = id
+  })
   useDesk.setState({ selected: null })
-  showWorkspaceNavigation(id, target.landingPage)
+  if (changesAppWorkspace) showWorkspaceNavigation(target.workspaceId, target.landingPage)
 }
 
-export function addSpace(copyCurrent = false, landingPage?: string): string {
-  const id = uid()
-  act((x) => {
-    const n = x.desktop.spaces.length + 1
-    const page = landingPage ? x.pages[landingPage] : undefined
-    x.desktop.spaces.push({ id, name: page?.title || `Workspace ${n}`, icon: page?.icon || 'layout', landingPage })
-    if (copyCurrent) {
-      for (const w of x.desktop.widgets.filter((w) => w.space === x.desktop.active && !w.config.pinnedEverywhere)) {
-        x.desktop.widgets.push({ ...JSON.parse(JSON.stringify(w)), id: uid(), space: id, config: { ...JSON.parse(JSON.stringify(w.config)), visibleInSpaces: [] }, createdAt: Date.now() })
-      }
+export function switchAppWorkspace(id: string): void {
+  const desk = getData().desktop
+  const workspace = desk.workspaces.find(w => w.id === id)
+  if (!workspace || currentAppWorkspace(desk).id === id) return
+  const spaces = desktopSpaces(desk, id)
+  const target = spaces.find(s => s.id === workspace.lastDesktop) ?? spaces[0]
+  if (target) switchSpace(target.id)
+}
+
+export function addSpace(name: string, source?: string, appWorkspace = false): void {
+  if (!name.trim()) return
+  const before = getData().desktop
+  const owner = currentAppWorkspace(before)
+  const original = before.spaces.find(s => s.id === source && !s.archived)
+  const originalOwner = before.workspaces.find(w => w.id === source)
+  if (source && !(appWorkspace ? originalOwner : original)) return
+  if (appWorkspace) rememberWorkspaceNavigation(owner.id)
+  act(({ desktop }) => {
+    const workspaceId = appWorkspace ? uid() : owner.id
+    let id: string
+    if (appWorkspace) {
+      desktop.workspaces.find(w => w.id === owner.id)!.lastDesktop = desktop.active
+      desktop.workspaces.push({ id: workspaceId, name: name.trim(), icon: originalOwner?.icon ?? 'layout', iconColor: originalOwner?.iconColor })
     }
+    if (appWorkspace && originalOwner) {
+      const sourceSpaces = desktopSpaces(before, originalOwner.id)
+      const copies = copyDesktopSpaces(desktop, sourceSpaces, workspaceId)
+      const preferred = originalOwner.id === owner.id ? before.active : originalOwner.lastDesktop
+      id = (preferred && copies.get(preferred)) || copies.values().next().value!
+    } else if (!appWorkspace && original) {
+      id = copyDesktopSpaces(desktop, [original], workspaceId, name.trim()).get(original.id)!
+    } else {
+      id = uid()
+      desktop.spaces.push({ id, workspaceId, name: appWorkspace ? 'Main' : name.trim(), icon: 'monitor' })
+    }
+    desktop.active = id
+    desktop.workspaces.find(w => w.id === workspaceId)!.lastDesktop = id
   })
-  switchSpace(id)
-  return id
+  useDesk.setState({ selected: null })
 }
 
 export function removeSpace(id: string): void {
   const desk = getData().desktop
   const space = desk.spaces.find(s => s.id === id)
-  if (!space || !desk.spaces.some(s => s.id !== id && !s.archived)) return
+  if (!space || !desktopSpaces(desk, space.workspaceId).some(s => s.id !== id)) return
   confirmAction({
     title: 'Delete desktop workspace?',
     message: 'This removes "' + space.name + '" and its workspace-only panels.',
@@ -146,11 +177,13 @@ export function removeSpace(id: string): void {
 
 function deleteSpace(id: string): void {
   const d = getData().desktop
-  if (!d.spaces.some(s => s.id !== id && !s.archived)) return
-  const name = d.spaces.find((s) => s.id === id)?.name ?? 'Workspace'
+  const space = d.spaces.find(s => s.id === id)
+  const fallback = space && desktopSpaces(d, space.workspaceId).find(s => s.id !== id)
+  if (!space || !fallback) return
   act((x) => {
     x.desktop.spaces = x.desktop.spaces.filter((s) => s.id !== id)
-    const fallback = x.desktop.spaces.find(s => !s.archived)!
+    const owner = x.desktop.workspaces.find(w => w.id === space.workspaceId)!
+    if (owner.lastDesktop === id) owner.lastDesktop = fallback.id
     for (const w of x.desktop.widgets) {
       if (Array.isArray(w.config.visibleInSpaces)) w.config.visibleInSpaces = w.config.visibleInSpaces.filter((key: string) => key !== id)
       if (w.space !== id) continue
@@ -160,13 +193,14 @@ function deleteSpace(id: string): void {
     x.desktop.widgets = x.desktop.widgets.filter(w => w.space !== id)
     if (x.desktop.active === id) x.desktop.active = fallback.id
   })
-  toast(`${name} deleted`, { undo: true })
+  useDesk.setState({ selected: null })
+  toast(`${space.name} deleted`, { undo: true })
 }
 
 /** Next or previous workspace (tray, hotkey). */
 export function cycleSpace(step: number): void {
   const d = getData().desktop
-  const spaces = d.spaces.filter(s => !s.archived)
+  const spaces = desktopSpaces(d)
   const i = spaces.findIndex(s => s.id === d.active)
   const next = spaces[(i + step + spaces.length) % spaces.length]
   if (next) { switchSpace(next.id); toast(next.name, { icon: 'monitor' }) }
@@ -320,10 +354,7 @@ export function runCommand(id: string, cmd: string): void {
       break
     }
     case 'group': {
-      const ids = touchingPanels(w).map((x) => x.id)
-      const gid = getData().desktop.widgets.find((x) => ids.includes(x.id) && x.group)?.group ?? uid()
-      act((d) => { for (const x of d.desktop.widgets) if (ids.includes(x.id) || (x.group && d.desktop.widgets.some((y) => ids.includes(y.id) && y.group === x.group))) x.group = gid })
-      toast(`${ids.length} panels now move together`)
+      for (const neighbor of touchingPanels(w)) if (neighbor.id!==id) combineDesktopPanels(id,neighbor.id)
       break
     }
     case 'ungroup':
@@ -372,30 +403,64 @@ export function runCommand(id: string, cmd: string): void {
 /** This panel and every panel that touches it (directly or through others), in the workspace on screen. */
 export function touchingPanels(w: DeskWidget): DeskWidget[] {
   const list = activePanels().filter((x) => !x.hidden)
-  const near = (a: DeskWidget, b: DeskWidget): boolean => {
-    const t = 24
-    const overlapX = a.x < b.x + b.w + t && b.x < a.x + a.w + t
-    const overlapY = a.y < b.y + b.h + t && b.y < a.y + a.h + t
-    return overlapX && overlapY
+  return [w,...list.filter(other=>other.id!==w.id && (!w.group || other.group!==w.group) && panelDock(w,other,24))]
+}
+
+export function combineDesktopPanels(anchorId:string,targetId:string):void {
+  act(d=>{
+    const active=activePanels(d.desktop).filter(w=>!w.hidden)
+    const anchor=active.find(w=>w.id===anchorId)
+    const target=active.find(w=>w.id===targetId)
+    if(!anchor || !target || anchor.id===target.id || (anchor.group && anchor.group===target.group))return
+    const shift=panelDock(anchor,target)
+    if(!shift)return
+    const group=anchor.group ?? uid()
+    const incoming=new Set(active.filter(w=>w.id===target.id || (target.group && w.group===target.group)).map(w=>w.id))
+    for(const panel of d.desktop.widgets) {
+      if(!incoming.has(panel.id))continue
+      panel.group=group
+      panel.x+=shift.dx;panel.y+=shift.dy
+    }
+    anchor.group=group
+  },{key:'panel-group:'+anchorId})
+}
+
+export function desktopJoinStyle(edges:ReturnType<typeof joinedPanelEdges>,radius:number):React.CSSProperties {
+  return {
+    borderRadius:edges.corners.map(joined=>joined?'0':radius+'px').join(' '),
+    ...(edges.top?{borderTopColor:'transparent'}:{}),
+    ...(edges.right?{borderRightColor:'transparent'}:{}),
+    ...(edges.bottom?{borderBottomColor:'transparent'}:{}),
+    ...(edges.left?{borderLeftColor:'transparent'}:{})
   }
-  const out = [w]
-  for (let i = 0; i < out.length; i++) for (const x of list) if (!out.includes(x) && near(out[i], x)) out.push(x)
-  return out
+}
+
+function deskAppearance(w:DeskWidget,data:AppData) {
+  const peers=activePanels(data.desktop).filter(panel=>!panel.hidden)
+  const edges=joinedPanelEdges(w,peers)
+  const joined=edges.corners.some(Boolean) || edges.top || edges.right || edges.bottom || edges.left
+  const auto=surfaceMaterial(data.settings.look,true)
+  const style=fullStyle(data.desktop.style,w.style,auto)
+  if(!joined)return {style,edges,joined}
+  const owner=peers.find(panel=>panel.group===w.group)
+  const shared=fullStyle(data.desktop.style,owner?.style,auto)
+  return {style:{...style,material:shared.material,tint:shared.tint,opacity:shared.opacity,blur:shared.blur,border:shared.border,
+    borderColor:shared.borderColor,borderWidth:shared.borderWidth},edges,joined}
 }
 
 // ---------- the widget inside its window ----------
 function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element | null {
   const w = useData((d) => d.desktop.widgets.find((x) => x.id === id))
-  const base = useData((d) => d.desktop.style)
-  const auto = useData((d) => surfaceMaterial(d.settings.look, true))
-  const grid = useData((d) => (d.desktop.snap ? d.desktop.grid : 1))
+  const grid = useData((d) => d.desktop.grid)
+  const snap = useData((d) => d.desktop.snap)
   const data = useData((d) => d)
   const editing = useDesk((s) => s.editing)
   const selected = useDesk((s) => s.selected === id)
   const endDrag = useRef<(() => void) | null>(null)
   useEffect(() => () => endDrag.current?.(), [id, doc, editing])
   if (!w) return null
-  const st = fullStyle(base, w.style, auto)
+  const {style:st,edges,joined}=deskAppearance(w,data)
+  const joinStyle=joined?desktopJoinStyle(edges,st.radius):undefined
   const link = w.config.deskLink as WidgetSource | undefined
   const source = link ? linkedPanel(data, link) : undefined
   const widget = source ? { ...w, ...source, id: w.id } : w
@@ -415,7 +480,7 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
     const win = doc.defaultView ?? window
     const begin = (alt: boolean): void => {
       try { el.setPointerCapture(pid) } catch { /* pointer already gone */ }
-      api.desk.drag(id, 'start', sx, sy, mode, alt, grid)
+      api.desk.drag(id, 'start', sx, sy, mode, alt || !snap, grid)
       doc.documentElement.classList.add('dw-dragging')
     }
     e.preventDefault()
@@ -423,7 +488,7 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
     const move = (ev: PointerEvent): void => {
       if (ev.pointerId !== pid) return
       if (!useDesk.getState().editing) return
-      api.desk.drag(id, 'move', ev.screenX, ev.screenY, mode, ev.altKey, grid)
+      api.desk.drag(id, 'move', ev.screenX, ev.screenY, mode, ev.altKey || !snap, grid)
     }
     const up = async (): Promise<void> => {
       win.removeEventListener('pointermove', move)
@@ -456,7 +521,7 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
 
   return (
     <DocContext.Provider value={doc}>
-      <Frost doc={doc} w={w} material={st.material} radius={st.radius} amount={st.blur} />
+      <Frost doc={doc} w={w} material={st.material} radius={String(joinStyle?.borderRadius ?? st.radius+'px')} amount={st.blur} />
       <WidgetActionHost widget={widget} name={title || widgetDef(widget.type).name} source={{page:null,id}}
         namedSource={source ? link : undefined} desktopId={id} patchConfig={!link || (source && !link.pageView) ? setContent : undefined}
         resetTimer={() => setContent(config => { config.endsAt = null; config.left = null })}
@@ -468,13 +533,16 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
           ] : []),
           { label: editing ? 'Switch to desktop View' : 'Switch to desktop Edit', icon: editing ? 'eye' : 'edit', onClick: () => setDeskEditing(!editing) },
           ...(editing ? [
+          ...(touchingPanels(w).length>1 ? [{label:'Combine nearby panels',icon:'layers',onClick:()=>runCommand(id,'group')}] : []),
+          ...(w.group ? [{label:'Separate panel',icon:'ungroup',onClick:()=>runCommand(id,'ungroup')}] : []),
           { label: 'Duplicate panel', icon: 'copy', onClick: () => runCommand(id,'duplicate') },
           { label: 'Hide panel', icon: 'eyeOff', onClick: () => runCommand(id,'hide') }
           ] : [])
         ]}
         className={`dw wt-${widget.type} ${widgetClass(st)} ${editing ? 'editing' : ''} ${selected && editing ? 'selected' : ''}`}
         data-theme={st.theme === 'auto' ? undefined : st.theme}
-        style={widgetVars(st)}
+        data-joined={joined || undefined}
+        style={{...widgetVars(st),...joinStyle}}
         onPointerDown={(e) => {
           if (editing) useDesk.setState({ selected: id })
           // Panels don't take focus on a click; a text field asks for it so you can type.
@@ -515,13 +583,13 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
 interface Open { win: Window; root: Root; spec: DeskSpec }
 const open = new Map<string, Open>()
 
-function specOf(w: DeskWidget, base: WidgetStyle): DeskSpec {
-  const st = fullStyle(base, w.style, surfaceMaterial(getData().settings.look, true))
+function specOf(w: DeskWidget, data: AppData): DeskSpec {
+  const {style:st,joined}=deskAppearance(w,data)
   const [minWidth,minHeight] = desktopPanelMinimum(w)
   return {
     id: w.id, x: w.x, y: w.y, w: w.w, h: w.h, minWidth, minHeight, displayId: w.config.displayId ?? null,
     // With the wallpaper at hand, the panel draws its own blur (see Frost) instead of Windows'.
-    material: st.material === 'auto' ? 'glass' : frosted(st.material) && useWall.getState().wp ? 'glass' : st.material, layer: 'desktop', radius: st.radius, clickThrough: !!w.config.clickThrough,
+    material: st.material === 'auto' ? 'glass' : frosted(st.material) && useWall.getState().wp ? 'glass' : st.material, layer: 'desktop', radius: joined ? 0 : st.radius, clickThrough: !!w.config.clickThrough,
     title: desktopPanelName(w), group: w.group ?? null
   }
 }
@@ -626,7 +694,7 @@ async function reconcile(): Promise<void> {
     const want = d.desktop.enabled ? activePanels(d.desktop).filter((w) => !w.hidden) : []
     for (const id of [...open.keys()]) if (!want.some((w) => w.id === id)) closeWidget(id)
     await Promise.all(want.map(async w=>{
-      const spec = specOf(w, d.desktop.style)
+      const spec = specOf(w, d)
       const cur = open.get(w.id)
       if (!cur || cur.win.closed) {
         if (cur) open.delete(w.id)
@@ -638,7 +706,7 @@ async function reconcile(): Promise<void> {
       }
     }))
     if(d.desktop!==getData().desktop){queued=true;return}
-    await api.desk.active(want.length > 0 || d.desktop.enabled, d.desktop.spaces.filter(s => !s.archived).map(s => ({ id: s.id, name: s.name })), d.desktop.active)
+    await api.desk.active(want.length > 0 || d.desktop.enabled, d.desktop.spaces.filter(s => !s.archived).map(s => ({ id: s.id, name: desktopSpaceName(d.desktop, s) })), d.desktop.active)
   } finally {
     running = false
     if (queued) { queued = false; reconcile() }
@@ -658,7 +726,7 @@ export function startDesktop(): () => void {
       : Math.max(minute, (lastCheck ?? minute - 1) + 1)
     lastCheck = now
     if (desk.schedulePaused || from > now) return
-    const next = scheduledSwitch(desk.spaces, from, now, true)
+    const next = scheduledSwitch(desktopSpaces(desk), from, now, true)
     if (next && next.space.id !== desk.active) switchSpace(next.space.id)
   }
   schedule()

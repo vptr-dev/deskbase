@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { useEffect, useState } from 'react'
 import { Button, Modal } from './ui'
 import { addDesktopWidget } from '../lib/desktop'
+import { desktopSpaceName } from '../lib/workspaces'
 import { previewRoutine, routineCondition, useRoutineSelection } from '../lib/routines'
 import { act, batchButtonEdits, addTask, getData, toast, updatePage, useApp, useData } from '../store'
 import type { Block, ButtonAction } from '../types'
@@ -118,7 +119,7 @@ export function CopyRoutine({action,label}:{action:ButtonAction;label:string}) {
   const [space,setSpace]=useState('')
   const [draft,setDraft]=useState<ButtonAction|null>(null)
   const [busy,setBusy]=useState(false)
-  const destination=data.desktop.spaces.find(s=>s.id===space)
+  const destination=data.desktop.spaces.find(s=>s.id===space && !s.archived)
   const steps=draft?[draft,...draft.then ?? []]:[]
   const issues=steps.flatMap((step,i)=>{
     const issue=setupIssue(step,data,steps.slice(0,i))
@@ -127,9 +128,9 @@ export function CopyRoutine({action,label}:{action:ButtonAction;label:string}) {
   return <details onToggle={e=>{if(e.currentTarget.open)setDraft(structuredClone(action))}}>
     <summary>Copy routine to another workspace</summary>
     {draft && <div className="doc-tool-dialog">
-      <label>Workspace<select className="input" value={space} onChange={e=>setSpace(e.target.value)}>
+      <label>Desktop workspace<select className="input" value={space} onChange={e=>setSpace(e.target.value)}>
         <option value="">Choose workspace</option>
-        {data.desktop.spaces.filter(s=>s.id!==data.desktop.active).map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
+        {data.desktop.spaces.filter(s=>s.id!==data.desktop.active && !s.archived).map(s=><option key={s.id} value={s.id}>{desktopSpaceName(data.desktop, s)}</option>)}
       </select></label>
       <ButtonActionFields action={draft} onChange={setDraft} saveWithParent/>
       {issues.map(issue=><small key={issue}>{issue}</small>)}

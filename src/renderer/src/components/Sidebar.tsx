@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { act, duplicatePage, movePage, openPage, openView, openSettings, renamePageTitle, setOverlay, setSettings, trashPage, updatePage, useApp, useData } from '../store'
 import { newTab, openFromClick } from '../lib/tabs'
 import { typeInfo } from '../lib/defaults'
-import { addSpace, removeSpace, switchSpace } from '../lib/desktop'
+import { switchAppWorkspace } from '../lib/desktop'
+import { currentAppWorkspace } from '../lib/workspaces'
+import { NewWorkspace } from './NewWorkspace'
 import { api, type UpdateStatus } from '../lib/api'
 import { exportPageMarkdown } from '../lib/exporters'
 import { Glyph, Icon } from './Icon'
@@ -286,7 +288,7 @@ export function Sidebar({ pageActions }: { pageActions?: ReactNode }): JSX.Eleme
     <aside id="workspace-sidebar" className={'sidebar' + (collapsed ? ' floating' : '') + (!visible ? ' collapsed' : '')} aria-hidden={!visible} ref={node => { if (node) node.inert = !visible }}>
       <div className="sidebar-top drag">
         {!collapsed && <AppMenu />}
-        {visible && <SpaceSwitcher />}
+        <SpaceSwitcher />
         <button type="button" className="icon-btn no-drag sidebar-toggle" title={collapsed ? 'Pin sidebar' : 'Auto-hide sidebar'}
           aria-label={collapsed ? 'Pin sidebar' : 'Auto-hide sidebar'} aria-controls="workspace-sidebar" aria-pressed={!collapsed}
           onClick={() => setSettings(settings => { settings.sidebarCollapsed = !settings.sidebarCollapsed })}><Icon name="sidebar" size={16} /></button>
@@ -356,44 +358,38 @@ export function Sidebar({ pageActions }: { pageActions?: ReactNode }): JSX.Eleme
   )
 }
 
-/** Workspaces: each one keeps its own panels on the screen. */
 function SpaceSwitcher(): JSX.Element {
-  const spaces = useData((d) => d.desktop.spaces)
-  const activeId = useData((d) => d.desktop.active)
-  const counts = useData((d) => d.desktop.widgets.reduce<Record<string, number>>((m, w) => { if (!w.hidden) m[w.space] = (m[w.space] ?? 0) + 1; return m }, {}))
+  const workspaces = useData(d => d.desktop.workspaces)
+  const active = useData(d => currentAppWorkspace(d.desktop))
   const [el, setEl] = useState<HTMLElement | null>(null)
-  const active = spaces.find((s) => s.id === activeId) ?? spaces[0]
-  const rename = (name: string): void => act((d) => { const s = d.desktop.spaces.find((x) => x.id === activeId); if (s) s.name = name }, { key: 'space-name:' + activeId })
-  const reicon = (icon: string): void => act((d) => { const s = d.desktop.spaces.find((x) => x.id === activeId); if (s) s.icon = icon })
-  return (
-    <>
-      <button className="space-chip no-drag" onClick={(e) => setEl(el ? null : e.currentTarget)} title="Switch workspace" aria-expanded={!!el}>
-        {active?.icon && <span className="space-icon"><Glyph value={active.icon} size={14} color={active.iconColor} /></span>}
-        <span className="space-name">{active?.name || 'Workspace'}</span>
-        <Icon name="down" size={13} className="space-caret" />
-      </button>
-      {el && (
-        <Popover anchor={el} onClose={reason => { if (reason === 'escape') el.focus(); setEl(null) }} width={250} className="sidebar-popover workspace-popover" stayBelow>
-          <div className="space-menu">
-            {spaces.filter(s=>!s.archived).map((s) => (
-              <button key={s.id} className={`space-item ${s.id === activeId ? 'active' : ''}`} onClick={() => { switchSpace(s.id); setEl(null) }}>
-                {s.icon && <span className="space-icon"><Glyph value={s.icon} color={s.iconColor} size={14} /></span>}
-                <span className="grow ellipsis">{s.name}</span>
-                <span className="muted small">{counts[s.id] ?? 0}</span>
-              </button>
-            ))}
-            <div className="menu-divider" />
-            <div className="space-edit">
-              <IconPickerButton size="sm" value={active?.icon ?? 'monitor'} onChange={reicon} color={active?.iconColor} onColor={color => act(d => { const space = d.desktop.spaces.find(x => x.id === activeId); if (space) space.iconColor = color || undefined })} placeholder="plus"  />
-              <input className="input input-sm grow" value={active?.name ?? ''} placeholder="Workspace name" onChange={(e) => rename(e.target.value)} />
-            </div>
-            <button className="menu-item" onClick={() => { addSpace(false); setEl(null) }}><span className="menu-icon"><Icon name="plus" size={14} /></span><span className="menu-label">New workspace</span></button>
-            <button className="menu-item" onClick={() => { addSpace(true); setEl(null) }}><span className="menu-icon"><Icon name="copy" size={14} /></span><span className="menu-label">New from this layout</span></button>
-            <button className="menu-item" onClick={() => { openView('@desktop'); setEl(null) }}><span className="menu-icon"><Icon name="layout" size={14} /></span><span className="menu-label">Arrange panels…</span></button>
-            {spaces.length > 1 && <button className="menu-item danger" onClick={() => { removeSpace(activeId); setEl(null) }}><span className="menu-icon"><Icon name="trash" size={14} /></span><span className="menu-label">Delete this workspace</span></button>}
-          </div>
-        </Popover>
-      )}
-    </>
-  )
+  const [creating, setCreating] = useState(false)
+  function edit(change: Partial<typeof active>, key?: string): void {
+    act(d => {
+      const workspace = d.desktop.workspaces.find(w => w.id === active.id)
+      if (workspace) Object.assign(workspace, change)
+    }, { key })
+  }
+  return <>
+    <button className="space-chip no-drag" onClick={e => setEl(el ? null : e.currentTarget)} title="Switch app workspace" aria-expanded={!!el}>
+      {active.icon && <span className="space-icon"><Glyph value={active.icon} size={14} color={active.iconColor} /></span>}
+      <span className="space-name">{active.name || 'Workspace'}</span>
+      <Icon name="down" size={13} className="space-caret" />
+    </button>
+    {el && <Popover anchor={el} onClose={reason => { if (reason === 'escape') el.focus(); setEl(null) }} width={250} className="sidebar-popover workspace-popover" stayBelow>
+      <div className="space-menu">
+        {workspaces.map(w => <button key={w.id} className={w.id === active.id ? 'space-item active' : 'space-item'} aria-pressed={w.id === active.id} onClick={() => { switchAppWorkspace(w.id); setEl(null) }}>
+          {w.icon && <span className="space-icon"><Glyph value={w.icon} color={w.iconColor} size={14} /></span>}
+          <span className="grow ellipsis">{w.name || 'Workspace'}</span>
+        </button>)}
+        <div className="menu-divider" />
+        <div className="space-edit">
+          <IconPickerButton size="sm" value={active.icon} onChange={icon => edit({ icon })} color={active.iconColor} onColor={color => edit({ iconColor: color || undefined })} placeholder="plus" />
+          <input className="input input-sm grow" aria-label="App workspace name" value={active.name} placeholder="Workspace name" onChange={e => edit({ name: e.target.value }, 'workspace-name:' + active.id)} />
+        </div>
+        <button className="menu-item" onClick={() => { setCreating(true); setEl(null) }}><span className="menu-icon"><Icon name="plus" size={14} /></span><span className="menu-label">New app workspace</span></button>
+        <button className="menu-item" onClick={() => { openView('@desktop'); setEl(null) }}><span className="menu-icon"><Icon name="monitor" size={14} /></span><span className="menu-label">Desktop workspaces</span></button>
+      </div>
+    </Popover>}
+    {creating && <NewWorkspace app close={() => setCreating(false)} />}
+  </>
 }

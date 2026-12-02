@@ -6,6 +6,7 @@ import { toast } from '../store'
 import { Button, Toggle } from './ui'
 import { Icon } from './Icon'
 import { controlStyleLabels, LevelControl } from './BrightnessPanel'
+import { Field } from './WidgetConfig'
 
 const accessible: SystemSetting[] = ['accessibility','text','magnifier','filters','contrast','effects','narrator','captions','hearing','mono','keyboard','pointer','mouse','cursor','speech','eye']
 const network: SystemSetting[] = ['wifi','networks','airplane','bluetooth','hotspot','vpn','ethernet']
@@ -18,19 +19,19 @@ const open = async (id:SystemSetting): Promise<void> => {
 
 export function SystemFields({ type,cfg,set }: { type:string; cfg:Record<string,any>; set:(key:string,value:unknown)=>void }): JSX.Element {
   if (type==='volume') return <>
-    <label>Device<select className="input" value={cfg.direction==='input'?'input':'output'} onChange={event=>set('direction',event.target.value)}><option value="output">Default output</option><option value="input">Default microphone</option></select></label>
-    <label>Style<select className="input" value={cfg.look ?? 'slider'} onChange={event=>set('look',event.target.value)}>{brightnessLooks.map(look=><option key={look} value={look}>{controlStyleLabels[look]}</option>)}</select></label>
-    <label>Shape<select className="input" value={cfg.shape ?? 'rounded'} onChange={event=>set('shape',event.target.value)}>{brightnessShapes.map(shape=><option key={shape} value={shape}>{shape}</option>)}</select></label>
-    <label className="row gap-xs"><Toggle checked={cfg.mixer!==false} onChange={value=>set('mixer',value)} />Mixer shortcut</label>
+    <Field label="Device"><select aria-label="Device" className="input" value={cfg.direction==='input'?'input':'output'} onChange={event=>set('direction',event.target.value)}><option value="output">Default output</option><option value="input">Default microphone</option></select></Field>
+    <Field layout label="Style"><select aria-label="Style" className="input" value={cfg.look ?? 'slider'} onChange={event=>set('look',event.target.value)}>{brightnessLooks.map(look=><option key={look} value={look}>{controlStyleLabels[look]}</option>)}</select></Field>
+    <Field layout label="Shape"><select aria-label="Shape" className="input" value={cfg.shape ?? 'rounded'} onChange={event=>set('shape',event.target.value)}>{brightnessShapes.map(shape=><option key={shape} value={shape}>{shape}</option>)}</select></Field>
+    <Field layout label="Mixer shortcut"><Toggle checked={cfg.mixer!==false} onChange={value=>set('mixer',value)} /></Field>
   </>
   const wifi = type==='wifi'
   const options = wifi?network:controls
   const selected = chosen(cfg.shortcuts,wifi?['wifi','networks','airplane']:['text','magnifier','filters','contrast','narrator','captions','keyboard','pointer'])
   return <>
-    <label>Layout<select className="input" value={cfg.layout==='list'?'list':'grid'} onChange={event=>set('layout',event.target.value)}><option value="grid">Grid</option><option value="list">List</option></select></label>
-    {wifi && <label className="row gap-xs"><Toggle checked={cfg.name!==false} onChange={value=>set('name',value)} />Show network name</label>}
-    <div className="system-shortcut-settings">{options.map(id=><label className="row gap-xs" key={id}><input type="checkbox" checked={selected.includes(id)}
-      onChange={event=>set('shortcuts',event.target.checked?[...selected,id]:selected.filter(key=>key!==id))} />{systemSettings[id]}</label>)}</div>
+    <Field layout label="Layout"><select aria-label="Layout" className="input" value={cfg.layout==='list'?'list':'grid'} onChange={event=>set('layout',event.target.value)}><option value="grid">Grid</option><option value="list">List</option></select></Field>
+    {wifi && <Field layout label="Show network name"><Toggle checked={cfg.name!==false} onChange={value=>set('name',value)} /></Field>}
+    <Field label="Shortcuts"><div className="system-shortcut-settings">{options.map(id=><label className="row gap-xs" key={id}><input type="checkbox" checked={selected.includes(id)}
+      onChange={event=>set('shortcuts',event.target.checked?[...selected,id]:selected.filter(key=>key!==id))} />{systemSettings[id]}</label>)}</div></Field>
   </>
 }
 

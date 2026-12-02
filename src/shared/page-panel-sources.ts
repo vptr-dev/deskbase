@@ -6,7 +6,7 @@ export interface WidgetSource { page: string | null; id: string; block?: boolean
 
 const standalone = new Set<WidgetType>([
   'desktop-mode','clock','worldclock','timeleft','moon','weather','daylight','system','battery','brightness','network','media',
-  'focus','timer','stopwatch','calculator','search','launcher','game-launcher','app-launcher','workspaces','text','image','quote','countdown','volume','wifi','accessibility'
+  'focus','timer','stopwatch','calculator','search','launcher','game-launcher','app-launcher','workspaces','text','image','quote','countdown','volume','wifi','accessibility','button'
 ])
 export const isStandaloneDesktopPanel = (type: WidgetType): boolean => standalone.has(type)
 export const isDesktopOnlyPanel = (type: WidgetType): boolean =>

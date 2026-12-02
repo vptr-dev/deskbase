@@ -11,7 +11,7 @@ import { emojiToIcon, isEmoji } from '../shared/emoji-icons'
 import { migratePagePanels } from '../shared/page-panel-sources'
 import type { AppData } from '../renderer/src/types'
 
-export const CURRENT_SCHEMA = 46
+export const CURRENT_SCHEMA = 48
 
 type Raw = Record<string, any>
 
@@ -329,6 +329,20 @@ migrations[44] = d => d
 
 // Panel modes and linked checklist tasks use optional fields on existing records.
 migrations[45] = d => d
+
+// The desktop grid is an optional edit aid. Existing coordinates and snap settings are preserved.
+migrations[46] = d => d
+
+// All existing desktop layouts belong to the first app workspace.
+migrations[47] = d => {
+  if (!d.desktop || typeof d.desktop !== 'object' || Array.isArray(d.desktop)) return d
+  const desktop = d.desktop
+  desktop.workspaces = [{ id: 'main', name: 'Main', icon: 'layout', lastDesktop: desktop.active }]
+  if (Array.isArray(desktop.spaces)) {
+    desktop.spaces = desktop.spaces.map((space: any) => space && typeof space === 'object' ? { ...space, workspaceId: 'main' } : space)
+  }
+  return d
+}
 
 export function migrate(input: Raw): { data: Raw; from: number; changed: boolean } {
   let data: Raw = input && typeof input === 'object' ? input : {}

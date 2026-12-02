@@ -7,6 +7,8 @@ import { ICON_GROUPS } from '../lib/icon-data'
 /** The document UI renders into. Desktop widget windows provide their own. */
 export const DocContext = createContext<Document>(document)
 export const useDoc = (): Document => useContext(DocContext)
+const parentPopover = createContext<readonly symbol[]>([])
+const popoverOwners = new WeakMap<Element,readonly symbol[]>()
 
 export function Button({ children, onClick, kind = 'default', icon, title, disabled, small, className = '', type = 'button' }: {
   children?: ReactNode; onClick?: (e: React.MouseEvent) => void; kind?: 'default' | 'primary' | 'ghost' | 'danger'; icon?: string; title?: string; disabled?: boolean; small?: boolean; className?: string; type?: 'button' | 'submit'
@@ -24,6 +26,11 @@ export function Popover({ anchor, onClose, children, align = 'start', width, cla
   anchor: Element | { x: number; y: number } | null; onClose: (reason:'outside'|'escape') => void; children: ReactNode; align?: 'start' | 'end'; width?: number; className?: string; style?: React.CSSProperties; theme?: string; stayBelow?: boolean; stablePoint?: boolean
 }): JSX.Element | null {
   const ref = useRef<HTMLDivElement>(null)
+  const parents=useContext(parentPopover)
+  const identity=useRef(Symbol())
+  const owners=useMemo(()=>[...parents,identity.current],[parents])
+  const close=useRef(onClose)
+  close.current=onClose
   const doc = useDoc()
   const view = doc.defaultView ?? window
   const [pos, setPos] = useState<{ left: number; top: number; origin: string; maxHeight?: number }>({ left: -9999, top: -9999, origin: 'top left' })
@@ -59,20 +66,38 @@ export function Popover({ anchor, onClose, children, align = 'start', width, cla
     }
   }, [anchor, align, view, doc, stayBelow, stablePoint])
   useEffect(() => {
-    const down = (e: MouseEvent): void => {
-      const target = e.target as Node
-      if (anchor && 'contains' in anchor && anchor.contains(target)) return
-      if (ref.current && !ref.current.contains(target)) onClose('outside')
+    if (!anchor || !ref.current) return
+    const element=ref.current
+    popoverOwners.set(element,owners)
+    const down = (event: PointerEvent): void => {
+      const path=event.composedPath()
+      if (path.includes(element) || ('contains' in anchor && path.includes(anchor)) ||
+        path.some(node=>popoverOwners.get(node as Element)?.includes(identity.current))) return
+      close.current('outside')
     }
-    const key = (e: KeyboardEvent): void => { if (e.key === 'Escape') { e.stopPropagation(); onClose('escape') } }
-    const t = setTimeout(() => doc.addEventListener('mousedown', down), 0)
+    const key = (event: KeyboardEvent): void => {
+      if (event.key!=='Escape' || event.defaultPrevented) return
+      const menus=doc.querySelectorAll('.popover')
+      if (menus[menus.length-1]!==element) return
+      event.preventDefault()
+      event.stopPropagation()
+      close.current('escape')
+    }
+    const blur=():void=>close.current('outside')
+    doc.addEventListener('pointerdown', down, true)
     doc.addEventListener('keydown', key, true)
-    return () => { clearTimeout(t); doc.removeEventListener('mousedown', down); doc.removeEventListener('keydown', key, true) }
-  }, [onClose, doc, anchor])
+    view.addEventListener('blur',blur)
+    return () => {
+      popoverOwners.delete(element)
+      doc.removeEventListener('pointerdown',down,true)
+      doc.removeEventListener('keydown',key,true)
+      view.removeEventListener('blur',blur)
+    }
+  }, [doc, view, anchor, owners])
   if (!anchor) return null
   return createPortal(
     <div ref={ref} className={["popover glass", className].filter(Boolean).join(" ")} data-theme={theme} style={{ ...style, left: pos.left, top: pos.top, width, maxHeight: stayBelow || stablePoint ? pos.maxHeight : style?.maxHeight, transformOrigin: pos.origin }} onMouseDown={(e) => e.stopPropagation()}>
-      {children}
+      <parentPopover.Provider value={owners}>{children}</parentPopover.Provider>
     </div>,
     doc.body
   )
@@ -181,7 +206,7 @@ export function MenuButton({ items, icon = 'more', title = 'More', label, small 
   const [el, setEl] = useState<HTMLElement | null>(null)
   return (
     <>
-      <Button kind="ghost" small={small} icon={icon} title={title} onClick={(e) => setEl(e.currentTarget as HTMLElement)}>{label}</Button>
+      <Button kind="ghost" small={small} icon={icon} title={title} onClick={(e) => setEl(el ? null : e.currentTarget as HTMLElement)}>{label}</Button>
       {el && <Popover anchor={el} align={align} className={popoverClass} onClose={reason => {setEl(null);if(reason==="escape")el.focus({preventScroll:true})}}><Menu items={items} onClose={() => {setEl(null);el.focus({preventScroll:true})}} /></Popover>}
     </>
   )

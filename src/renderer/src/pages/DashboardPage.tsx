@@ -79,7 +79,7 @@ export function WidgetGallery({ onPick, extra }: { onPick: (type: WidgetType) =>
       ]} />
       {!groups.length && <p>No matching panels.</p>}
       {selected ? <div className="panel-family-level">
-        <Button small kind="ghost" icon="left" onClick={()=>setFamily('')}>All panels</Button>
+        <header className="panel-family-header"><Button small kind="ghost" icon="left" title="Back to all panels" onClick={()=>setFamily('')}/><h3>{selected.name}</h3></header>
         <div className="widget-gallery">{selected.items.map(item=><button key={item.type} className="widget-pick glass" onClick={()=>onPick(item.type)}>
           <span className="widget-pick-icon"><Icon name={item.icon} size={18}/></span>
           <span className="strong">{item.name}</span><span className="muted small">{item.desc}</span>

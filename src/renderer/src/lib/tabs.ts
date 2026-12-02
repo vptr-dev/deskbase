@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { getData, isView, openPage, openView, useApp, type View } from '../store'
 import { uid } from './util'
+import { currentAppWorkspace } from './workspaces'
 
 /** One open tab: the page it shows and its own back and forward history. */
 export interface Tab { id: string; page: string | null; back: string[]; fwd: string[] }
@@ -111,7 +112,7 @@ export function rememberWorkspaceNavigation(space: string): void {
   if (!page || isView(page)) return
   const scroll = document.querySelector('.scroll')?.scrollTop ?? 0
   workspaceNavigation.set(space, {page, back, fwd, scroll, visitedAt: Date.now()})
-  if (getData().desktop.spaces.find(s=>s.id===space)?.landingPage===page) {
+  if (getData().desktop.spaces.find(s=>s.id===getData().desktop.active)?.landingPage===page) {
     try { localStorage.setItem('deskbase:landing:'+space+':'+page,String(scroll)) } catch { /* storage unavailable */ }
   }
 }
@@ -123,14 +124,14 @@ export function showWorkspaceNavigation(space: string, landing?: string): void {
     patch(activeTab().id, tab => ({ ...tab, back: saved.back, fwd: saved.fwd }))
     show(saved.page)
     restoreScroll = requestAnimationFrame(() => {
-      if (getData().desktop.active === space && useApp.getState().current === saved.page) {
+      if (currentAppWorkspace(getData().desktop).id === space && useApp.getState().current === saved.page) {
         document.querySelector('.scroll')?.scrollTo({top:saved.scroll, behavior:'instant'})
       }
     })
   } else if (landing && exists(landing)) {
     show(landing)
     restoreScroll = requestAnimationFrame(() => {
-      if (getData().desktop.active === space && useApp.getState().current === landing) {
+      if (currentAppWorkspace(getData().desktop).id === space && useApp.getState().current === landing) {
         let scroll = 0
         try { scroll = Number(localStorage.getItem('deskbase:landing:'+space+':'+landing)) || 0 } catch { /* storage unavailable */ }
         document.querySelector('.scroll')?.scrollTo({top:scroll, behavior:'instant'})

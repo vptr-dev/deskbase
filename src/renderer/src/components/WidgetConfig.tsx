@@ -8,11 +8,12 @@ import { LauncherLibrarySettings } from './LauncherLibrarySettings'
 import { isWorkflowType, workflowLayout } from '../lib/workflowBlocks'
 import { WorkflowBlockSettings } from './WorkflowBlock'
 import { api, isDesktop } from '../lib/api'
+import { desktopSpaceName } from '../lib/workspaces'
 import { NamedSourceFields } from './NamedSources'
 import { ButtonActionFields, CopyRoutine, defaultAction } from './ButtonActions'
 import type { PanelButton } from './PersonalWidgets'
 import { isService, type ServiceId } from '../../../shared/services'
-import {useState,type ReactNode} from 'react'
+import {createContext,useContext,useState,type ReactNode} from 'react'
 import { findBlock } from './Blocks'
 import { updatePage, openView, setSettings, useData } from '../store'
 import type { Place } from '../types'
@@ -31,7 +32,14 @@ import { PlaceSearch } from './PanelKit'
 import { ENGINES, LauncherWidget, type LaunchItem, allZones, launcherItems, localZone, zoneCity } from './PanelKit2'
 import { fullStyle, widgetClass, widgetVars } from '../lib/widgetStyle'
 
-export function Field({ label, children, sub }: { label: string; children: ReactNode; sub?: string }): JSX.Element {
+const PanelSettingsSection = createContext<'all'|'content'|'layout'>('all')
+export const usePanelSettingsSection = () => useContext(PanelSettingsSection)
+const layoutFields = new Set(['Style','Look','Layout','Face','Graph','Shape','Marks','Fit','Switch with','Controls','Show monitor names','Labels'])
+
+export function Field({ label, children, sub, layout }: { label: string; children: ReactNode; sub?: string; layout?: boolean }): JSX.Element | null {
+  const section=usePanelSettingsSection()
+  const visual=layout ?? layoutFields.has(label)
+  if (section==='layout' ? !visual : section==='content' && visual) return null
   return (
     <>
       <label className="field-label">{label}{sub && <span className="muted small">{sub}</span>}</label>
@@ -91,6 +99,7 @@ type ConfigProps = {
   patch: (fn: (w: AnyWidget) => void) => void
   selfPageId?: string
   desktop?: boolean
+  section?: 'content' | 'layout'
 }
 
 export function WidgetConfigFields(props: ConfigProps): JSX.Element {
@@ -106,22 +115,22 @@ export function WidgetConfigFields(props: ConfigProps): JSX.Element {
       }
     })
   })
-  return <>
-    <PanelViewPicker type={w.type} config={w.config} desktop={desktop} patch={edit=>patch(panel=>edit(panel.config))}/>
+  return <PanelSettingsSection.Provider value={props.section ?? 'all'}>
+    {props.section!=='content' && <PanelViewPicker type={w.type} config={w.config} desktop={desktop} patch={edit=>patch(panel=>edit(panel.config))}/>}
     {mode===w.type ? <PanelConfigFields key={mode} {...props}/> : <PanelConfigFields key={mode} {...props}
       w={{...w,type:mode,config:panelModeConfig(w.type,w.config,mode)}} patch={patchMode}
       set={(key,value)=>patchMode(panel=>{panel.config[key]=value})}/>}
-  </>
+  </PanelSettingsSection.Provider>
 }
 
-function PanelConfigFields({ w, set, patch, selfPageId }: ConfigProps): JSX.Element {
+function PanelConfigFields({ w, set, patch, selfPageId, section }: ConfigProps): JSX.Element {
   const [viewName,setViewName]=useState('')
   const [shortcutPreview,setShortcutPreview]=useState<LaunchItem[]|null>(null)
   const [launcherPreview,setLauncherPreview]=useState('row')
   const d = useData((x) => x)
   const c = w.config
   const isWorkflow = isWorkflowType(w.type)
-  const instanceKeys=['panelMode','panelModes','endsAt','left','startedAt','elapsed','laps','pinnedEverywhere','visibleInSpaces','displayId','clickThrough']
+  const instanceKeys=['panelMode','panelModes','endsAt','left','startedAt','elapsed','laps','pinnedEverywhere','visibleInSpaces','displayId','clickThrough','footerButton']
   const applyLayout = (config: Record<string, any>): void => patch(panel => {
     if (isWorkflow) Object.assign(panel.config, workflowLayout(config))
     else panel.config = { ...structuredClone(config), ...Object.fromEntries(instanceKeys.map(key=>[key,panel.config[key]])) }
@@ -202,14 +211,19 @@ function PanelConfigFields({ w, set, patch, selfPageId }: ConfigProps): JSX.Elem
   </>
   return (
     <div className="form-grid">
-      <PreferenceGroup label="Panel preferences"><div className="form-grid"><Field label="Reduce motion on this panel"><Toggle checked={!!w.config.reduceMotion} onChange={value=>set('reduceMotion',value)}/></Field>
+      {section!=='layout' && <PreferenceGroup label="Panel preferences"><div className="form-grid"><Field label="Reduce motion on this panel"><Toggle checked={!!w.config.reduceMotion} onChange={value=>set('reduceMotion',value)}/></Field>
       <PanelMenuPreferences type={w.type}/>
       <PreferenceGroup label="Saved panel layouts"><div className="row wrap gap-sm">{(d.settings.panelViews??[]).filter(v=>v.type===w.type).map(v=><span key={v.name}><button type="button" className="btn btn-sm" onClick={()=>applyLayout(v.config)}>{v.name}</button>
         <button type="button" className="icon-btn" aria-label={'Remove view '+v.name} onClick={()=>setSettings(s=>{s.panelViews=s.panelViews?.filter(i=>i.type!==w.type||i.name!==v.name)})}>×</button></span>)}
         <input className="input input-sm" value={viewName} placeholder="View name" onChange={e=>setViewName(e.target.value)}/>
-        <button type="button" className="btn btn-sm" disabled={!viewName.trim()} onClick={saveLayout}>Save current view</button></div></PreferenceGroup></div></PreferenceGroup>
-      {isWorkflowType(w.type) && <div className="workflow-config"><WorkflowBlockSettings type={w.type} config={c} set={set} patch={recipe => patch(widget => recipe(widget.config))} /></div>}
-      <NamedSourceFields key={w.id+w.type} w={w} patch={patch} />
+        <button type="button" className="btn btn-sm" disabled={!viewName.trim()} onClick={saveLayout}>Save current view</button></div></PreferenceGroup></div></PreferenceGroup>}
+      {section!=='layout' && isWorkflowType(w.type) && <div className="workflow-config"><WorkflowBlockSettings type={w.type} config={c} set={set} patch={recipe => patch(widget => recipe(widget.config))} /></div>}
+      {section==='layout' && isWorkflowType(w.type) && <>
+        <Field layout label="Field layout"><Segmented small value={c.layout ?? 'auto'} onChange={value=>set('layout',value)}
+          options={[{value:'auto',label:'Fit panel'},{value:'stacked',label:'Stacked'}]}/></Field>
+        <Field layout label="Compact fields"><Toggle checked={!!c.compact} onChange={value=>set('compact',value)}/></Field>
+      </>}
+      {section!=='layout' && <NamedSourceFields key={w.id+w.type} w={w} patch={patch} />}
       {w.type === 'button' && editButton(c, changes => patch(widget => { Object.assign(widget.config, changes) }))}
       {w.type === 'wishlist' && <Field label="Wishlist"><PagePicker value={c.pageId ?? ''} pages={live.filter(p => p.type === 'wishlist')} empty="First wishlist" onChange={v => set('pageId', v)} /></Field>}
       {w.type === 'tracker' && <>
@@ -375,7 +389,7 @@ function PanelConfigFields({ w, set, patch, selfPageId }: ConfigProps): JSX.Elem
         </Field>
         <Field label="Disk"><input className="input input-sm w-60" maxLength={1} placeholder="C" value={c.drive ?? ''} onChange={(e) => set('drive', e.target.value.replace(/[^a-z]/gi, '').toUpperCase())} /><input className="input input-sm w-80" placeholder="SSD" value={c.diskLabel ?? ''} onChange={(e) => set('diskLabel', e.target.value)} /></Field>
       </>}
-      {w.type==='timer' && <details className="lab-section"><summary>Run a routine when the timer ends</summary>
+      {section!=='layout' && w.type==='timer' && <details className="lab-section"><summary>Run a routine when the timer ends</summary>
         <label><input type="checkbox" checked={!!c.onFinish} onChange={e=>set('onFinish',e.target.checked?{kind:'task',target:''}:undefined)}/> Enable timer action</label>
         {c.onFinish && <><ButtonActionFields action={c.onFinish} onChange={value=>set('onFinish',value)}/><CopyRoutine action={c.onFinish} label={c.label || 'Timer routine'}/></>}
       </details>}
@@ -451,9 +465,13 @@ function PanelConfigFields({ w, set, patch, selfPageId }: ConfigProps): JSX.Elem
         {String(c.lines ?? '').trim() && <Field label="Mix in built-in lines"><Toggle checked={!!c.builtIn} onChange={(v) => set('builtIn', v)} /></Field>}
       </>}
       {w.type==='workspaces'&&<Field label="Switch with"><Segmented small value={c.look??'cycle'} onChange={v=>set('look',v)} options={[{value:'tabs',label:'Tabs'},{value:'picker',label:'Dropdown'},{value:'cycle',label:'Stepper'}]}/></Field>}
-      {isDesktopLauncher(w.type) && <LauncherLibrarySettings key={w.id + w.type}
+      {isDesktopLauncher(w.type) && section!=='layout' && <LauncherLibrarySettings key={w.id + w.type} hideLayout={section==='content'}
         kind={w.type === 'game-launcher' ? 'games' : 'apps'} config={c} set={set}
         patch={recipe => patch(widget => recipe(widget.config))} />}
+      {isDesktopLauncher(w.type) && section==='layout' && <Field layout label="Layout">
+        <Segmented small value={c.launcherView ?? (w.type==='game-launcher'?'grid':'list')} onChange={value=>set('launcherView',value)}
+          options={[{value:'grid',label:'Grid'},{value:'list',label:'List'}]}/>
+      </Field>}
       {w.type === 'launcher' && <>
         <Field label="Look"><Segmented small value={c.look ?? 'grid'} onChange={(v) => set('look', v)} options={[{ value: 'grid', label: 'Grid' }, { value: 'row', label: 'Row' }, { value: 'list', label: 'List' },{value:'folders',label:'Folders'},{value:'search',label:'Search'}]} /></Field>
         <Field label="Labels"><Toggle checked={c.labels !== false} onChange={(v) => set('labels', v)} /></Field>
@@ -485,7 +503,7 @@ function PanelConfigFields({ w, set, patch, selfPageId }: ConfigProps): JSX.Elem
                   patch(x=>{const item=x.config.items[i];if(item && item.target===it.target){item.target=path;item.folder=mode==='folder';if(!item.label)item.label=path.split(/[\\/]/).filter(Boolean).at(-1)||path}})
                 }}>Browse {mode}</Button>)}</div>
                 <label><input type="checkbox" checked={!!it.separator} onChange={e=>patch(x=>{x.config.items[i].separator=e.target.checked})}/> Divider above</label>
-                <label>Workspace<select className="input" value={it.workspace || ''} onChange={e=>patch(x=>{x.config.items[i].workspace=e.target.value})}><option value="">None</option>{d.desktop.spaces.filter(s=>!s.archived).map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+                <label>Desktop workspace<select className="input" value={it.workspace || ''} onChange={e=>patch(x=>{x.config.items[i].workspace=e.target.value})}><option value="">None</option>{d.desktop.spaces.filter(s=>!s.archived).map(s=><option key={s.id} value={s.id}>{desktopSpaceName(d.desktop, s)}</option>)}</select></label>
                 <label>Project<PagePicker pages={live} value={it.project||''} empty="None" onChange={v=>patch(x=>{x.config.items[i].project=v})}/></label>
                 <label>Link a Deskbase page<select className="input" value={it.target?.startsWith('page:')?it.target.slice(5):''} onChange={e=>patch(x=>{x.config.items[i].target=e.target.value?'page:'+e.target.value:'';x.config.items[i].folder=false})}>
                   <option value="">Website, app or file</option>{Object.values(d.pages).filter(p=>!p.deletedAt&&!p.rowOf).map(p=><option key={p.id} value={p.id}>{p.title || 'Untitled'}</option>)}
@@ -560,8 +578,6 @@ function PanelConfigFields({ w, set, patch, selfPageId }: ConfigProps): JSX.Elem
           {(c.look === 'ring' || c.look === 'bar') && <Field label="Counting from" sub="The ring or bar fills up from this day"><input className="input input-sm" type="date" value={c.from ?? ''} onChange={(e) => set('from', e.target.value)} /></Field>}
         </>}
       </>}
-      {w.type !== 'button' && <><Field label="Custom button"><Toggle checked={!!c.footerButton} onChange={on => set('footerButton', on ? { label: 'Button' } : null)} /></Field>
-        {c.footerButton && editButton(c.footerButton, changes => set('footerButton', { ...c.footerButton, ...changes }))}</>}
       {w.type === 'quickadd' && <Field label="Add to"><PagePicker value={c.pageId ?? ''} pages={lists} empty="First planner" label="Planner" onChange={(v) => set('pageId', v)} /></Field>}
       {w.type === 'page' && <Field label="Page"><PagePicker value={c.pageId ?? ''} pages={docs} onChange={(v) => set('pageId', v)} /></Field>}
       {w.type === 'text' && <>
@@ -670,7 +686,7 @@ function DbChartFields({ c, set }: { c: Record<string, any>; set: (k: string, v:
         {nums.flatMap((p) => [<option key={'s' + p.id} value={`sum:${p.id}`}>Total {p.name}</option>, <option key={'a' + p.id} value={`avg:${p.id}`}>Average {p.name}</option>])}
       </select></Field>
     </>}
-    <Field label="Chart"><Segmented small value={c.kind ?? 'donut'} onChange={(v) => set('kind', v)} options={[{ value: 'donut', label: 'Donut' }, { value: 'bar', label: 'Bars' }, { value: 'hbar', label: 'Rows' }, { value: 'line', label: 'Line' }]} /></Field>
+    <Field layout label="Chart"><Segmented small value={c.kind ?? 'donut'} onChange={(v) => set('kind', v)} options={[{ value: 'donut', label: 'Donut' }, { value: 'bar', label: 'Bars' }, { value: 'hbar', label: 'Rows' }, { value: 'line', label: 'Line' }]} /></Field>
     <Field label="Caption"><Toggle checked={c.caption !== false} onChange={(v) => set('caption', v)} /></Field>
   </>
 }
@@ -692,8 +708,15 @@ export const DESK_LOOKS: { id: string; name: string; style: Partial<WidgetStyle>
 ]
 
 /** Preset cards for the desktop look; `style` is the current shared panel style. */
-export function DeskLookPicker({ style, onPick }: { style: WidgetStyle; onPick: (p: Partial<WidgetStyle>) => void }): JSX.Element {
+export function DeskLookPicker({ style, onPick, compact }: { style: WidgetStyle; onPick: (p: Partial<WidgetStyle>) => void; compact?:boolean }): JSX.Element {
   const active = DESK_LOOKS.find((l) => Object.entries(l.style).every(([k, v]) => (style as any)[k] === v))?.id
+  if(compact)return <label className="panel-view-control">Preset<select className="input input-sm" value={active ?? ''} onChange={e=>{
+    const preset=DESK_LOOKS.find(item=>item.id===e.target.value)
+    if(preset)onPick(preset.style)
+  }}>
+    {!active && <option value="">Custom</option>}
+    {DESK_LOOKS.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
+  </select></label>
   return (
     <div className="desk-looks">
       {DESK_LOOKS.map((l) => {

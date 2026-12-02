@@ -26,6 +26,11 @@ async function test() {
       "export { newPage } from './src/renderer/src/lib/defaults'",
       "export * from './src/shared/panel-families'",
       "export { panelMinimum } from './src/shared/panelBounds'",
+      "export { panelDock, joinedPanelEdges } from './src/shared/panel-joins'",
+      "export { WidgetConfigFields } from './src/renderer/src/components/WidgetConfig'",
+      "export { migrate } from './src/main/migrations'",
+      "export { addSpace, switchAppWorkspace, switchSpace } from './src/renderer/src/lib/desktop'",
+      "export { currentAppWorkspace, desktopSpaces } from './src/renderer/src/lib/workspaces'",
       "export { VolumePanel, NetworkControls } from './src/renderer/src/components/SystemControls'"
     ].join('\n'),resolveDir:process.cwd()},
     bundle:true,write:false,platform:'node',format:'cjs',jsx:'automatic',
@@ -79,7 +84,8 @@ async function test() {
   const documentEditor=render(BlockEditor,{pageId:'page'})
   assert.match(documentEditor,/data-block="reference"/)
   assert.match(documentEditor,/Legacy image/)
-  assert.match(documentEditor,/Add block/)
+  assert.match(documentEditor,/aria-label="Insert a block"/)
+  assert.doesNotMatch(documentEditor,/>Add block</)
   assert.deepEqual(systemPanelTypes,['brightness','volume','wifi','accessibility'])
   assert.match(render(VolumePanel,{cfg:{direction:'input',look:'dial'},preview:true}),/Microphone.*Mute/)
   assert.match(render(NetworkControls,{cfg:{},preview:true,wifi:true}),/Connected.*Wi-Fi/)
@@ -175,6 +181,76 @@ async function test() {
   assert.deepEqual(launcher.favoriteIds,['steam:42'])
   assert.equal(groupPanelChoices([{type:'timer',name:'Timer',desc:''},{type:'focus',name:'Focus',desc:''}],true).length,1)
   assert.ok(panelMinimum('mood-board')[0]>panelMinimum('text')[0])
+  const {panelDock,joinedPanelEdges,WidgetConfigFields}=entry.exports
+  const left={id:'left',group:'desk',x:0,y:0,w:100,h:120}
+  const right={id:'right',group:'desk',x:112,y:0,w:80,h:60}
+  assert.deepEqual(panelDock(left,right,24),{dx:-12,dy:0})
+  const peers=[{...right,x:100},{...right,id:'lower',x:100,y:60}]
+  assert.deepEqual(joinedPanelEdges(left,peers),{top:false,right:true,bottom:false,left:false,corners:[false,true,true,false]})
+  assert.deepEqual(joinedPanelEdges(left,peers.slice(0,1)),{top:false,right:false,bottom:false,left:false,corners:[false,true,false,false]})
+  const grid=normalize({schema:46,pages:{},desktop:{showGrid:true,snap:false,grid:24}}).desktop
+  assert.equal(grid.showGrid,true)
+  assert.equal(grid.snap,false)
+  assert.equal(grid.grid,24)
+  const fields={desktop:true,w:{id:'wifi',type:'wifi',config:{}},set:()=>{},patch:()=>{}}
+  assert.match(render(WidgetConfigFields,{...fields,section:'layout'}),/aria-label="Layout"/)
+  assert.doesNotMatch(render(WidgetConfigFields,{...fields,section:'content'}),/aria-label="Layout"|Custom button/)
+  testWorkspaces(entry.exports)
   console.log('System controls and named mood-board mirrors passed.')
+}
+
+function testWorkspaces({ migrate, normalize, addSpace, switchAppWorkspace, switchSpace, currentAppWorkspace, desktopSpaces, getData, useApp }) {
+  global.cancelAnimationFrame = () => {}
+  const link = { page: 'page', id: 'clock-source', block: true }
+  const panel = { type: 'clock', x: 20, y: 40, w: 200, h: 100, group: 'joined', space: 'main' }
+  const prior = { schema: 46, pages: { page: { id: 'page', type: 'doc', title: 'Shared notes', blocks: [] } },
+    desktop: { active: 'second', enabled: false, spaces: [
+      { id: 'main', name: 'Laptop', arrangements: [{ id: 'small', name: 'Small', positions: { left: panel } }] },
+      { id: 'second', name: 'Monitor', switchAt: '09:00' }
+    ], widgets: [
+      { ...panel, id: 'left', config: { deskLink: link, visibleInSpaces: ['second'] } },
+      { ...panel, id: 'right', config: {} },
+      { ...panel, id: 'pinned', config: { pinnedEverywhere: true } }
+    ] } }
+  const { data: migrated } = migrate(prior)
+  assert.equal(migrated.schema, 48)
+  assert.equal(migrated.desktop.workspaces[0].lastDesktop, 'second')
+  const original = normalize(migrated)
+  useApp.setState({ data: original })
+  addSpace('Work', 'main', true)
+  let desk = getData().desktop
+  assert.equal(currentAppWorkspace(desk).name, 'Work')
+  const workId = currentAppWorkspace(desk).id
+  const [laptop, monitor] = desktopSpaces(desk)
+  assert.deepEqual([laptop.name, monitor.name], ['Laptop', 'Monitor'])
+  assert.equal(desk.active, monitor.id)
+  assert.equal(monitor.switchAt, undefined)
+  assert.equal(desk.widgets.length, 5)
+  const [left, right] = desk.widgets.filter(w => w.space === laptop.id)
+  assert.deepEqual(left.config.deskLink, link)
+  assert.deepEqual(left.config.visibleInSpaces, [monitor.id])
+  assert.equal(right.group, left.group)
+  assert.notEqual(left.group, 'joined')
+  assert.equal(laptop.arrangements[0].positions[left.id].x, 20)
+  assert.equal(desk.enabled, false)
+  switchSpace(laptop.id)
+  switchAppWorkspace('main')
+  assert.equal(getData().desktop.active, 'second')
+  switchAppWorkspace(workId)
+  assert.equal(getData().desktop.active, laptop.id)
+  addSpace('Wide', 'second')
+  desk = getData().desktop
+  assert.equal(desk.spaces.find(s => s.id === desk.active).name, 'Wide')
+  const sharedCopy = desk.widgets.find(w => w.space === desk.active)
+  assert.deepEqual(sharedCopy.config.deskLink, link)
+  assert.deepEqual(sharedCopy.config.visibleInSpaces, [])
+  addSpace('Blank')
+  desk = getData().desktop
+  assert.equal(desk.widgets.filter(w => w.space === desk.active).length, 0)
+  const restarted = normalize(JSON.parse(JSON.stringify(getData())))
+  assert.equal(currentAppWorkspace(restarted.desktop).id, workId)
+  assert.equal(desktopSpaces(restarted.desktop).length, 4)
+  assert.equal(restarted.pages.page.title, 'Shared notes')
+  console.log('Workspace migration, layout copies, shared sources, switching and reload passed.')
 }
 test().catch(error=>{console.error(error);process.exitCode=1})

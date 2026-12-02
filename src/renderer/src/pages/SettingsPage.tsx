@@ -10,6 +10,7 @@ import type { AppData, AssistantPreset, AssistantSettings as AssistantSettingsT 
 import { api, isDesktop, type AppInfo, type UpdateStatus } from '../lib/api'
 import { exportAll, tasksToCsv } from '../lib/exporters'
 import { today } from '../lib/util'
+import { desktopSpaceName, desktopSpaces, panelInWorkspace } from '../lib/workspaces'
 import { Button, Modal, IconPickerButton, PreferenceGroup, Segmented, SideIndex, SourceSelect, Toggle, useSectionIndex } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { PROVIDERS, type AiConfig } from '../../../shared/ai-core'
@@ -22,13 +23,15 @@ function Row({ label, sub, children }: { label: string; sub?: string; children: 
 
 function DesktopSettings(): JSX.Element {
   const desk = useData((d) => d.desktop)
+  const visible = desk.widgets.filter(w => !w.hidden && panelInWorkspace(w, desk.active)).length
+  const layouts = desktopSpaces(desk).length
   const place = useData((d) => d.settings.place)
   const fahrenheit = useData((d) => d.settings.fahrenheit)
   return <>
     <h3>Desktop</h3>
-    <p className="muted small set-intro">Your tasks, pages and notes as panels on the Windows desktop. Each workspace keeps its own layout.</p>
+    <p className="muted small set-intro">Each app workspace can have several layouts for its Windows desktop panels.</p>
     <Row label="Show panels on the desktop"><Toggle checked={desk.enabled} onChange={(v) => act((d) => { d.desktop.enabled = v })} /></Row>
-    <Row label="Panels" sub={`${desk.widgets.filter((w) => !w.hidden && w.space === desk.active).length} in this workspace, ${desk.spaces.length} workspace${desk.spaces.length === 1 ? '' : 's'}`}><Button small icon="monitor" onClick={() => openView('@desktop')}>Open Desktop</Button></Row>
+    <Row label="Panels" sub={`${visible} on this layout · ${layouts} desktop layout${layouts === 1 ? '' : 's'}`}><Button small icon="monitor" onClick={() => openView('@desktop')}>Open Desktop</Button></Row>
     <PreferenceGroup label="Weather preferences">
     <Row label="Weather place" sub={place ? place.name : 'For weather and daylight panels'}><PlaceSearch compact /></Row>
     <Row label="Temperature"><Segmented small value={fahrenheit ? 'f' : 'c'} onChange={(v) => setSettings((s) => { s.fahrenheit = v === 'f' })} options={[{ value: 'c', label: '°C' }, { value: 'f', label: '°F' }]} /></Row>
@@ -291,7 +294,7 @@ export function SettingsPage(): JSX.Element {
                   <div><dt>Tasks</dt><dd>{Object.keys(preview.data.tasks).length}</dd></div>
                   <div><dt>Database rows</dt><dd>{Object.values(preview.data.pages).filter(p=>!p.deletedAt && p.rowOf).length}</dd></div>
                 </dl>
-                <ul>{preview.data.desktop.spaces.map(space=><li key={space.id}>{space.name} · {preview.data.desktop.widgets.filter(w=>w.space===space.id).length} panels</li>)}</ul>
+                <ul>{preview.data.desktop.spaces.map(space=><li key={space.id}>{desktopSpaceName(preview.data.desktop, space)} · {preview.data.desktop.widgets.filter(w=>w.space===space.id).length} panels</li>)}</ul>
                 <p>Restoring replaces your current data. A backup of your current data is saved first.</p>
                 <div className="row end gap-sm"><Button disabled={restoring} onClick={()=>setPreview(null)}>Cancel</Button>
                   <Button disabled={restoring} kind="primary" onClick={()=>void restoreBackup()}>{restoring?'Restoring…':'Restore backup'}</Button></div>
