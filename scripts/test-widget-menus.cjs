@@ -269,7 +269,9 @@ if (!process.versions.electron) {
     await waitFor('asset database example is absent', () => evaluate(main, `!document.querySelector('.block-catalog [role="menuitem"]')`))
     await setInput(main, '.block-catalog input', 'Meeting brief')
     await waitFor('workflow category found by template name', () => evaluate(main, `[...document.querySelectorAll('.block-catalog [role="menuitem"]')].some(button => button.textContent.includes('Workflow'))`))
-    await evaluate(main, `document.querySelector('.block-catalog input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`)
+    // An exact starter name inserts directly. Search by category to exercise the chooser.
+    await setInput(main, '.block-catalog input', 'workflow')
+    await evaluate(main, `[...document.querySelectorAll('.block-catalog [role="menuitem"]')].find(button => button.textContent.includes('Workflow')).click()`)
     await waitFor('workflow template chooser', () => evaluate(main, `!!document.querySelector('.block-variants input')`))
     await setInput(main, '.block-variants input', 'Meeting brief')
     await evaluate(main, `[...document.querySelectorAll('.block-variants button')].find(button => button.innerText.trim() === 'Meeting brief').click()`)
