@@ -1,39 +1,54 @@
-import { isDesktopLauncher } from '../../../shared/desktop-launcher'
+import { isDesktopOnlyPanel } from '../../../shared/page-panel-sources'
 import { useState } from 'react'
-import type { Block } from '../types'
-import { act, useData } from '../store'
-import { editLinkedPanel, linkedPanel, sourceWidget, type WidgetSource } from '../lib/widgetSources'
+import type { AppData, Block } from '../types'
+import { act, openView, useData } from '../store'
+import { editLinkedPanel, linkedPanel, namedPagePanels, panelSourceKey, sourceWidget, type WidgetSource } from '../lib/widgetSources'
+import { PanelSourcePicker } from './PanelSourcePicker'
 import { fullStyle, widgetClass, widgetVars } from '../lib/widgetStyle'
 import { PanelBody } from './PanelBody'
 import { WidgetActionHost } from './WidgetActionHost'
 import { WidgetBody, widgetDef, widgetTitle } from './Widgets'
 import { Icon } from './Icon'
+import { Button } from './ui'
 
-export function EmbeddedWidget({ block, locked, select }: { block: Block; locked?: boolean; select: (source: WidgetSource) => void }): JSX.Element {
+export function embeddablePanels(data: AppData, pageId?: string) {
+  const options = namedPagePanels(data.pages,panel=>widgetTitle(panel,data).trim() || widgetDef(panel.type).name)
+    .filter(panel=>!isDesktopOnlyPanel(panel.type) && !(panel.source.page===pageId && panel.source.pageView))
+  for (const panel of data.desktop.widgets) {
+    if (panel.config.deskLink || isDesktopOnlyPanel(panel.type)) continue
+    const source={page:null,id:panel.id}
+    options.push({source,key:panelSourceKey(source),type:panel.type,name:widgetTitle(panel,data) || widgetDef(panel.type).name,
+      pageName:data.desktop.spaces.find(space=>space.id===panel.space)?.name || 'Desktop'})
+  }
+  return options
+}
+
+export function EmbeddedWidget({ block, pageId, locked, select }: { block: Block; pageId?: string; locked?: boolean; select: (source: WidgetSource) => void }): JSX.Element {
   const data = useData(d => d)
   const [choosing, setChoosing] = useState(false)
   const source = block.widgetSource
-  const origin = source && sourceWidget(data,source)
-  const link = origin?.config.deskLink as WidgetSource | undefined
-  const w = link ? linkedPanel(data, link) : origin
-  if (!w || !origin || !source || isDesktopLauncher(w.type) || choosing) {
-    const options = [
-      ...data.desktop.widgets.filter(w => !isDesktopLauncher(w.type)).map(w => ({ source:{page:null,id:w.id}, title:widgetTitle(w,data) || widgetDef(w.type).name, group:data.desktop.spaces.find(s => s.id === w.space)?.name || 'Desktop' })),
-      ...Object.values(data.pages).filter(p => !p.deletedAt).flatMap(p => (p.widgets ?? []).filter(w => !isDesktopLauncher(w.type)).map(w => ({ source:{page:p.id,id:w.id}, title:widgetTitle(w,data) || widgetDef(w.type).name, group:p.title || 'Dashboard' })))
-    ]
-    return <div className="embed-widget-picker">{locked ? 'Widget unavailable' : <label>Link a widget<select aria-label="Link a widget" className="input input-sm" value="" onChange={e => {
-      const option = options[Number(e.target.value)]; if (option) { select(option.source); setChoosing(false) }
-    }}><option value="">Choose a desktop or dashboard widget</option>{options.map((o,i) => <option key={o.source.id + o.group} value={i}>{o.group} / {o.title}</option>)}</select></label>}</div>
+  const origin = source && !source.block && !source.pageView ? sourceWidget(data,source) : undefined
+  const link = (origin?.config.deskLink as WidgetSource | undefined) ?? source
+  const w = link && linkedPanel(data,link)
+  if (!w || !link || isDesktopOnlyPanel(w.type) || choosing) {
+    const options = locked ? [] : embeddablePanels(data,pageId)
+    const trashed = link?.page && data.pages[link.page]?.deletedAt
+    return <div className="embed-widget-picker">
+      {(source && !choosing || locked) && <span className="muted small">{trashed ? 'Source is in Trash.' : 'Panel unavailable'}</span>}
+      {!locked && <PanelSourcePicker options={options} source={link} choose={panel=>{select(panel.source);setChoosing(false)}}/>}
+      {!!trashed && <Button small kind="ghost" onClick={()=>openView('@trash')}>Open Trash</Button>}
+    </div>
   }
-  const st = fullStyle(source.page ? undefined : data.desktop.style, origin.style)
+  const st = fullStyle(source?.page ? undefined : data.desktop.style, origin?.style)
   const name = widgetTitle(w,data) || widgetDef(w.type).name
   const patch = (recipe: (cfg: Record<string,any>) => void): void => act(d => {
-    editLinkedPanel(d, link ?? source, recipe)
+    editLinkedPanel(d, link, recipe)
   })
   return <WidgetActionHost layoutReadOnly={locked} className={'widget embedded-widget wt-' + w.type + ' ' + widgetClass(st)} data-theme={st.theme === 'auto' ? undefined : st.theme}
-    style={widgetVars(st)} widget={w} source={source} ownerPage={link?.page ?? undefined} name={name} resetTimer={() => patch(c => { c.endsAt = null; c.left = null })}>
+    style={widgetVars(st)} widget={w} source={link} namedSource={link.page ? link : undefined} name={name}
+    patchConfig={link.pageView ? undefined : patch}>
     <div className="widget-head"><Icon name={widgetDef(w.type).icon} size={14} /><strong className="grow">{name}</strong>
-      {!locked && <button className="icon-btn" title="Choose a different widget" onClick={() => setChoosing(true)}><Icon name="link" size={13} /></button>}</div>
-    <PanelBody><WidgetBody w={w} setConfig={(k,v) => patch(c => { c[k] = v })} /></PanelBody>
+      {!locked && <button className="icon-btn" title="Choose a different source" onClick={() => setChoosing(true)}><Icon name="link" size={13} /></button>}</div>
+    <PanelBody><WidgetBody w={w} patchConfig={patch} setConfig={(k,v) => patch(c => { c[k] = v })} /></PanelBody>
   </WidgetActionHost>
 }

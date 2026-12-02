@@ -25,6 +25,7 @@ export type BlockType =
   | 'panel'
   | 'connection'
   | 'studio'
+  | 'mood-board'
   | 'p'
   | 'h1'
   | 'h2'
@@ -59,8 +60,9 @@ export interface StudioEntry {
   id: string; title: string; notes: string; image?: string; later?: string; credit?: string
   rating?: number; color?: string; x?: number; y?: number; done?: boolean; audio?: string
   kind?: 'note' | 'image' | 'swatch' | 'link' | 'heading'
-  width?: number; height?: number; angle?: number; tag?: string; url?: string; pinned?: boolean; fit?: 'cover' | 'contain'
+  width?: number; height?: number; angle?: number; tag?: string; url?: string; pinned?: boolean; hidden?: boolean; fit?: 'cover' | 'contain'
 }
+export interface BoardString { id: string; from: string; to: string; color?: string; dashed?: boolean; label?: string }
 export interface MoodBoardSettings {
   layout?: 'canvas' | 'gallery'
   surface?: 'dots' | 'grid' | 'cork' | 'plain'
@@ -69,10 +71,13 @@ export interface MoodBoardSettings {
   shape?: 'rounded' | 'square' | 'pinned'
   captions?: boolean
   tint?: string
+  ratings?: boolean
+  showStrings?: boolean
 }
 export interface Block {
   entries?: StudioEntry[]
   moodBoard?: MoodBoardSettings
+  boardStrings?: BoardString[]
   fullWidth?: boolean
   id: string
   type: BlockType
@@ -80,7 +85,8 @@ export interface Block {
   connectionId?: string
   panelType?: WidgetType
   panelConfig?: Record<string, any>
-  widgetSource?: { page: string | null; id: string }
+  widgetSource?: import('../../shared/page-panel-sources').WidgetSource
+  linkedTaskId?: string
   checked?: boolean
   open?: boolean
   body?: string

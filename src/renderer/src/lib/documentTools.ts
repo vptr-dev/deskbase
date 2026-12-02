@@ -1,4 +1,5 @@
 import type { Block, Page } from '../types'
+import type { WidgetSource } from '../../../shared/page-panel-sources'
 import { uid } from './util'
 import { newPage } from './defaults'
 import { act } from '../store'
@@ -11,6 +12,11 @@ export function walkBlocks(list: Block[], visit: (block: Block) => void): void {
 }
 
 function rewriteBlockLinks(block: Block, from: string, to: string, ids: Map<string, string>): void {
+  const panel = block.widgetSource
+  if (panel?.block && panel.page===from) {
+    const target=ids.get(panel.id)
+    if (target) block.widgetSource={...panel,page:to,id:target}
+  }
   if (block.type === 'synced' && block.ref?.startsWith(from + '/')) {
     const target = ids.get(block.ref.slice(from.length + 1))
     if (target) block.ref = to + '/' + target
@@ -44,6 +50,11 @@ export function splitAtHeading(pageId: string, blockId: string): void {
     page.children.push(child.id)
     d.pages[child.id] = child
     for (const document of Object.values(d.pages)) walkBlocks(document.blocks, b => rewriteBlockLinks(b, pageId, child.id, moved))
+    const panels = [...d.desktop.widgets, ...(d.desktop.templates ?? []).flatMap(template => template.panels)]
+    for (const panel of panels) {
+      const link = panel.config.deskLink as WidgetSource | undefined
+      if (link?.block && link.page === pageId && moved.has(link.id)) link.page = child.id
+    }
     page.updatedAt = Date.now()
   })
 }

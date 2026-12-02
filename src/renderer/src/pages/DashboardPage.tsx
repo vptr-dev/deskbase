@@ -1,5 +1,6 @@
-import { isDesktopLauncher } from '../../../shared/desktop-launcher'
-import { isSystemPanel } from '../../../shared/system-controls'
+import { isDesktopOnlyPanel } from '../../../shared/page-panel-sources'
+import { groupPanelChoices, panelFamily } from '../../../shared/panel-families'
+import { isWorkflowType } from '../lib/workflowBlocks'
 import { confirmAction } from '../lib/confirmation'
 import { panelCategory, panelUsesNamedSource, type PanelCategory } from '../components/NamedSources'
 import { WidgetActionHost } from '../components/WidgetActionHost'
@@ -58,30 +59,40 @@ function reflowPanels(widgets: Widget[], columns: number): void {
 export function WidgetGallery({ onPick, extra }: { onPick: (type: WidgetType) => void; extra?: JSX.Element }): JSX.Element {
   const [query, setQuery] = useState('')
   const [scope, setScope] = useState<'All' | PanelCategory>('All')
+  const [family, setFamily] = useState('')
   const term = query.trim().toLowerCase()
-  const available = WIDGETS.filter(widget => widget.type !== 'dashboard' && widget.type !== 'desktop-mode' && widget.type !== 'mood-board' && !isSystemPanel(widget.type) && widget.type !== 'reading' && !isDesktopLauncher(widget.type) &&
+  const available = WIDGETS.filter(widget => widget.type !== 'dashboard' && widget.type !== 'mood-board' && widget.type !== 'reading' && !isDesktopOnlyPanel(widget.type) &&
+    (!isWorkflowType(widget.type)||widget.type==='custom-tracker') &&
     (scope === 'All' || scope === panelCategory(widget.type, widget.group)) &&
-    (widget.name + ' ' + widget.desc).toLowerCase().includes(term))
-  const groups = [...new Set(available.map(widget => widget.group))]
+    (widget.name + ' ' + widget.desc + ' ' + (panelFamily(widget.type,false)?.name ?? '')).toLowerCase().includes(term))
+  const grouped = groupPanelChoices(available,false)
+  const selected=grouped.find(group=>group.key===family)
+  const groups = [...new Set(grouped.map(group=>group.items[0].group))]
   return (
     <div className="widget-gallery-groups">
       {extra}
       <div className="row gap-sm widget-gallery-search">
-        <input className="input input-sm grow" type="search" aria-label="Find a widget" placeholder="Find a widget" value={query} onChange={event => setQuery(event.target.value)} />
+        <input className="input input-sm grow" type="search" aria-label="Find a panel" placeholder="Find a panel" value={query} onChange={event => {setQuery(event.target.value);setFamily('')}} />
       </div>
-      <Segmented small value={scope} onChange={setScope} options={[
+      <Segmented small value={scope} onChange={value=>{setScope(value);setFamily('')}} options={[
         ...(['All', 'Page data', 'Utilities', 'Connections', 'Custom workflows'] as const).map(value => ({ value, label: value }))
       ]} />
       {!groups.length && <p>No matching panels.</p>}
-      {groups.map((g) => (
+      {selected ? <div className="panel-family-level">
+        <Button small kind="ghost" icon="left" onClick={()=>setFamily('')}>All panels</Button>
+        <div className="widget-gallery">{selected.items.map(item=><button key={item.type} className="widget-pick glass" onClick={()=>onPick(item.type)}>
+          <span className="widget-pick-icon"><Icon name={item.icon} size={18}/></span>
+          <span className="strong">{item.name}</span><span className="muted small">{item.desc}</span>
+        </button>)}</div>
+      </div> : groups.map((g) => (
         <div key={g}>
           <div className="section-label">{g}</div>
           <div className="widget-gallery">
-            {available.filter((w) => w.group === g).map((w) => (
-              <button key={w.type} className="widget-pick glass" onClick={() => onPick(w.type)}>
-                <span className="widget-pick-icon"><Icon name={w.icon} size={18} /></span>
-                <span className="strong">{w.name}</span>
-                <span className="muted small">{w.desc}</span>
+            {grouped.filter(group=>group.items[0].group===g).map(group=>(
+              <button key={group.key} className="widget-pick glass" onClick={()=>group.items.length===1?onPick(group.items[0].type):setFamily(group.key)}>
+                <span className="widget-pick-icon"><Icon name={group.items[0].icon} size={18} /></span>
+                <span className="strong">{group.items.length===1?group.items[0].name:group.name}</span>
+                <span className="muted small">{group.items.length===1?group.items[0].desc:group.desc}</span>
               </button>
             ))}
           </div>
@@ -328,7 +339,8 @@ export function DashboardGrid({ pageId, bare, layoutReadOnly }: { pageId: string
                     </>}
                   </div>
                 )}
-                <PanelBody><WidgetBody w={w} setConfig={(k, v) => patchWidget(pageId, w.id, (x) => { x.config[k] = v }, 'wcfg:' + w.id + k)} /></PanelBody>
+                <PanelBody><WidgetBody w={w} patchConfig={edit=>patchWidget(pageId,w.id,x=>edit(x.config))}
+                  setConfig={(k, v) => patchWidget(pageId, w.id, (x) => { x.config[k] = v }, 'wcfg:' + w.id + k)} /></PanelBody>
                 {editing && <span className="widget-resize" title="Resize" onPointerDown={(e) => startDrag(e, w, 'resize')}><Icon name="resize" size={12} /></span>}
               </WidgetActionHost>
             )

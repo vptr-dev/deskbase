@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 1.3.0 — 2026-12-02
+
+- Grouped related blocks and panel views so each view retains its own settings.
+- Added Checklist view, notes and web links to custom list entries, with one-click task linking from to-dos.
+- Unified named panel selection across pages and the desktop, with exact source navigation and rebind actions.
+- Set usable resize limits for desktop panels and kept saved positions.
+- Added mood-board rotation, strings and layer controls. Moved Since and Time to the View menu.
+- Fixed stale Focus filters and protected workflow values, schedules and history when applying layouts.
+
 ## 1.2.0 — 2026-12-02
 
 - Added Desktop System controls for multi-monitor brightness, speaker and microphone levels, Wi-Fi status, and accessibility shortcuts.

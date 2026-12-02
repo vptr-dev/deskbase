@@ -1,4 +1,6 @@
 import type { AppData, Block, DeskWidget, Page, Widget, WidgetType } from '../renderer/src/types'
+import { isDesktopLauncher } from './desktop-launcher'
+import { isSystemPanel } from './system-controls'
 
 export interface WidgetSource { page: string | null; id: string; block?: boolean; pageView?: boolean }
 
@@ -7,6 +9,8 @@ const standalone = new Set<WidgetType>([
   'focus','timer','stopwatch','calculator','search','launcher','game-launcher','app-launcher','workspaces','text','image','quote','countdown','volume','wifi','accessibility'
 ])
 export const isStandaloneDesktopPanel = (type: WidgetType): boolean => standalone.has(type)
+export const isDesktopOnlyPanel = (type: WidgetType): boolean =>
+  type === 'desktop-mode' || isDesktopLauncher(type) || isSystemPanel(type)
 
 export function pagePanel(page: Page): Widget | undefined {
   const map: Partial<Record<Page['type'], WidgetType>> = {

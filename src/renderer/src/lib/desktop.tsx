@@ -11,6 +11,9 @@ import { create } from 'zustand'
 import { act, getData, openView, toast, useApp, useData } from '../store'
 import type { DeskWidget, WidgetStyle, WidgetType } from '../types'
 import { api, type DeskSpec, type Backdrop, type DisplayInfo, isDesktop } from './api'
+import { panelMinimum } from '../../../shared/panelBounds'
+import { activePanelMode } from '../../../shared/panel-families'
+import { isWorkflowType as usesWorkflowBounds } from './workflowBlocks'
 import { useEffect, useRef, useState } from 'react'
 import { uid } from './util'
 import { refreshFromNotion } from './importer'
@@ -262,7 +265,9 @@ export function panelSize(type: WidgetType): [number, number] {
 
 export async function addDesktopWidget(type: WidgetType, init: Partial<DeskWidget> = {}, display?: number): Promise<string> {
   const def = widgetDef(type)
-  const [w, h] = init.w && init.h ? [init.w, init.h] : panelSize(type)
+  const [width,height] = init.w && init.h ? [init.w,init.h] : panelSize(type)
+  const [minWidth,minHeight]=panelMinimum(activePanelMode(type,init.config ?? {},true),usesWorkflowBounds(type))
+  const w=Math.max(minWidth,width),h=Math.max(minHeight,height)
   const pos = typeof init.x === 'number' && typeof init.y === 'number' ? { x: init.x, y: init.y } : await freePlace(w, h, display)
   const id = uid()
   act((d) => {
@@ -285,7 +290,14 @@ export function showPageOnDesktop(pageId: string): void {
 export function desktopPanelName(w: DeskWidget, data = getData()): string {
   const link=w.config.deskLink as WidgetSource | undefined
   const source=link && linkedPanel(data,link)
-  return source ? widgetTitle(source,data) || widgetDef(source.type).name : widgetTitle(w,data) || widgetDef(w.type).name
+  return source ? widgetTitle(source,data,true) || widgetDef(source.type).name : widgetTitle(w,data,true) || widgetDef(w.type).name
+}
+
+export function desktopPanelMinimum(w: DeskWidget, data = getData()): readonly [number,number] {
+  const link=w.config.deskLink as WidgetSource | undefined
+  const panel=(link && linkedPanel(data,link)) || w
+  const type=activePanelMode(panel.type,panel.config,true)
+  return panelMinimum(type,usesWorkflowBounds(type))
 }
 
 // ---------- context menu ----------
@@ -387,7 +399,7 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
   const link = w.config.deskLink as WidgetSource | undefined
   const source = link ? linkedPanel(data, link) : undefined
   const widget = source ? { ...w, ...source, id: w.id } : w
-  const title = link ? desktopPanelName(w,data) : widgetTitle(widget,data)
+  const title = link ? desktopPanelName(w,data) : widgetTitle(widget,data,true)
   const setContent = (edit: (config: Record<string, any>) => void, key?: string): void => {
     if (link) act(d => editLinkedPanel(d, link, edit), { key })
     else patchDesk(id, x => edit(x.config), key)
@@ -445,11 +457,15 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
   return (
     <DocContext.Provider value={doc}>
       <Frost doc={doc} w={w} material={st.material} radius={st.radius} amount={st.blur} />
-      <WidgetActionHost widget={widget} name={title || widgetDef(widget.type).name} source={{page:null,id}} ownerPage={link?.page ?? undefined} desktopId={id}
+      <WidgetActionHost widget={widget} name={title || widgetDef(widget.type).name} source={{page:null,id}}
+        namedSource={source ? link : undefined} desktopId={id} patchConfig={!link || (source && !link.pageView) ? setContent : undefined}
         resetTimer={() => setContent(config => { config.endsAt = null; config.left = null })}
         layoutReadOnly={!editing}
         globalActions={[
-          ...(link && source ? [{ label:'Open panel in app',icon:'pageLink',onClick:()=>openPanelSource(link,true) }] : []),
+          ...(link && !source ? [
+            {label:'Choose another source',icon:'link',onClick:()=>{runCommand(id,'edit');void api.showMain()}},
+            ...(link.page && data.pages[link.page]?.deletedAt ? [{label:'Open Trash',icon:'trash',onClick:()=>openView('@trash')}] : [])
+          ] : []),
           { label: editing ? 'Switch to desktop View' : 'Switch to desktop Edit', icon: editing ? 'eye' : 'edit', onClick: () => setDeskEditing(!editing) },
           ...(editing ? [
           { label: 'Duplicate panel', icon: 'copy', onClick: () => runCommand(id,'duplicate') },
@@ -476,7 +492,10 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
             <span className="widget-title ellipsis">{title}</span>
           </div>
         )}
-        <PanelBody desktop><LayoutViewContext.Provider value={!editing}>{link && !source ? <div className="w-missing">Source unavailable</div> :
+        <PanelBody desktop><LayoutViewContext.Provider value={!editing}>{link && !source ? <div className="w-missing panel-recovery">
+          <span>{link.page && data.pages[link.page]?.deletedAt ? 'Source is in Trash.' : 'Source unavailable'}</span>
+          <button type="button" className="link small" onClick={()=>{runCommand(id,'edit');void api.showMain()}}>Choose another source</button>
+        </div> :
           <WidgetBody desktop w={widget} patchConfig={setContent}
             setConfig={(key, value) => setContent(config => { config[key] = value }, 'dcfg:' + id + key)} />}
         </LayoutViewContext.Provider></PanelBody>
@@ -498,8 +517,9 @@ const open = new Map<string, Open>()
 
 function specOf(w: DeskWidget, base: WidgetStyle): DeskSpec {
   const st = fullStyle(base, w.style, surfaceMaterial(getData().settings.look, true))
+  const [minWidth,minHeight] = desktopPanelMinimum(w)
   return {
-    id: w.id, x: w.x, y: w.y, w: w.w, h: w.h, displayId: w.config.displayId ?? null,
+    id: w.id, x: w.x, y: w.y, w: w.w, h: w.h, minWidth, minHeight, displayId: w.config.displayId ?? null,
     // With the wallpaper at hand, the panel draws its own blur (see Frost) instead of Windows'.
     material: st.material === 'auto' ? 'glass' : frosted(st.material) && useWall.getState().wp ? 'glass' : st.material, layer: 'desktop', radius: st.radius, clickThrough: !!w.config.clickThrough,
     title: desktopPanelName(w), group: w.group ?? null

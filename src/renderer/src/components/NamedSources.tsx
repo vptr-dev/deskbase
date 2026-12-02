@@ -23,7 +23,11 @@ export function panelCategory(type: WidgetType, group: string): PanelCategory {
   if (isWorkflowType(type)) return 'Custom workflows'
   return panelUsesNamedSource(type) ? 'Page data' : 'Utilities'
 }
-export const aggregateWidgets = new Set<WidgetType>(['week','agenda','calendar','activity','deadlines','stat','chart'])
+const aggregateWidgets = new Set<WidgetType>(['week','agenda','calendar','activity','deadlines','stat','chart'])
+const hasOwnDataSource = (w: AnyWidget): boolean =>
+  (w.type === 'chart' && ['value', 'metric', 'focus'].includes(w.config.source)) ||
+  (w.type === 'stat' && ['focusToday', 'rows'].includes(w.config.stat))
+export const usesAggregateSources = (w: AnyWidget): boolean => aggregateWidgets.has(w.type) && !hasOwnDataSource(w)
 function createSource(type: PageType, title: string, prepare?: (page: import('../types').Page) => void): string | undefined {
   let id: string | undefined
   act(d => {
@@ -56,8 +60,8 @@ export function NamedSourceFields({w,patch}:{w:AnyWidget;patch:(fn:(w:AnyWidget)
   const databaseCount=w.type==='stat'&&c.stat==='rows'
   const calendar = w.type === 'calendar'
   const type=databaseCount?'database':(w.type==='chart'&&c.source==='habits')||(w.type==='stat'&&c.stat==='habitsToday')?'habits':types[w.type]
-  if(!type || (w.type==='chart'&&['value','metric','focus'].includes(c.source)) || (w.type==='stat'&&c.stat==='focusToday') || (w.type==='progress'&&c.source!=='db'))return null
-  const grouped=aggregateWidgets.has(w.type)&&!databaseCount
+  if (!type || (!databaseCount && hasOwnDataSource(w)) || (w.type==='progress'&&c.source!=='db')) return null
+  const grouped=usesAggregateSources(w)
   const field=grouped?'sourcePageId':databaseCount||['database','dbchart','progress'].includes(w.type)?'dbId':'pageId'
   const ownPicker=grouped||['tasks','goals','habits','study','list','reading','workout'].includes(w.type)
   const allowed:PageType[]=w.type==='activity'?[...taskPages,'journal','habits','tracker']:w.type==='deadlines'?[...taskPages,'goals','database']:w.type==='week'?[...taskPages,'habits']:type==='tasks'?taskPages:[type]

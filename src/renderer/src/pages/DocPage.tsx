@@ -1,8 +1,9 @@
 import { RenameSource } from '../components/RenameSource'
 import { isDesktop } from '../lib/api'
-import { showPageOnDesktop } from '../lib/desktop'
+import { addDesktopWidget, showPageOnDesktop } from '../lib/desktop'
+import { isMoodBoard } from '../../../shared/mood-board'
 import { pagePanel } from '../../../shared/page-panel-sources'
-import { WORKFLOW_BLOCKS, type WorkflowType } from '../lib/workflowBlocks'
+import { WORKFLOW_BLOCKS, isWorkflowType, workflowFields, type WorkflowType } from '../lib/workflowBlocks'
 import { InlinePanel } from '../components/InlinePanel'
 import { InlineConnection } from '../components/InlineConnection'
 import { confirmAction } from '../lib/confirmation'
@@ -12,6 +13,7 @@ import { availablePageTitle } from '../lib/pageNames'
 import { CreativeStudio } from '../components/CreativeStudio'
 import { DocumentTools, type EditorRequest } from '../components/DocumentTools'
 import { splitAtHeading } from '../lib/documentTools'
+import { makeChecklistTask, openChecklistTask } from '../lib/checklistTasks'
 import { EmbeddedWidget } from '../components/EmbeddedWidget'
 import { blockTextColor } from '../lib/look'
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -23,7 +25,7 @@ import { uid } from '../lib/util'
 import { newPage, PAGE_TYPES, typeInfo } from '../lib/defaults'
 import { openFromClick } from '../lib/tabs'
 import { blockRefs as refs, focusBlock } from '../lib/links'
-import { AutoText, Button, Checkbox, OptionalColor, IconPickerButton, Menu, MenuButton, Popover, SourceSelect, useDropHighlight, type MenuItem } from '../components/ui'
+import { AutoText, Button, Checkbox, OptionalColor, IconPickerButton, Menu, MenuButton, Modal, Popover, SourceSelect, useDropHighlight, type MenuItem } from '../components/ui'
 import { Glyph, Icon } from '../components/Icon'
 import { ToolBody } from './ToolBody'
 import { DatabaseView } from './DatabasePage'
@@ -32,7 +34,7 @@ import {
   blockLink, findBlock, imageFromFile, mentionOptions, parseBlockLink, type MentionState
 } from '../components/Blocks'
 
-interface SlashItem { type: BlockType; label: string; icon: string; hint: string; cols?: number; tool?: PageType; creative?: string; category?: string; keywords?: string; panel?: WidgetType }
+interface SlashItem { type: BlockType; label: string; icon: string; hint: string; cols?: number; tool?: PageType; creative?: string; category?: string; keywords?: string; panel?: WidgetType; choices?: SlashItem[] }
 
 function groupedBlockItems(items: SlashItem[], choose: (item: SlashItem) => void): MenuItem[] {
   const categories = [...new Set(items.map(item => item.category || 'Basic blocks'))]
@@ -45,47 +47,67 @@ function groupedBlockItems(items: SlashItem[], choose: (item: SlashItem) => void
 
 const SLASH: SlashItem[] = [
   { type: 'p', label: 'Text', icon: 'type', hint: '' },
-  { type: 'h1', label: 'Heading 1', icon: 'heading1', hint: '#' },
-  { type: 'h2', label: 'Heading 2', icon: 'heading2', hint: '##' },
-  { type: 'h3', label: 'Heading 3', icon: 'heading3', hint: '###' },
-  { type: 'todo', label: 'To-do', icon: 'square-check-big', hint: '[]', keywords: 'checkbox checklist' },
-  { type: 'bullet', label: 'Bulleted list', icon: 'list', hint: '-' },
-  { type: 'number', label: 'Numbered list', icon: 'list-ordered', hint: '1.' },
-  { type: 'toggle', label: 'Toggle', icon: 'list-collapse', hint: '>>' },
-  { type: 'toggle-h1', label: 'Toggle heading 1', icon: 'heading1', hint: '>#' },
-  { type: 'toggle-h2', label: 'Toggle heading 2', icon: 'heading2', hint: '>##' },
-  { type: 'toggle-h3', label: 'Toggle heading 3', icon: 'heading3', hint: '>###' },
+  { type:'mood-board', label:'Mood board', icon:'layout-grid', hint:'Cards, layers and strings', creative:'Mood board', keywords:'moodboard pegboard peg board reference sheet collage inspiration canvas' },
+  { type:'h1', label:'Heading', icon:'heading1', hint:'Plain or collapsible', choices:[
+    { type:'h1', label:'Heading 1', icon:'heading1', hint:'#' },
+    { type:'h2', label:'Heading 2', icon:'heading2', hint:'##' },
+    { type:'h3', label:'Heading 3', icon:'heading3', hint:'###' },
+    { type:'toggle-h1', label:'Toggle heading 1', icon:'heading1', hint:'>#', keywords:'collapsible heading' },
+    { type:'toggle-h2', label:'Toggle heading 2', icon:'heading2', hint:'>##', keywords:'collapsible heading' },
+    { type:'toggle-h3', label:'Toggle heading 3', icon:'heading3', hint:'>###', keywords:'collapsible heading' }
+  ] },
+  { type:'bullet', label:'List', icon:'list', hint:'Bullets, numbers, or checkboxes', choices:[
+    { type:'bullet', label:'Bulleted list', icon:'list', hint:'-' },
+    { type:'number', label:'Numbered list', icon:'list-ordered', hint:'1.' },
+    { type:'todo', label:'To-do checklist', icon:'square-check-big', hint:'[]', keywords:'checkbox to-do todo checklist' }
+  ] },
+  { type:'toggle', label:'Toggle', icon:'list-collapse', hint:'>>' },
   { type: 'quote', label: 'Quote', icon: 'quote', hint: '"' },
   { type: 'callout', label: 'Callout', icon: 'lightbulb', hint: '!' },
   { type: 'code', label: 'Code', icon: 'code', hint: '```' },
   { type: 'divider', label: 'Divider', icon: 'minus', hint: '---' },
   { type: 'table', label: 'Table', icon: 'table', hint: '' },
-  { type: 'columns', label: '2 columns', icon: 'columns2', hint: '', cols: 2 },
-  { type: 'columns', label: '3 columns', icon: 'columns', hint: '', cols: 3 },
-  ...[4, 5, 6, 8, 12].map(cols => ({ type: 'columns' as const, label: cols + ' columns', icon: 'columns', hint: '', cols })),
-  { type: 'tabs', label: 'Tabs', icon: 'tabs', hint: '' },
+  { type:'columns', label:'Layout', icon:'columns', hint:'Columns or tabs', choices:[
+    {type:'tabs',label:'Tabs',icon:'tabs',hint:''},
+    ...[2,3,4,5,6,8,12].map(cols=>({type:'columns' as const,label:cols+' columns',icon:'columns',hint:'',cols}))
+  ] },
   ...PAGE_TYPES.filter(p => p.type !== 'doc' && p.type !== 'database' && p.type !== 'reading').map(p => ({
     type: 'tool' as const, tool: p.type, icon: p.icon, label: p.type === 'calendar' ? 'Planner calendar' : p.name,
     hint: 'Inline', category: pageGroup(p.type), keywords: p.type + (p.type === 'calendar' ? ' schedule' : '')
   })),
-  ...Object.entries(WORKFLOW_BLOCKS).map(([type, block]) => ({
+  {type:'panel',label:'Workflow',icon:'workflow',hint:'Custom fields and templates',choices:Object.entries(WORKFLOW_BLOCKS).map(([type, block]) => ({
     type: 'panel' as const, panel: type as WorkflowType, label: block.name, icon: block.icon,
     hint: '', category: block.group, keywords: block.description.toLowerCase()
-  })),
-  ...creativeOptions.map(item => ({ type: 'studio' as const, creative: item.name, label: item.name, icon:item.icon, hint:'Inline',category:item.group,keywords:'creative project' })),
+  }))},
+  ...creativeOptions.filter(item=>item.name!=='Mood board').map(item => ({ type: 'studio' as const, creative: item.name, label: item.name, icon:item.icon, hint:'Inline',category:item.group,
+    keywords:item.name==='Comparison'?'draft comparison sketch practice before after image text':'creative project' })),
   { type: 'tool', label: 'Existing tool', icon: 'pageLink', hint: 'Linked view', category: 'Utilities' },
   { type: 'toc', label: 'Table of contents', icon: 'toc', hint: '' },
   { type: 'link', label: 'Link to page', icon: 'pageLink', hint: '' },
-  { type: 'bookmark', label: 'Bookmark', icon: 'bookmark', hint: '' },
+  { type:'bookmark', label:'Web content', icon:'bookmark', hint:'Bookmark or embed', choices:[
+    {type:'bookmark',label:'Bookmark',icon:'bookmark',hint:''},{type:'embed',label:'Embed',icon:'embed',hint:''}
+  ] },
   { type: 'image', label: 'Image', icon: 'image', hint: '' },
-  { type: 'widget', label: 'Linked widget', icon: 'layout', hint: 'Embed a desktop or dashboard widget', keywords: 'panel embed widget' },
+  { type: 'widget', label: 'Linked panel', icon: 'layout', hint: 'Show a named panel here', keywords: 'source embed widget' },
   { type: 'panel', label: 'Panel', icon: 'layout', hint: 'Tasks, lists, and more', category: 'Utilities', keywords: 'widget timer tracker' },
   { type: 'panel', panel: 'calendar', label: 'Calendar panel', icon: 'calendar', hint: 'Compact calendar', category: 'Planning', keywords: 'month widget' },
   { type: 'connection', label: 'Connection', icon: 'plug', hint: 'Live feed', category: 'Utilities', keywords: 'calendar rss github mail trello slack youtube account' },
-  { type: 'embed', label: 'Embed', icon: 'embed', hint: '' },
   { type: 'equation', label: 'Equation', icon: 'sigma', hint: '$$' },
   { type: 'button', label: 'Button', icon: 'pointer', hint: '' }
 ]
+
+const blockMatches = (item:SlashItem,query:string):boolean => item.label.toLowerCase().includes(query) ||
+  item.type.includes(query) || !!item.keywords?.includes(query) || !!item.choices?.some(choice=>blockMatches(choice,query))
+
+function BlockVariants({item,close,choose}:{item:SlashItem;close:()=>void;choose:(option:SlashItem)=>void}):JSX.Element {
+  const [query,setQuery]=useState('')
+  const options=item.choices?.filter(choice=>!query.trim()||blockMatches(choice,query.trim().toLowerCase()))??[]
+  return <Modal title={item.label} width={465} onClose={close}><div className="modal-body block-variants">
+    {(item.choices?.length??0)>8&&<input autoFocus type="search" className="input input-sm" placeholder="Find a template" aria-label="Find a workflow template" value={query} onChange={event=>setQuery(event.target.value)} />}
+    {options.map(option=><Button key={option.label} icon={option.icon} onClick={()=>choose(option)}>{option.label}</Button>)}
+    {!options.length&&<span className="muted small">No matching templates</span>}
+  </div></Modal>
+}
 
 const SHORTCUTS: [RegExp, BlockType][] = [
   [/^#\s$/, 'h1'], [/^##\s$/, 'h2'], [/^###\s$/, 'h3'], [/^\[\]\s$/, 'todo'], [/^\[ \]\s$/, 'todo'],
@@ -97,7 +119,7 @@ const SHORTCUTS: [RegExp, BlockType][] = [
 const TEXT_TYPES = new Set<BlockType>(['p', 'h1', 'h2', 'h3', 'todo', 'bullet', 'number', 'quote', 'callout', 'code', 'toggle', 'toggle-h1', 'toggle-h2', 'toggle-h3'])
 const TOGGLES = new Set<BlockType>(['toggle', 'toggle-h1', 'toggle-h2', 'toggle-h3'])
 /** Blocks with no text line of their own: a new empty line follows them when they are added. */
-const OBJECT_TYPES = new Set<BlockType>(['divider', 'table', 'columns', 'tabs', 'database', 'toc', 'link', 'bookmark', 'image', 'embed', 'connection', 'panel'])
+const OBJECT_TYPES = new Set<BlockType>(['divider', 'table', 'columns', 'tabs', 'database', 'toc', 'link', 'bookmark', 'image', 'embed', 'connection', 'panel','mood-board'])
 
 const DIVIDERS = [['line', 'Line'], ['dashed', 'Dashed'], ['dotted', 'Dotted'], ['thick', 'Thick'], ['fade', 'Fade'], ['space', 'Space only']] as const
 
@@ -188,7 +210,7 @@ const INLINE_COLORS = ['red', 'orange', 'green', 'blue', 'purple', 'gray']
 const BlockRow = memo(function BlockRow({ render }: { b: Block; deps: string; render: () => JSX.Element }): JSX.Element { return render() }, (a, z) => a.b === z.b && a.deps === z.deps)
 
 export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: string; locked?: boolean; col?: ColumnRef; compatibleOnly?: boolean }): JSX.Element {
-  const catalog = compatibleOnly ? SLASH.filter(item => TEXT_TYPES.has(item.type) || ['table','divider','image','bookmark','link','columns'].includes(item.type)) : SLASH
+  const catalog = compatibleOnly ? SLASH.filter(item => TEXT_TYPES.has(item.type) || ['table','divider','image','bookmark','link','columns','mood-board'].includes(item.type)) : SLASH
   const blocks = useData((d) => listOf(d.pages[pageId], col) ?? EMPTY)
   const spell = useData((d) => d.settings.spellcheck)
   const [move, setMove] = useState<{ids:string[]; index:number; before:boolean} | null>(null)
@@ -207,6 +229,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
     return ()=>destination.classList.remove('drop-above','drop-below')
   },[move,destination])
   const [request, setRequest] = useState<EditorRequest | null>(null)
+  const [variants,setVariants]=useState<{id:string;item:SlashItem}|null>(null)
   const slashMenu = useRef<HTMLDivElement>(null)
   const [slash, setSlash] = useState<{ id: string; el: HTMLElement; q: string } | null>(null)
   const [mention, setMention] = useState<MentionState | null>(null)
@@ -357,10 +380,20 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
     requestAnimationFrame(() => requestAnimationFrame(() => { const el = refs.get(nb.id); if (el) setSlash({ id: nb.id, el, q: '' }) }))
   }
 
-  const applySlash = (id: string, s: SlashItem): void => {
-    if (!catalog.includes(s)) return
-    if (s.type === 'tool' || s.creative) {
-      const creative = s.creative ? creativeBlock(s.creative, pageId) : undefined
+  const applySlash = (id: string, s: SlashItem, query = ''): void => {
+    if (locked || !catalog.some(item=>item===s || item.choices?.includes(s))) return
+    if (s.choices) {
+      const exact=s.choices.find(choice=>[choice.label.toLowerCase(),choice.type].includes(query.trim().toLowerCase()))
+      if(exact)applySlash(id,exact)
+      else setVariants({id,item:s})
+      return
+    }
+    const workflow=s.panel&&isWorkflowType(s.panel)?s.panel:undefined
+    if (s.type === 'tool' || s.creative || workflow) {
+      const term=query.trim().toLowerCase()
+      const preset=s.creative==='Mood board' && (term==='pegboard'||term==='peg board')?'Pegboard':
+        s.creative==='Mood board'&&term==='reference sheet'?'Reference sheet':s.creative
+      const creative = preset ? creativeBlock(preset, pageId) : undefined
       const tool = creative?.source ?? (s.tool ? newPage(s.tool, undefined, pageId) : undefined)
       let nextId = ''
       act(d => {
@@ -370,7 +403,9 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
         if (!page || !list || at < 0) return
         const line = list[at]
         const before = line.text.replace(/\/[^/]*$/, '')
-        const block: Block = creative?.block ?? { id: uid(), type: 'tool', text: '', ref: tool?.id }
+        const block: Block = creative?.block ?? (workflow
+          ? {id:uid(),type:'panel',text:workflow==='custom-tracker'?'Workflow':s.label,panelType:'custom-tracker',panelConfig:{fields:workflowFields(workflow)}}
+          : { id: uid(), type: 'tool', text: '', ref: tool?.id })
         const index = before ? at + 1 : at
         if (before) line.text = before
         list.splice(index, before ? 0 : 1, block)
@@ -383,7 +418,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
         page.updatedAt = Date.now()
         nextId = next.id
       })
-      if ((tool || creative) && nextId) focusBlock(nextId, 'start')
+      if ((tool || creative || workflow) && nextId) focusBlock(nextId, 'start')
       return
     }
     setBlock(id, (x) => {
@@ -403,7 +438,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
   const slashMatches = (q: string): SlashItem[] => {
     const ql = q.toLowerCase().trim()
     if (!ql) return catalog.filter(item => !item.category || item.label === 'Panel')
-    return catalog.filter((s) => s.label.toLowerCase().includes(ql) || s.type.includes(ql) || s.keywords?.includes(ql))
+    return catalog.filter(s => blockMatches(s,ql))
   }
 
   const pickMention = (insert: string): void => {
@@ -440,7 +475,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
       if (e.key === 'Escape') setSlash(null)
       else if (e.key === 'Enter') {
         const match = slashMatches(slash.q)[0]
-        if (match) applySlash(b.id, match)
+        if (match) applySlash(b.id, match,slash.q)
         setSlash(null)
       } else {
         const choices = slashMenu.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
@@ -612,7 +647,20 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
     if (!col) items.push({label:'Full-width section',checked:!!b.fullWidth,onClick:()=>setBlock(id,x=>{x.fullWidth=!x.fullWidth})})
     if (!col && /^(toggle-)?h[123]$/.test(b.type)) items.push({label:'Split page here', onClick:()=>splitAtHeading(pageId,id)})
     if (TEXT_TYPES.has(b.type)) items.push({label:'Paragraph history',onClick:()=>setRequest({action:'history',id})})
+    if (b.type === 'todo' && b.text.trim()) {
+      const linked = b.linkedTaskId && getData().tasks[b.linkedTaskId]
+      items.push(linked ? {label:'Open task planner', icon:'pageLink',onClick:()=>openChecklistTask(linked.id)} : {
+        label:'Make a task',icon:'square-check-big',onClick:()=>{if (makeChecklistTask(pageId,id)) toast('Added to Task planner',{undo:true})}
+      })
+    }
     if (b.type==='link' && b.ref) items.push({label:'Preview linked page',onClick:()=>setRequest({action:'read',id})})
+    if (isDesktop&&isMoodBoard(b)) items.push({label:'Link board to desktop',icon:'monitor',
+      onClick:()=>void addDesktopWidget('mood-board',{config:{deskLink:{page:pageId,id:b.id,block:true}}})})
+    if (b.type==='columns'||b.type==='tabs') {
+      const next=b.type==='columns'?'tabs':'columns'
+      items.push({label:next==='tabs'?'Show as tabs':'Show as columns',disabled:next==='columns'&&(b.cols?.length??0)>12,
+        onClick:()=>setBlock(id,block=>{block.type=next})})
+    }
     if (b.type === 'columns') {
       const n = b.cols?.length ?? 0
       items.push({ divider: true, label: '' },
@@ -660,6 +708,9 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
       const el=e.target
       if(el instanceof HTMLTextAreaElement && editor.current?.contains(el)) caret.current={el,start:el.selectionStart,end:el.selectionEnd}
     }} data-column-owner={col?.block} data-column-index={col?.index} className={`blocks ${locked ? 'locked' : ''} ${col ? 'nested' : ''}`}>
+      {variants && !locked && <BlockVariants item={variants.item} close={()=>{setVariants(null);focusBlock(variants.id)}} choose={option=>{
+        setVariants(null);applySlash(variants.id,option)
+      }} />}
       {move && <div ref={moveControl} tabIndex={0} autoFocus className="block-move-picker" onKeyDown={e=>{
         if(e.key==='Escape'){e.preventDefault();setMove(null);return}
         if(!destination)return
@@ -697,7 +748,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
           <Menu onClose={() => setInsertMenu(null)} items={groupedBlockItems(browseBlocks && !insertQuery.trim() ? catalog : slashMatches(insertQuery), item => {
               const tail = current().at(-1)
               const id = tail?.type === 'p' && !tail.text ? tail.id : insertAfter(tail?.id ?? '')
-              applySlash(id, item)
+              applySlash(id, item, insertQuery)
             })} />
           {insertQuery.trim() && !slashMatches(insertQuery).length && <p className="pad small muted">No matching blocks</p>}
           {!compatibleOnly && <div className="block-catalog-templates"><Button small kind="ghost" icon="copy" onClick={()=>{
@@ -731,16 +782,16 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
           case 'toc': content = <TocBlock pageId={pageId} />; break
           case 'bookmark': content = <BookmarkBlock block={b} locked={locked} set={set} />; break
           case 'image': content = <ImageBlock block={b} locked={locked} set={set} />; break
-          case 'studio': content = <CreativeStudio block={b} locked={locked} set={set}/>; break
+          case 'studio': case 'mood-board': content = <CreativeStudio block={b} locked={locked} set={set}/>; break
           case 'connection': content = <InlineConnection block={b} locked={locked} patch={set} />; break
           case 'panel': content = <InlinePanel block={b} pageId={pageId} locked={locked} patch={set} />; break
-          case 'widget': content = <EmbeddedWidget block={b} locked={locked} select={source => set(x => { x.widgetSource = source })} />; break
+          case 'widget': content = <EmbeddedWidget block={b} pageId={pageId} locked={locked} select={source => set(x => { x.widgetSource = source })} />; break
           case 'embed': content = <EmbedBlock block={b} locked={locked} set={set} />; break
           case 'equation': content = <EquationBlock block={b} locked={locked} set={set} />; break
           case 'button': content = <ButtonBlock block={b} locked={locked} set={set} addTodos={(lines) => { let after = b.id; for (const t of lines) after = insertAfter(after, { type: 'todo', text: t, indent: b.indent }) }} />; break
           case 'link': content = <LinkBlock block={b} pageId={pageId} locked={locked} set={set} />; break
           case 'synced': content = <SyncedBlock block={b} locked={locked} />; break
-          case 'tabs': content = <TabsBlock block={b} pageId={pageId} locked={locked} set={set} />; break
+          case 'tabs': content = <TabsBlock block={b} pageId={pageId} locked={locked} compatibleOnly={compatibleOnly} set={set} />; break
           case 'tool': content = <InlineTool block={b} pageId={pageId} locked={locked} onPick={ref => set(x => { x.ref = ref })} />; break
           case 'database': content = <InlineDatabase block={b} pageId={pageId} locked={locked} set={set} />; break
           case 'columns':
@@ -847,6 +898,12 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
         )
         }} />
       })}
+      {!locked && !col && <div className="block-add-actions">
+        <Button small kind="ghost" icon="plus" onClick={event=>{
+          const anchor=event.currentTarget.getBoundingClientRect()
+          openBlockPicker(anchor.left,anchor.bottom)
+        }}>Add block</Button>
+      </div>}
       {!locked && <div className="blocks-tail" role="button" tabIndex={0} aria-label="Insert a block"
         onContextMenu={e => {
           e.preventDefault(); e.stopPropagation()
@@ -867,7 +924,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
           <div className="slash-menu" ref={slashMenu}>
             <Menu
               onClose={() => setSlash(null)}
-              items={groupedBlockItems(slashMatches(slash.q), item => applySlash(slash.id, item))}
+              items={groupedBlockItems(slashMatches(slash.q), item => applySlash(slash.id, item,slash.q))}
             />
           </div>
         </Popover>
@@ -905,7 +962,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
                 <div className="turn-into">
                   <div className="color-label">Turn into</div>
                   <div className="turn-grid">
-                    {SLASH.filter((s) => TEXT_TYPES.has(s.type)).map((s) => (
+                    {SLASH.flatMap(s=>s.choices??[s]).filter((s) => TEXT_TYPES.has(s.type)).map((s) => (
                       <button key={s.label} className={`turn-btn ${s.type === b.type ? 'active' : ''}`} title={s.label} onClick={() => { [...ts].forEach((t) => changeType(t, s.type)); setHandleMenu(null) }}>
                         <Icon name={s.icon} size={15} />
                       </button>
@@ -994,7 +1051,7 @@ function InlineDatabase({ block, pageId, locked, set }: { block: Block; pageId: 
 }
 
 /** Notion-style tabs: each tab holds its own blocks. Double-click a tab to rename it, right-click for more. */
-function TabsBlock({ block, pageId, locked, set }: { block: Block; pageId: string; locked?: boolean; set: (fn: (b: Block) => void, key?: string) => void }): JSX.Element {
+function TabsBlock({ block, pageId, locked, compatibleOnly, set }: { block: Block; pageId: string; locked?: boolean; compatibleOnly?: boolean; set: (fn: (b: Block) => void, key?: string) => void }): JSX.Element {
   const [active, setActive] = useState(0)
   useLayoutEffect(() => {
     const reveal = (event: Event): void => {
@@ -1068,7 +1125,7 @@ function TabsBlock({ block, pageId, locked, set }: { block: Block; pageId: strin
         )}
       </div>
       <div className="tabs-body">
-        <BlockEditor key={at} pageId={pageId} locked={locked} col={{ block: block.id, index: at }} />
+        <BlockEditor key={at} pageId={pageId} locked={locked} compatibleOnly={compatibleOnly} col={{ block: block.id, index: at }} />
       </div>
       {menu && (
         <Popover anchor={menu} onClose={() => setMenu(null)} width={200}>

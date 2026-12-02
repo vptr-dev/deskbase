@@ -8,6 +8,8 @@ import { BrowserWindow, Menu, type MenuItemConstructorOptions, screen, shell, ty
 export type DeskMaterial = 'glass' | 'blur' | 'acrylic' | 'tint' | 'clear'
 export type DeskLayer = 'desktop' | 'normal' | 'top'
 export interface DeskSpec {
+  minWidth?: number
+  minHeight?: number
   id: string
   x: number
   y: number
@@ -452,6 +454,10 @@ export function deskDrag(id: string, phase: 'start' | 'move', sx: number, sy: nu
     ? { ...d.start, x: d.start.x + dx, y: d.start.y + dy }
     : { ...d.start, width: Math.max(MIN_W, d.start.width + dx), height: Math.max(MIN_H, d.start.height + dy) }
   if (!free) r = snap(id, r, d.mode, grid, d.mates.map((m) => m.e.spec.id))
+  if (d.mode === 'resize') {
+    r.width = Math.max(e.spec.minWidth ?? MIN_W, r.width)
+    r.height = Math.max(e.spec.minHeight ?? MIN_H, r.height)
+  }
   e.win.setBounds(r)
   if (d.mode === 'resize') applyShape(e)
   for (const m of d.mates) if (!m.e.win.isDestroyed()) m.e.win.setBounds({ ...m.start, x: m.start.x + r.x - d.start.x, y: m.start.y + r.y - d.start.y })

@@ -8,7 +8,7 @@ export type ListFieldKind = keyof typeof listFieldKinds
 export type ListValue = string | number | boolean | string[]
 export type ListField = { id: string; name: string; kind: ListFieldKind; options?: string[]; category?: string; legacyName?: string }
 export type ListCategory = { id: string; name: string; description?: string }
-export type ListOptions = { statuses: string[]; fields: ListField[]; categories: ListCategory[]; description: string; progress: boolean; groupBy: string }
+export type ListOptions = { statuses: string[]; fields: ListField[]; categories: ListCategory[]; description: string; progress: boolean; groupBy: string; layout: 'list' | 'checklist' }
 
 export const listLines = (text: string): string[] => [...new Set(text.split('\n').map(line => line.trim()).filter(Boolean))]
 const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string' && !!entry.trim()) : []
@@ -31,6 +31,7 @@ export function listOptions(page: Page): ListOptions {
     fields, categories, statuses: strings(settings?.statuses),
     groupBy: typeof settings?.groupBy === 'string' ? settings.groupBy : 'category',
     description: typeof settings?.description === 'string' ? settings.description : '',
+    layout: settings?.layout === 'checklist' ? 'checklist' : 'list',
     progress: typeof settings?.progress === 'boolean' ? settings.progress : page.type === 'reading' || (page.entries ?? []).some(row => row.target > 1 || row.done > 0 || row.unit)
   }
 }

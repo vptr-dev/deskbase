@@ -4,7 +4,7 @@ import type { AppData, Block, Widget, DeskWidget } from '../types'
 import { act, getData, openPage } from '../store'
 import { newPage } from './defaults'
 import { api } from './api'
-import { isMoodBoard } from '../../../shared/mood-board'
+import { boardTitle, isMoodBoard } from '../../../shared/mood-board'
 
 export type { WidgetSource } from '../../../shared/page-panel-sources'
 
@@ -24,7 +24,7 @@ export function linkedPanel(d: AppData, source: WidgetSource): Pick<Widget, 'id'
   if (!source.block) return sourceWidget(d, source)
   if (!page || page.deletedAt) return
   const block = panelBlock(page.blocks, source.id)
-  if (block && isMoodBoard(block)) return {id:block.id,type:'mood-board',title:block.text.trim()||'Mood board',config:{pageId:page.id,blockId:block.id}}
+  if (block && isMoodBoard(block)) return {id:block.id,type:'mood-board',title:boardTitle(block),config:{pageId:page.id,blockId:block.id}}
   if (block?.panelType) return { id: block.id, type: block.panelType, title: block.text || undefined, config: block.panelConfig ?? {} }
 }
 
@@ -52,11 +52,23 @@ export const panelSourceKey = (source: WidgetSource): string => JSON.stringify([
 
 type NamedPanelView = Pick<Widget,'id'|'type'|'config'|'title'>
 
+function pagePath(pages: AppData['pages'], pageId: string): string {
+  const labels: string[] = []
+  const seen = new Set<string>()
+  let page: AppData['pages'][string] | undefined = pages[pageId]
+  while (page && !seen.has(page.id)) {
+    seen.add(page.id)
+    labels.unshift(page.title || 'Untitled page')
+    page = page.parentId ? pages[page.parentId] : undefined
+  }
+  return labels.join(' / ')
+}
+
 export function namedPagePanels(pages: AppData['pages'], titleOf: (panel: NamedPanelView) => string): NamedPanel[] {
   const choices: NamedPanel[] = []
   for (const page of Object.values(pages)) {
     if (page.deletedAt || page.template || page.rowOf) continue
-    const pageName=page.title || 'Untitled page'
+    const pageName=pagePath(pages, page.id)
     const add = (source: WidgetSource, panel: NamedPanelView): void => {
       choices.push({ source, name:titleOf(panel),pageName,type:panel.type,key:panelSourceKey(source) })
     }
@@ -66,13 +78,13 @@ export function namedPagePanels(pages: AppData['pages'], titleOf: (panel: NamedP
     const blocks = (items: Block[]): void => {
       for(const block of items){
         if(block.type==='panel' && block.panelType) add({page:page.id,id:block.id,block:true}, { id:block.id, type:block.panelType, title:block.text || undefined, config:block.panelConfig ?? {} })
-        if(isMoodBoard(block)) add({page:page.id,id:block.id,block:true},{id:block.id,type:'mood-board',title:block.text.trim()||'Mood board',config:{pageId:page.id,blockId:block.id}})
+        if(isMoodBoard(block)) add({page:page.id,id:block.id,block:true},{id:block.id,type:'mood-board',title:boardTitle(block),config:{pageId:page.id,blockId:block.id}})
         for(const children of block.cols ?? []) blocks(children)
       }
     }
     blocks(page.blocks)
   }
-  return choices.sort((a,b)=>a.name.localeCompare(b.name) || a.pageName.localeCompare(b.pageName))
+  return choices.sort((a,b)=>a.pageName.localeCompare(b.pageName) || a.name.localeCompare(b.name))
 }
 
 export function openPanelSource(source: WidgetSource, fromDesktop = false): void {
@@ -86,7 +98,16 @@ export function openPanelSource(source: WidgetSource, fromDesktop = false): void
   let remaining=12
   const reveal = (): void => {
     const node=document.querySelector<HTMLElement>(`[data-${source.block?'block':'panel-id'}="${CSS.escape(source.id)}"]`)
-    if (node) { node.scrollIntoView({block:'center'});node.animate([{outline:'2px solid var(--accent-ink)'},{outline:'2px solid transparent'}],{duration:1100});return }
+    if (node) {
+      for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+        if (parent instanceof HTMLDetailsElement) parent.open = true
+      }
+      node.scrollIntoView({block:'center'})
+      if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        node.animate([{outline:'2px solid var(--accent-ink)'},{outline:'2px solid transparent'}],{duration:1100})
+      }
+      return
+    }
     if (source.block) window.dispatchEvent(new CustomEvent('desk:reveal-block',{detail:source.id}))
     if (remaining-- > 0) requestAnimationFrame(reveal)
   }

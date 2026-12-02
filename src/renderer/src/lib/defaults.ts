@@ -10,12 +10,13 @@ import { boardKey } from '../../../shared/trello'
 import { normalizeRepeat, validDay } from './recurrence'
 import { normalizeGoalQuantity } from './goalQuantity'
 import { normalizeBrightnessConfig } from '../../../shared/brightness'
-import { boardSettings, isMoodBoard } from '../../../shared/mood-board'
+import { normalizePanelModes } from '../../../shared/panel-families'
+import { boardOptions, boardStrings, isMoodBoard } from '../../../shared/mood-board'
 import { normalizeFasting, spanDuration, streakUnits, validTime } from './timeTracking'
 import { uid } from './util'
 
 /** Matches CURRENT_SCHEMA in src/main/migrations.ts (saving stamps that value anyway). */
-export const SCHEMA = 44
+export const SCHEMA = 46
 
 export const PAGE_TYPES: { type: PageType; name: string; icon: string; desc: string }[] = [
   { type: 'doc', name: 'Page', icon: 'file-text', desc: 'Notes and documents' },
@@ -263,12 +264,18 @@ function normBlocks(list: any[]): Block[] {
   return list.filter((b) => b && typeof b === 'object').map((b) => {
     const out: Block = { ...b, id: typeof b.id === 'string' && b.id ? b.id : uid(), type: typeof b.type === 'string' ? b.type : 'p', text: typeof b.text === 'string' ? b.text : '' }
     if (out.iconColor !== undefined && !optionalColor(out.iconColor)) delete out.iconColor
-    if (out.type === 'studio') out.entries = Array.isArray(b.entries) ? b.entries.filter((item:any)=>item && typeof item.id==='string').map((item:any)=>({...item,title:typeof item.title==='string'?item.title:'',notes:typeof item.notes==='string'?item.notes:''})) : []
-    if (isMoodBoard(out) && out.moodBoard) out.moodBoard=boardSettings(out.moodBoard)
+    if (out.type === 'studio' || out.type === 'mood-board') out.entries = Array.isArray(b.entries) ? b.entries.filter((item:any)=>item && typeof item.id==='string').map((item:any)=>({...item,title:typeof item.title==='string'?item.title:'',notes:typeof item.notes==='string'?item.notes:''})) : []
+    if (isMoodBoard(out)) {
+      out.moodBoard=boardOptions(out)
+      out.boardStrings=boardStrings(out.boardStrings,out.entries??[])
+      out.type='mood-board'
+    }
     if (out.type === 'tool' && typeof out.ref !== 'string') delete out.ref
     if (out.type === 'connection' && typeof out.connectionId !== 'string') delete out.connectionId
     if (out.type === 'panel' && typeof out.panelType !== 'string') delete out.panelType
     if ((out.type === 'connection' || out.type === 'panel') && out.panelConfig !== undefined) out.panelConfig = obj(out.panelConfig)
+    if (out.type==='panel' && out.panelType && out.panelConfig) normalizePanelModes(out.panelType,out.panelConfig)
+    if (out.linkedTaskId !== undefined && (out.type!=='todo' || typeof out.linkedTaskId!=='string' || !out.linkedTaskId)) delete out.linkedTaskId
     if (out.type === 'widget' && (!out.widgetSource || typeof out.widgetSource.id !== 'string' || (out.widgetSource.page !== null && typeof out.widgetSource.page !== 'string'))) delete out.widgetSource
     if (out.type === 'columns' || out.type === 'tabs') {
       const min = out.type === 'columns' ? 2 : 1
@@ -549,7 +556,9 @@ export function normalize(raw: any): AppData {
       if (key) p.trelloBoard = key
       else delete p.trelloBoard
     }
-    if (p.type === 'dashboard') p.widgets = Array.isArray(p.widgets) ? p.widgets.filter((w) => w && w.id && w.type).map((w) => ({ ...w, config: obj(w.config), style: normalizeStyle(w.style, true) })) : []
+    if (p.type === 'dashboard') p.widgets = Array.isArray(p.widgets) ? p.widgets.filter((w) => w && w.id && w.type).map((w) => ({
+      ...w, config: normalizePanelModes(w.type,obj(w.config)), style: normalizeStyle(w.style,true)
+    })) : []
     if (p.source && (p.source.kind !== 'notion' || typeof p.source.id !== 'string')) p.source = null
     if (p.rowOf) p.props = obj(p.props)
   }
@@ -812,8 +821,11 @@ function normalizeLauncher(config: Record<string, any>, game: boolean): void {
 }
 
 function normalizeDesktopConfig(raw: unknown, type: string): Record<string, any> {
-  const config = { ...obj(raw) }
+  const config = normalizePanelModes(type as import('../types').WidgetType,{ ...obj(raw) })
   if (isDesktopLauncher(type)) normalizeLauncher(config, type === 'game-launcher')
+  for (const [mode,view] of Object.entries(config.panelModes ?? {})) {
+    if (isDesktopLauncher(mode)) normalizeLauncher(view as Record<string,any>,mode==='game-launcher')
+  }
   if (type === 'brightness') normalizeBrightnessConfig(config)
   if (!config.deskLink) return config
   const link = obj(config.deskLink)

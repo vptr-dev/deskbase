@@ -7,7 +7,9 @@ import { linkedPanel, editLinkedPanel, namedPagePanels, openPanelSource, panelSo
 import { confirmAction } from '../lib/confirmation'
 import { scheduledSwitch, switchRules, WEEKDAYS } from '../lib/workspaceSchedule'
 import type { WorkspaceSwitchRule } from '../types'
-import { MIN_PANEL_WIDTH, MIN_PANEL_HEIGHT } from '../../../shared/panelBounds'
+import { groupPanelChoices, panelFamily } from '../../../shared/panel-families'
+import { desktopPanelMinimum } from '../lib/desktop'
+import { PanelSourcePicker } from '../components/PanelSourcePicker'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { PanelTemplates } from '../components/PanelTemplates'
 import { act, getData, useData } from '../store'
@@ -71,6 +73,7 @@ function ScreenMap({ widgets, displays, selected, onSelect, readOnly, canArrange
     e.stopPropagation()
     onSelect(w.id)
     const start = rectOf(w, displays)
+    const [minWidth,minHeight] = desktopPanelMinimum(w,data)
     const sx = e.clientX
     const sy = e.clientY
     const el = e.currentTarget as HTMLElement
@@ -81,7 +84,7 @@ function ScreenMap({ widgets, displays, selected, onSelect, readOnly, canArrange
       const dy = Math.round((ev.clientY - sy) / k / 8) * 8
       patchDesk(w.id, (x) => {
         if (mode === 'move') { x.x = start.x + dx; x.y = start.y + dy; x.w = start.width; x.h = start.height }
-        else { x.x = start.x; x.y = start.y; x.w = Math.max(MIN_PANEL_WIDTH, start.width + dx); x.h = Math.max(MIN_PANEL_HEIGHT, start.height + dy) }
+        else { x.x = start.x; x.y = start.y; x.w = Math.max(minWidth, start.width + dx); x.h = Math.max(minHeight, start.height + dy) }
       }, 'deskmap:' + w.id)
     }
     const up = (): void => {
@@ -106,11 +109,12 @@ function ScreenMap({ widgets, displays, selected, onSelect, readOnly, canArrange
     const dx=e.key==='ArrowLeft'?-distance:e.key==='ArrowRight'?distance:0
     const dy=e.key==='ArrowUp'?-distance:e.key==='ArrowDown'?distance:0
     const fit=(n:number,min:number,max:number)=>Math.max(min,Math.min(max,n))
+    const [minWidth,minHeight] = desktopPanelMinimum(w,data)
     patchDesk(w.id,panel=>{
       const r=rectOf(panel,displays)
       if(e.shiftKey){
-        if(dx)panel.w=fit(r.width+dx,MIN_PANEL_WIDTH,box.x+box.width-r.x)
-        if(dy)panel.h=fit(r.height+dy,MIN_PANEL_HEIGHT,box.y+box.height-r.y)
+        if(dx)panel.w=fit(r.width+dx,minWidth,box.x+box.width-r.x)
+        if(dy)panel.h=fit(r.height+dy,minHeight,box.y+box.height-r.y)
       }else{
         if(dx)panel.x=fit(r.x+dx,box.x,box.x+box.width-r.width)
         if(dy)panel.y=fit(r.y+dy,box.y,box.y+box.height-r.height)
@@ -202,12 +206,11 @@ function ContentFields({ w, patch }: { w: DeskWidget; patch: Patch }): JSX.Eleme
       </label>)}</div>
     </Field>}
     {link ? <Field label="Source panel" sub={source ? owner?.title : 'Source unavailable'}>
-      <SourceSelect label="Source panel" value={panelSourceKey(link)} options={choices.map(choice=>({value:choice.key,label:choice.name,detail:choice.pageName}))}
-        onChange={value=>{const choice=choices.find(item=>item.key===value);if(choice)patch(widget=>{
-          widget.type=choice.type; widget.config.deskLink=choice.source; delete widget.title
-        })}}/>
+      <PanelSourcePicker source={link} options={choices} choose={choice=>patch(widget=>{
+        widget.type=choice.type; widget.config.deskLink=choice.source; delete widget.title
+      })}/>
       {source && owner && !owner.deletedAt && <Button small onClick={() => openPanelSource(link)}>Open panel in app</Button>}
-    </Field> : <WidgetConfigFields w={w} set={(k, v) => patch((x) => { x.config[k] = v }, 'dcfg:' + w.id + k)} patch={(fn) => patch(fn as (x: DeskWidget) => void)} />}
+    </Field> : <WidgetConfigFields desktop w={w} set={(k, v) => patch((x) => { x.config[k] = v }, 'dcfg:' + w.id + k)} patch={(fn) => patch(fn as (x: DeskWidget) => void)} />}
   </>
 }
 
@@ -380,10 +383,11 @@ function WorkspaceOptions({ displays }: { displays: DisplayInfo[] }) {
 
 function PlaceFields({ w, displays }: { w: DeskWidget; displays: DisplayInfo[] }): JSX.Element {
   const r = rectOf(w, displays)
+  const [minWidth,minHeight]=desktopPanelMinimum(w)
   const set = (k: string, v: any): void => patchDesk(w.id, (x) => { x.config[k] = v }, 'dcfg:' + w.id + k)
   const num = (k: 'x' | 'y' | 'w' | 'h', v: number): void => patchDesk(w.id, (x) => {
     if (x.w <= 0 || x.h <= 0) { x.x = r.x; x.y = r.y; x.w = r.width; x.h = r.height }
-    x[k] = k === 'w' ? Math.max(MIN_PANEL_WIDTH, v) : k === 'h' ? Math.max(MIN_PANEL_HEIGHT, v) : v
+    x[k] = k === 'w' ? Math.max(minWidth, v) : k === 'h' ? Math.max(minHeight, v) : v
   }, 'dnum:' + w.id + k)
   return (
     <div className="form-grid">
@@ -513,6 +517,7 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
   const [q, setQ] = useState('')
   const data=useData(d=>d)
   const [cat, setCat] = useState<Cat>('Page panels')
+  const [familyKey,setFamilyKey]=useState('')
   const [scale, setScale] = useState(1)
   const [screen, setScreen] = useState<number | undefined>(undefined)
   const [tab, setTab] = useState<'content' | 'style'>('content')
@@ -521,12 +526,15 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
   const [addingSet, setAddingSet] = useState(false)
   const patch: Patch = (fn) => setDraft((d) => { const c: DeskWidget = JSON.parse(JSON.stringify(d)); fn(c); return c })
   const term = q.trim().toLowerCase()
-  const available = WIDGETS.filter(w => isStandaloneDesktopPanel(w.type) && (w.name + ' ' + w.desc).toLowerCase().includes(term))
+  const available = WIDGETS.filter(w => isStandaloneDesktopPanel(w.type) &&
+    (w.name + ' ' + w.desc + ' ' + (panelFamily(w.type,true)?.name ?? '')).toLowerCase().includes(term))
   const categoryOf = (w: (typeof WIDGETS)[number]): Cat =>
-    isSystemPanel(w.type) ? 'System controls' : isDesktopLauncher(w.type) || w.type === 'launcher' ? 'Launchers' : 'Utilities'
+    isSystemPanel(w.type) || w.type==='network' ? 'System controls' : isDesktopLauncher(w.type) || w.type === 'launcher' ? 'Launchers' : 'Utilities'
   const sourceItems=useMemo(()=>namedPagePanels(data.pages,panel=>widgetTitle(panel,data)?.trim() || widgetDef(panel.type).name),[data])
   const sources=sourceItems.filter(item=>(item.name+' '+item.pageName+' '+widgetDef(item.type).name).toLowerCase().includes(term))
   const list = available.filter(w => categoryOf(w) === cat)
+  const groups=groupPanelChoices(list,true)
+  const family=groups.find(group=>group.key===familyKey)
   const link = draft.config.deskLink as WidgetSource | undefined
   const selectedSource = link && sourceItems.find(item=>item.key===panelSourceKey(link))
   const showDraft = cat==='Page panels' ? !!selectedSource : !link && categoryOf(widgetDef(draft.type))===cat
@@ -534,7 +542,12 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
   const pick = (type: WidgetType): void => { setDraft(draftOf(type, scale)); setTab('content') }
   const fromSource = (item: NamedPanel): DeskWidget => ({ ...draftOf(item.type,scale),config:{deskLink:item.source} })
   const pickSource=(item:NamedPanel):void=>{setDraft(fromSource(item));setTab('content')}
-  const resize = (k: number): void => { setScale(k); const [w, h] = panelSize(draft.type); patch((x) => { x.w = Math.round(w * k); x.h = Math.round(h * k) }) }
+  const resize = (k: number): void => {
+    setScale(k)
+    const [w,h]=panelSize(draft.type)
+    const [minWidth,minHeight]=desktopPanelMinimum(draft,data)
+    patch(x=>{x.w=Math.max(minWidth,Math.round(w*k));x.h=Math.max(minHeight,Math.round(h*k))})
+  }
   const add = async (d: DeskWidget, close: boolean): Promise<void> => {
     if (d.config.deskLink && !linkedPanel(getData(),d.config.deskLink)) return
     const { id: _id, x: _x, y: _y, createdAt: _c, space: _s, ...init } = d
@@ -547,11 +560,11 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
     <Modal onClose={onClose} width={1080} className="add-panel" title="Add a panel">
       <div className="add-panel-layout">
         <nav className="add-panel-cats">
-          <div className="add-panel-search"><Icon name="search" size={14} /><input autoFocus className="input-bare" placeholder="Search panels" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+          <div className="add-panel-search"><Icon name="search" size={14} /><input autoFocus className="input-bare" placeholder="Search panels" value={q} onChange={e=>{setQ(e.target.value);setFamilyKey('')}} /></div>
           {CATS.map((c) => (
-            <button key={c.id} className={cat === c.id ? 'active' : ''} onClick={() => setCat(c.id)}>
+            <button key={c.id} className={cat === c.id ? 'active' : ''} onClick={()=>{setCat(c.id);setFamilyKey('')}}>
               <Icon name={c.icon} size={14} /><span className="grow">{c.id}</span>
-              <span className="muted small">{c.id === 'Sets' ? DESK_SETS.length : c.id==='Page panels' ? sources.length : available.filter(w => categoryOf(w) === c.id).length}</span>
+              <span className="muted small">{c.id === 'Sets' ? DESK_SETS.length : c.id==='Page panels' ? sources.length : groupPanelChoices(available.filter(w=>categoryOf(w)===c.id),true).length}</span>
             </button>
           ))}
         </nav>
@@ -566,17 +579,27 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
               <span className="strong">{set.name}</span>
               <span className="muted small">{set.description}</span>
             </button>
-          )) : cat==='Page panels' ? sources.map(item=><button type="button" key={item.key} className={`widget-pick glass ${selectedSource?.key===item.key ? 'active' : ''}`}
-            onClick={()=>pickSource(item)} onDoubleClick={()=>void add(fromSource(item),true)}>
-            <span className="widget-pick-icon"><Icon name={widgetDef(item.type).icon} size={18}/></span>
-            <span className="strong">{item.name}</span><span className="muted small">{item.pageName} · {widgetDef(item.type).name}</span>
-          </button>) : list.map((w) => (
+          )) : cat==='Page panels' ? <div className="desktop-source-choice">
+            <PanelSourcePicker source={link} options={sources} choose={pickSource}/>
+            {selectedSource && <span className="muted small">{selectedSource.pageName}</span>}
+          </div> : family ? <>
+            <Button small kind="ghost" icon="left" onClick={()=>setFamilyKey('')}>{cat}</Button>
+            {family.items.map((w) => (
             <button key={w.type} className={`widget-pick glass ${!link && draft.type === w.type ? 'active' : ''}`} onClick={() => pick(w.type)} onDoubleClick={() => { void add(draftOf(w.type, scale), true) }}>
               <span className="widget-pick-icon"><Icon name={w.icon} size={18} /></span>
               <span className="strong">{w.name}</span>
               <span className="muted small">{w.desc}</span>
             </button>
-          ))}
+            ))}</> : groups.map(group=>{
+              const item=group.items[0]
+              const multiple=group.items.length>1
+              return <button type="button" key={group.key} className={'widget-pick glass'+(!link && group.items.some(w=>w.type===draft.type)?' active':'')}
+                onClick={()=>multiple?setFamilyKey(group.key):pick(item.type)}
+                onDoubleClick={()=>{if(!multiple)void add(draftOf(item.type,scale),true)}}>
+                <span className="widget-pick-icon"><Icon name={item.icon} size={18}/></span>
+                <span className="strong">{multiple?group.name:item.name}</span><span className="muted small">{multiple?group.desc:item.desc}</span>
+              </button>
+          })}
           {cat==='Page panels' && !sources.length && <div className="muted small add-panel-none">{term?'No panels match your search.':'Add a panel to a page to link it here.'}</div>}
           {cat !== 'Sets' && cat!=='Page panels' && !list.length && <div className="muted small add-panel-none">No panels match your search.</div>}
         </div>

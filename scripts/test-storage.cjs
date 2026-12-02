@@ -9,7 +9,7 @@ async function test() {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'deskbase-storage-'))
   try {
     const built = await esbuild.build({
-      stdin: { contents: "export * from './src/main/storage'; export * from './src/main/vault'; export * from './src/main/history'; export * from './src/renderer/src/lib/workflowBlocks'", resolveDir: process.cwd() },
+      stdin: { contents: "export * from './src/main/storage'; export * from './src/main/vault'; export * from './src/main/history'; export { CURRENT_SCHEMA } from './src/main/migrations'; export * from './src/renderer/src/lib/workflowBlocks'", resolveDir: process.cwd() },
       write: false, bundle: true, platform: 'node', format: 'cjs', external: ['electron']
     })
     function restart() {
@@ -89,7 +89,7 @@ async function test() {
     }))
     const [note, clock] = linked.desktop.widgets
     const source = linked.pages[note.config.deskLink.page].widgets.find(panel => panel.id === note.config.deskLink.id)
-    assert.equal(linked.schema, 44)
+    assert.equal(linked.schema, store.CURRENT_SCHEMA)
     assert.equal(source.title, 'Desktop notes')
     assert.equal(source.config.text, 'Keep this')
     assert.equal(note.config.pinnedEverywhere, true)

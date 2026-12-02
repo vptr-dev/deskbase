@@ -4,7 +4,8 @@ import { selectRoutineItem } from '../lib/routines'
 import { useId, useState } from 'react'
 import { parseCsv } from '../../../shared/markdown'
 import type { Block, ListEntry, Page } from '../types'
-import { toast, updatePage } from '../store'
+import { toast, updatePage, useData } from '../store'
+import { makeChecklistTask, openChecklistTask } from '../lib/checklistTasks'
 import { api } from '../lib/api'
 import { today, uid } from '../lib/util'
 import { Button, Checkbox, MenuButton, Modal, PreferenceGroup, SourceSelect } from './ui'
@@ -24,6 +25,7 @@ function CollectionSettings({page,close}:{page:Page;close:()=>void}) {
   const [description,setDescription]=useState(prior.description)
   const [progress,setProgress]=useState(prior.progress)
   const [groupBy,setGroupBy]=useState(prior.groupBy)
+  const [layout,setLayout]=useState(prior.layout)
   const updateField=(id:string,patch:Partial<ListField>):void=>setFields(items=>items.map(field=>field.id===id?{...field,...patch}:field))
   const updateCategory=(id:string,patch:Partial<ListCategory>):void=>setCategories(items=>items.map(category=>category.id===id?{...category,...patch}:category))
   const names=categories.map(category=>normalized(category.name))
@@ -35,7 +37,7 @@ function CollectionSettings({page,close}:{page:Page;close:()=>void}) {
     const nextFields=fields.map(field=>({...field,name:field.name.trim()}))
     const changes=new Map([...originalCategories].map(([id,name])=>[name,nextCategories.find(category=>category.id===id)?.name ?? 'Unsorted']))
     updatePage(page.id,p=>{
-      const settings:ListOptions={categories:nextCategories,fields:nextFields,description,progress,statuses:listLines(statuses),groupBy:nextFields.some(field=>field.id===groupBy) || ['category','status','none'].includes(groupBy) ? groupBy : 'category'}
+      const settings:ListOptions={categories:nextCategories,fields:nextFields,description,progress,layout,statuses:listLines(statuses),groupBy:nextFields.some(field=>field.id===groupBy) || ['category','status','none'].includes(groupBy) ? groupBy : 'category'}
       p.view={...p.view,collection:settings}
       for (const row of [...p.entries ?? [],...p.removedEntries ?? []]) {
         if (row.category && changes.has(row.category)) row.category=changes.get(row.category)
@@ -45,7 +47,10 @@ function CollectionSettings({page,close}:{page:Page;close:()=>void}) {
   }
   return <Modal title="Customize list" width={700} onClose={close}><div className="modal-body doc-tool-dialog custom-list-settings">
     <label>Description<textarea className="input" value={description} onChange={event=>setDescription(event.target.value)}/></label>
-    <label><input type="checkbox" checked={progress} onChange={event=>setProgress(event.target.checked)}/> Track completion and progress</label>
+    <label>Display<select className="input" value={layout} onChange={event=>setLayout(event.target.value==='checklist'?'checklist':'list')}>
+      <option value="list">List</option><option value="checklist">Checklist</option>
+    </select></label>
+    <label><input type="checkbox" checked={progress} onChange={event=>setProgress(event.target.checked)}/> Show progress amounts</label>
     <label>Group by<select className="input" value={groupBy} onChange={event=>setGroupBy(event.target.value)}>
       <option value="category">Category</option><option value="status">Status</option><option value="none">None</option>
       {fields.map(field=><option key={field.id} value={field.id}>{field.name}</option>)}
@@ -117,23 +122,44 @@ function CollectionCsv({page,close}:{page:Page;close:()=>void}) {
   </div></Modal>
 }
 
-const entryBlockTypes = { p: 'Text', todo: 'To-do', h3: 'Heading', bullet: 'Bullet', quote: 'Quote', divider: 'Divider' } as const
+const entryBlockTypes = { p: 'Text', todo: 'To-do', callout: 'Note', bookmark: 'Web link', h3: 'Heading', bullet: 'Bullet', quote: 'Quote', divider: 'Divider' } as const
 type EntryBlockType = keyof typeof entryBlockTypes
 
-function EntryBlocks({row,editing,update}:{row:ListEntry;editing:boolean;update:(recipe:(blocks:Block[])=>void)=>void}): JSX.Element {
+function EntryBlocks({pageId,row,editing,update}:{pageId:string;row:ListEntry;editing:boolean;update:(recipe:(blocks:Block[])=>void)=>void}): JSX.Element {
   const blocks=row.blocks ?? []
+  const tasks=useData(d=>d.tasks)
+  const patchBlock=(id:string,patch:Partial<Block>)=>update(items=>{
+    const found=items.find(item=>item.id===id)
+    if(found)Object.assign(found,patch)
+  })
   return <div className="list-entry-blocks">
-    {blocks.map(block=><div className="list-entry-block" key={block.id}>
-      {block.type==='todo' && <Checkbox checked={!!block.checked} onChange={checked=>update(items=>{
-        const found=items.find(item=>item.id===block.id);if(found)found.checked=checked
-      })}/>}
-      {block.type==='divider' ? <hr/> : editing ? <textarea rows={1} className="input list-block-input" aria-label={entryBlockTypes[block.type as EntryBlockType] ?? 'Block'} value={block.text} onChange={event=>update(items=>{
-        const found=items.find(item=>item.id===block.id);if(found)found.text=event.target.value
-      })}/> : <span className={'list-block-'+block.type}>{block.type==='bullet' && '• '}<Marks text={block.text}/></span>}
-      {editing && <Button small kind="ghost" icon="x" title="Remove block" onClick={()=>update(items=>{
-        const at=items.findIndex(item=>item.id===block.id);if(at>=0)items.splice(at,1)
-      })}/>}
-    </div>)}
+    {blocks.map(block=>{
+      const task=block.linkedTaskId ? tasks[block.linkedTaskId] : undefined
+      const web=block.type==='bookmark' && /^https?:\/\//i.test(block.url ?? '') ? block.url : undefined
+      const taskAction=block.type==='todo' && block.text.trim() ? task
+        ? {label:'Open task planner',icon:'pageLink',onClick:()=>openChecklistTask(task.id)}
+        : {label:'Make a task',icon:'square-check-big',onClick:()=>{
+          if (makeChecklistTask(pageId,block.id,row.id)) toast('Added to Task planner',{undo:true})
+        }}
+        : undefined
+      return <div className="list-entry-block" key={block.id}>
+        {block.type==='todo' && <Checkbox checked={!!block.checked} onChange={checked=>patchBlock(block.id,{checked})}/>}
+        {block.type==='divider' ? <hr/> : editing ? <div className="list-block-fields">
+          <textarea rows={1} className="input list-block-input" aria-label={entryBlockTypes[block.type as EntryBlockType] ?? 'Block'}
+            value={block.text} onChange={event=>patchBlock(block.id,{text:event.target.value})}/>
+          {block.type==='bookmark' && <input className="input input-sm" type="url" aria-label="Link address" placeholder="https://" value={block.url ?? ''}
+            onChange={event=>patchBlock(block.id,{url:event.target.value})}/>}
+        </div> : web ? <button className="link list-block-link" onClick={()=>void api.openExternal(web)}>{block.text || web}</button> :
+          <span className={'list-block-'+block.type}>{block.type==='bullet' && '• '}<Marks text={block.text}/></span>}
+        {(editing || taskAction) && <MenuButton title="Entry block actions" icon="ellipsis" items={[
+          ...(taskAction ? [taskAction] : []),
+          ...(editing ? [{label:'Remove block',icon:'x',danger:true,onClick:()=>update(items=>{
+            const at=items.findIndex(item=>item.id===block.id)
+            if(at>=0)items.splice(at,1)
+          })}] : [])
+        ]}/>}
+      </div>
+    })}
     {editing && <MenuButton title="Add entry block" label="Add block" icon="plus" items={Object.entries(entryBlockTypes).map(([type,label])=>({label,onClick:()=>update(items=>items.push({id:uid(),type:type as EntryBlockType,text:''}))}))}/>}
   </div>
 }
@@ -226,6 +252,7 @@ export function Collection({page}:{page:Page}):JSX.Element{
   const [title,setTitle]=useState(''),[category,setCategory]=useState(''),[filter,setFilter]=useState(''),[edit,setEdit]=useState('')
   const [status,setStatus]=useState(''),[time,setTime]=useState('')
   const [selection,select]=useState<string[]>([]),[moveTo,setMoveTo]=useState('')
+  const [selecting,setSelecting]=useState(false)
   function changeSelection(next:string[]):void {
     select(next)
     selectRoutineItem(next.length===1?{pageId:page.id,kind:'list',id:next[0]}:null)
@@ -253,7 +280,7 @@ export function Collection({page}:{page:Page}):JSX.Element{
     const item=createEntry(name,cat)
     updatePage(page.id,p=>{(p.entries??=[]).push(item)});clear()
   }
-  return <section className="list-tracker custom-list" aria-label="Custom list">
+  return <section className="list-tracker custom-list" data-list-layout={options.layout} aria-label="Custom list">
     {options.description.trim() && <p className="list-description">{options.description}</p>}
     <div className="row wrap gap-sm">
       <input className="input input-sm list-search" type="search" placeholder="Search entries" aria-label="Search entries" value={query} onChange={event=>setQuery(event.target.value)}/>
@@ -261,6 +288,7 @@ export function Collection({page}:{page:Page}):JSX.Element{
       {!!statuses.length && <SourceSelect label="Status" value={statuses.includes(status)?status:''} onChange={setStatus} options={[{value:'',label:'All statuses'},...statuses.map(value=>({value,label:value}))]} />}
       <MenuButton title="List options" icon="ellipsis" items={[
         ...(viewing ? [] : [{ label: 'Customize list', icon: 'settings', onClick: () => setModal('fields') }]),
+        ...(rows.length ? [{ label: 'Select entries', checked: selecting, onClick: () => { setSelecting(!selecting);changeSelection([]) } }] : []),
         { label: 'Import CSV', icon: 'upload', onClick: () => setModal('csv') },
         { label: 'Export', icon: 'download', onClick: () => setModal('export') },
         ...[{value:'added',label:'Added order'},{value:'asc',label:'Title A–Z'},{value:'desc',label:'Title Z–A'}].map(item=>({label:item.label,checked:sort===item.value,onClick:()=>setSort(item.value)})),
@@ -289,13 +317,15 @@ export function Collection({page}:{page:Page}):JSX.Element{
       const description=!group && options.groupBy==='category' ? options.categories.find(item=>item.name===name)?.description : undefined
       return <section key={name} className="list-group">{name && <h3>{name}</h3>}{description && <p className="list-description">{description}</p>}{entries.map(row=><div key={row.id} data-widget-item={row.name}>
         <div className="list-entry">
-          <input type="checkbox" aria-label={'Select '+row.name} checked={selection.includes(row.id)} onChange={e=>changeSelection(e.target.checked?[...selection,row.id]:selection.filter(id=>id!==row.id))}/>
-          {options.progress && <Checkbox checked={row.done>=row.target} onChange={checked=>editRow(row.id,{done:checked?row.target:0})}/>}
+          {selecting && <input type="checkbox" aria-label={'Select '+row.name} checked={selection.includes(row.id)} onChange={e=>changeSelection(e.target.checked?[...selection,row.id]:selection.filter(id=>id!==row.id))}/>}
+          {(options.progress || options.layout==='checklist') && <Checkbox checked={row.done>=row.target} onChange={checked=>editRow(row.id,{done:checked?row.target:0})}/>}
           <span className="grow">{row.installment && group ? '#'+row.installment+' · ' : ''}{row.name}{next?.id===row.id && <small> · Up next</small>}{row.status && <small> · {row.status}</small>}{row.lender && <small> · From {row.lender}{row.returnBy?' · due '+row.returnBy:''}</small>}</span>
-          <Button small icon="edit" title={'Edit '+row.name} onClick={()=>{setEdit(row.id);setTitle(row.name);setCategory(row.category || '')}}/>
-          <Button small icon="trash" title={'Remove '+row.name} onClick={()=>{updatePage(page.id,p=>{
+          <MenuButton title={'Actions for '+row.name} icon="ellipsis" items={[
+            {label:'Edit entry',icon:'edit',onClick:()=>{setEdit(row.id);setTitle(row.name);setCategory(row.category || '')}},
+            {label:'Remove entry',icon:'trash',danger:true,onClick:()=>{updatePage(page.id,p=>{
             ;(p.removedEntries ??=[]).push(row);p.entries=p.entries?.filter(r=>r.id!==row.id)
-          });if(edit===row.id)clear();changeSelection(selection.filter(id=>id!==row.id));toast('Entry moved to Recently removed',{undo:true})}}/>
+            });if(edit===row.id)clear();changeSelection(selection.filter(id=>id!==row.id));toast('Entry moved to Recently removed',{undo:true})}}
+          ]}/>
         </div>
         {edit!==row.id && row.description && <p className="list-description entry-description">{row.description}</p>}
         {edit!==row.id && options.progress && row.target>1 && <div className="muted small entry-description">{row.done} / {row.target} {row.unit}</div>}
@@ -304,7 +334,7 @@ export function Collection({page}:{page:Page}):JSX.Element{
         </dl>}
         {row.spoiler && <details><summary>Reveal spoiler</summary>{row.spoiler}</details>}
         {edit===row.id && <EntryDetails key={row.id} row={row} options={options} patch={fields=>editRow(row.id,fields)}/>}
-        {(edit===row.id || !!row.blocks?.length) && <EntryBlocks row={row} editing={edit===row.id && !viewing} update={recipe=>updatePage(page.id,p=>{
+        {(edit===row.id || !!row.blocks?.length) && <EntryBlocks pageId={page.id} row={row} editing={edit===row.id && !viewing} update={recipe=>updatePage(page.id,p=>{
           const item=p.entries?.find(entry=>entry.id===row.id);if(item)recipe(item.blocks??=[])
         })}/>}
       </div>)}</section>

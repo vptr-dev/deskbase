@@ -11,7 +11,7 @@ import { emojiToIcon, isEmoji } from '../shared/emoji-icons'
 import { migratePagePanels } from '../shared/page-panel-sources'
 import type { AppData } from '../renderer/src/types'
 
-export const CURRENT_SCHEMA = 44
+export const CURRENT_SCHEMA = 46
 
 type Raw = Record<string, any>
 
@@ -323,6 +323,12 @@ migrations[42] = d => d
 
 // System controls and expanded mood boards use optional panel and block settings.
 migrations[43] = d => d
+
+// The renderer upgrades legacy board blocks and retains card ids, positions, and images.
+migrations[44] = d => d
+
+// Panel modes and linked checklist tasks use optional fields on existing records.
+migrations[45] = d => d
 
 export function migrate(input: Raw): { data: Raw; from: number; changed: boolean } {
   let data: Raw = input && typeof input === 'object' ? input : {}

@@ -268,16 +268,21 @@ if (!process.versions.electron) {
     await setInput(main, '.block-catalog input', 'game asset register')
     await waitFor('asset database example is absent', () => evaluate(main, `!document.querySelector('.block-catalog [role="menuitem"]')`))
     await setInput(main, '.block-catalog input', 'Meeting brief')
-    await waitFor('meeting brief in block picker', () => evaluate(main, `[...document.querySelectorAll('.block-catalog button')].some(button => button.textContent.includes('Meeting brief'))`))
+    await waitFor('workflow category found by template name', () => evaluate(main, `[...document.querySelectorAll('.block-catalog [role="menuitem"]')].some(button => button.textContent.includes('Workflow'))`))
     await evaluate(main, `document.querySelector('.block-catalog input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`)
-    await waitFor('meeting brief inserted with its settings closed', () => evaluate(main, `!!document.querySelector('.inline-panel.wt-meeting-brief') && !document.querySelector('.inline-panel-settings')`))
-    await evaluate(main, `document.querySelector('.wt-meeting-brief button[aria-label="Panel options"]').click()`)
+    await waitFor('workflow template chooser', () => evaluate(main, `!!document.querySelector('.block-variants input')`))
+    await setInput(main, '.block-variants input', 'Meeting brief')
+    await evaluate(main, `[...document.querySelectorAll('.block-variants button')].find(button => button.innerText.trim() === 'Meeting brief').click()`)
+    await waitFor('meeting brief inserted with its settings closed', () => evaluate(main, `
+      document.querySelector('.inline-panel.wt-custom-tracker .widget-head strong')?.textContent === 'Meeting brief' &&
+      !document.querySelector('.inline-panel-settings')`))
+    await evaluate(main, `document.querySelector('.wt-custom-tracker button[aria-label="Panel options"]').click()`)
     await evaluate(main, `[...document.querySelectorAll('button')].find(button => button.innerText.trim() === 'Panel settings').click()`)
     await waitFor('workflow fields in Panel settings', () => evaluate(main, `!!document.querySelector('.inline-panel-settings .workflow-settings')`))
     await evaluate(main, `[...document.querySelectorAll('.workflow-settings button')].find(button => button.innerText.trim() === 'Add field').click()`)
     await setInput(main, '.workflow-settings input[aria-label="Label for field 5"]', 'Facilitator')
     await evaluate(main, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
-    await waitFor('edited field rendered in the block', () => evaluate(main, `[...document.querySelectorAll('.wt-meeting-brief .workflow-field')].some(field => field.innerText.trim() === 'Facilitator')`))
+    await waitFor('edited field rendered in the block', () => evaluate(main, `[...document.querySelectorAll('.wt-custom-tracker .workflow-field')].some(field => field.innerText.trim() === 'Facilitator')`))
     console.log('A workflow block can be found, inserted, and customized in the page editor.')
 
 
@@ -289,6 +294,18 @@ if (!process.versions.electron) {
     await choose(timer.win, 'Reset timer')
     await waitFor('reset timer', () => evaluate(main, '__desk.getData().desktop.widgets.find(w => w.id === ' + JSON.stringify(timer.id) + ').config.endsAt === null'))
     console.log('Timer reset in desktop View passed.')
+    for (const choice of ['stopwatch','timer']) {
+      await rightClick(timer.win,'.dw')
+      await choose(timer.win,'Panel view')
+      await evaluate(timer.win,`(() => {
+        const view = document.querySelector('select[aria-label="Panel view"]')
+        view.value = ${JSON.stringify(choice)}
+        view.dispatchEvent(new Event('change', { bubbles: true }))
+      })()`)
+      await waitFor('panel view ' + choice,()=>evaluate(timer.win,'!!document.querySelector(".dw.wt-' + choice + '")'))
+    }
+    assert.equal(await evaluate(main,'__desk.getData().desktop.widgets.find(w => w.id === ' + JSON.stringify(timer.id) + ').config.endsAt'),null)
+    console.log('Switching panel views retains the existing timer state.')
     const probe=await evaluate(main,'__desk.addDesktopWidget("note",{title:"Size probe",x:52,y:70,w:72,h:44})')
     await waitFor('actual bounds before restart',async()=>{
       const b=await evaluate(main,'__desk.api.desk.bounds('+JSON.stringify(probe)+')')
@@ -335,7 +352,7 @@ if (!process.versions.electron) {
     })()`))
     await evaluate(main,'__desk.openView("@time")')
     await waitFor('time marks rendered in app',()=>evaluate(main,'!!document.querySelector(".time-page .pk-tl-mark-grid")'))
-    console.log('The app can create its first habit and show time left from the sidebar.')
+    console.log('The app can create its first habit and render time left.')
 
     await evaluate(main,'__desk.api.save(__desk.getData())')
   }

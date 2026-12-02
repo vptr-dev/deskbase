@@ -12,6 +12,11 @@ export type WorkflowConfig = {
   fields?: WorkflowField[]; values?: WorkflowValues; hideCompleted?: boolean; compact?: boolean
   introduction?: string; layout?: 'auto' | 'stacked'; repeat?: CustomRepeat; run?: WorkflowRun
 }
+
+export function workflowLayout(config: WorkflowConfig & { reduceMotion?: boolean }) {
+  return { compact:config.compact, layout:config.layout, hideCompleted:config.hideCompleted, reduceMotion:config.reduceMotion }
+}
+
 type Definition = { name: string; description: string; icon: string; group: string; fields: readonly (readonly [string, FieldKind])[] }
 
 export const WORKFLOW_BLOCKS = {

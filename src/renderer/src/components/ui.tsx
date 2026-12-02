@@ -136,15 +136,16 @@ export function Menu({ items, onClose, autoFocus = false }: { items: MenuItem[];
   )
 }
 
-export function SourceSelect({label, value, options, onChange}: {
-  label: string; value: string; options: {value:string;label:string;detail?:string}[]; onChange: (value:string)=>void
+export function SourceSelect({label, value, options, onChange, placeholder = 'Choose a source'}: {
+  label: string; value: string; options: {value:string;label:string;detail?:string;group?:string}[]; onChange: (value:string)=>void; placeholder?:string
 }): JSX.Element {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
   const [query, setQuery] = useState('')
   const body = useRef<HTMLDivElement>(null)
   const chosen = options.find(option => option.value === value)
   const supportsSearch = options.length > 7
-  const matches = options.filter(option => (option.label + ' ' + (option.detail || '')).toLowerCase().includes(query.trim().toLowerCase()))
+  const matches = options.filter(option => [option.label,option.detail,option.group].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+  const groups = [...new Set(matches.map(option => option.group))]
   useEffect(() => {
     if (anchor) body.current?.querySelector<HTMLElement>(supportsSearch ? 'input' : '[role^="menuitem"]')?.focus({ preventScroll: true })
   }, [anchor, supportsSearch])
@@ -155,7 +156,7 @@ export function SourceSelect({label, value, options, onChange}: {
   return <>
     <button type="button" className="source-select input input-sm" aria-label={label} aria-haspopup="menu" aria-expanded={!!anchor}
       onClick={event => { if (anchor) hide(false); else { setQuery(''); setAnchor(event.currentTarget) } }}>
-      <span className="ellipsis">{chosen?.label || 'Choose a source'}</span><Icon name="down" size={13}/>
+      <span className="ellipsis">{chosen?.label || placeholder}</span><Icon name="down" size={13}/>
     </button>
     {anchor && <Popover anchor={anchor} onClose={reason => hide(reason === 'escape')} width={Math.max(205, anchor.offsetWidth)} className="source-popover">
       <div ref={body} className="source-options">
@@ -163,9 +164,12 @@ export function SourceSelect({label, value, options, onChange}: {
           onChange={event => setQuery(event.target.value)} onKeyDown={event => {
             if (event.key === 'ArrowDown') { event.preventDefault(); body.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus() }
           }}/>}
-        <Menu onClose={() => hide(true)} items={matches.map(option => ({
-          label: option.label, hint: option.detail, checked: option.value === value, onClick: () => onChange(option.value)
-        }))}/>
+        <Menu onClose={() => hide(true)} items={groups.flatMap(group => [
+          ...(group ? [{label:group,heading:true}] : []),
+          ...matches.filter(option=>option.group===group).map(option=>({
+            label:option.label,hint:option.detail,checked:option.value===value,onClick:()=>onChange(option.value)
+          }))
+        ])}/>
         {!matches.length && <div className="small muted pad">No matching sources</div>}
       </div>
     </Popover>}

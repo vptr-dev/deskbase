@@ -1,8 +1,11 @@
 import { isDesktopLauncher } from '../../../shared/desktop-launcher'
+import { isDesktopOnlyPanel } from '../../../shared/page-panel-sources'
+import { activePanelMode, editPanelMode, panelModeConfig } from '../../../shared/panel-families'
+import { PanelViewPicker } from './PanelViewPicker'
 import { BrightnessFields } from './BrightnessPanel'
 import { SystemFields } from './SystemControls'
 import { LauncherLibrarySettings } from './LauncherLibrarySettings'
-import { isWorkflowType } from '../lib/workflowBlocks'
+import { isWorkflowType, workflowLayout } from '../lib/workflowBlocks'
 import { WorkflowBlockSettings } from './WorkflowBlock'
 import { api, isDesktop } from '../lib/api'
 import { NamedSourceFields } from './NamedSources'
@@ -57,12 +60,15 @@ function PanelMenuPreferences({ type }: { type:AnyWidget['type'] }) {
   if(['tasks','quickadd','agenda','week','calendar'].includes(type))library.unshift('Add a task')
   if(type==='timer')library.unshift('Reset timer')
   if(isService(type) || ['events','feed','github','mail','todoist'].includes(type))library.unshift('Refresh connection')
-  const choices=[...new Set([...library,...pref?.pinned ?? [],...pref?.hidden ?? []])]
+  const desktopOnly=isDesktopOnlyPanel(type)
+  const supported=(label:string):boolean=>!desktopOnly || label!=='Embed widget in page'
+  const choices=[...new Set([...library,...pref?.pinned ?? [],...pref?.hidden ?? []])].filter(supported)
+  const pinnedCount=pref?.pinned.filter(supported).length ?? 0
   function set(label:string,mode:string):void{
     setSettings(s=>{
       const menus=s.panelMenus??={}
       const next=menus[type]??={pinned:[],hidden:[]}
-      if(mode==='pin' && next.pinned.length>=3)return
+      if(mode==='pin' && next.pinned.filter(supported).length>=3)return
       next.pinned=next.pinned.filter(name=>name!==label)
       next.hidden=next.hidden.filter(name=>name!==label)
       if(mode==='pin')next.pinned.push(label)
@@ -73,23 +79,63 @@ function PanelMenuPreferences({ type }: { type:AnyWidget['type'] }) {
     <div className="doc-tool-dialog">{choices.map(label=>{
       const pinned=pref?.pinned.includes(label)
       return <label key={label}>{label}<select className="input input-sm" aria-label={label+' menu placement'} value={pinned?'pin':pref?.hidden.includes(label)?'hide':'show'} onChange={e=>set(label,e.target.value)}>
-        <option value="show">Show</option><option value="pin" disabled={!pinned && (pref?.pinned.length || 0)>=3}>Pin to top</option><option value="hide">More actions</option>
+        <option value="show">Show</option><option value="pin" disabled={!pinned && pinnedCount>=3}>Pin to top</option><option value="hide">More actions</option>
       </select></label>
     })}</div>
   </PreferenceGroup>
 }
 
-export function WidgetConfigFields({ w, set, patch, selfPageId }: {
+type ConfigProps = {
   w: AnyWidget
   set: (key: string, value: any) => void
   patch: (fn: (w: AnyWidget) => void) => void
   selfPageId?: string
-}): JSX.Element {
+  desktop?: boolean
+}
+
+export function WidgetConfigFields(props: ConfigProps): JSX.Element {
+  const {w,patch,desktop}=props
+  const mode=activePanelMode(w.type,w.config,!!desktop)
+  const patchMode: ConfigProps['patch'] = recipe=>patch(panel=>{
+    editPanelMode(panel.type,panel.config,mode,config=>{
+      const view={...panel,type:mode,config}
+      recipe(view)
+      if (view.config!==config) {
+        for (const key of Object.keys(config)) if (!Object.hasOwn(view.config,key)) delete config[key]
+        Object.assign(config,view.config)
+      }
+    })
+  })
+  return <>
+    <PanelViewPicker type={w.type} config={w.config} desktop={desktop} patch={edit=>patch(panel=>edit(panel.config))}/>
+    {mode===w.type ? <PanelConfigFields key={mode} {...props}/> : <PanelConfigFields key={mode} {...props}
+      w={{...w,type:mode,config:panelModeConfig(w.type,w.config,mode)}} patch={patchMode}
+      set={(key,value)=>patchMode(panel=>{panel.config[key]=value})}/>}
+  </>
+}
+
+function PanelConfigFields({ w, set, patch, selfPageId }: ConfigProps): JSX.Element {
   const [viewName,setViewName]=useState('')
   const [shortcutPreview,setShortcutPreview]=useState<LaunchItem[]|null>(null)
   const [launcherPreview,setLauncherPreview]=useState('row')
   const d = useData((x) => x)
   const c = w.config
+  const isWorkflow = isWorkflowType(w.type)
+  const instanceKeys=['panelMode','panelModes','endsAt','left','startedAt','elapsed','laps','pinnedEverywhere','visibleInSpaces','displayId','clickThrough']
+  const applyLayout = (config: Record<string, any>): void => patch(panel => {
+    if (isWorkflow) Object.assign(panel.config, workflowLayout(config))
+    else panel.config = { ...structuredClone(config), ...Object.fromEntries(instanceKeys.map(key=>[key,panel.config[key]])) }
+  })
+  const saveLayout = (): void => {
+    const name = viewName.trim()
+    if (!name) return
+    const config: Record<string, any> = isWorkflow ? workflowLayout(c) : structuredClone(c)
+    for (const key of instanceKeys) delete config[key]
+    setSettings(s => {
+      s.panelViews = [...(s.panelViews ?? []).filter(view => view.type !== w.type || view.name !== name),{ name,type:w.type,config }]
+    })
+    setViewName('')
+  }
   const live = Object.values(d.pages).filter((p) => !p.deletedAt && !p.rowOf)
   const values = Object.values(d.values).sort((a, b) => a.order - b.order)
   const dbs = live.filter((p) => p.type === 'database')
@@ -158,10 +204,10 @@ export function WidgetConfigFields({ w, set, patch, selfPageId }: {
     <div className="form-grid">
       <PreferenceGroup label="Panel preferences"><div className="form-grid"><Field label="Reduce motion on this panel"><Toggle checked={!!w.config.reduceMotion} onChange={value=>set('reduceMotion',value)}/></Field>
       <PanelMenuPreferences type={w.type}/>
-      <PreferenceGroup label="Saved panel layouts"><div className="row wrap gap-sm">{(d.settings.panelViews??[]).filter(v=>v.type===w.type).map(v=><span key={v.name}><button type="button" className="btn btn-sm" onClick={()=>patch(x=>{x.config={...structuredClone(v.config),pinnedEverywhere:x.config.pinnedEverywhere,visibleInSpaces:x.config.visibleInSpaces}})}>{v.name}</button>
+      <PreferenceGroup label="Saved panel layouts"><div className="row wrap gap-sm">{(d.settings.panelViews??[]).filter(v=>v.type===w.type).map(v=><span key={v.name}><button type="button" className="btn btn-sm" onClick={()=>applyLayout(v.config)}>{v.name}</button>
         <button type="button" className="icon-btn" aria-label={'Remove view '+v.name} onClick={()=>setSettings(s=>{s.panelViews=s.panelViews?.filter(i=>i.type!==w.type||i.name!==v.name)})}>×</button></span>)}
         <input className="input input-sm" value={viewName} placeholder="View name" onChange={e=>setViewName(e.target.value)}/>
-        <button type="button" className="btn btn-sm" disabled={!viewName.trim()} onClick={()=>{const config=structuredClone(c);for(const key of ['endsAt','startedAt','elapsed','pinnedEverywhere','visibleInSpaces'])delete config[key];setSettings(s=>{s.panelViews=[...(s.panelViews??[]).filter(v=>v.type!==w.type||v.name!==viewName.trim()),{name:viewName.trim(),type:w.type,config}]});setViewName('')}}>Save current view</button></div></PreferenceGroup></div></PreferenceGroup>
+        <button type="button" className="btn btn-sm" disabled={!viewName.trim()} onClick={saveLayout}>Save current view</button></div></PreferenceGroup></div></PreferenceGroup>
       {isWorkflowType(w.type) && <div className="workflow-config"><WorkflowBlockSettings type={w.type} config={c} set={set} patch={recipe => patch(widget => recipe(widget.config))} /></div>}
       <NamedSourceFields key={w.id+w.type} w={w} patch={patch} />
       {w.type === 'button' && editButton(c, changes => patch(widget => { Object.assign(widget.config, changes) }))}

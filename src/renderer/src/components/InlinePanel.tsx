@@ -1,4 +1,6 @@
-import { isDesktopLauncher } from '../../../shared/desktop-launcher'
+import { isDesktopOnlyPanel } from '../../../shared/page-panel-sources'
+import { panelFamily } from '../../../shared/panel-families'
+import { isWorkflowType } from '../lib/workflowBlocks'
 import { isDesktop } from '../lib/api'
 import { addDesktopWidget } from '../lib/desktop'
 import { widgetTitle } from './Widgets'
@@ -12,8 +14,9 @@ import { WidgetActionHost } from './WidgetActionHost'
 import { WidgetConfigFields } from './WidgetConfig'
 import { WIDGETS, WidgetBody } from './Widgets'
 
-const desktopOnly = new Set(['desktop-mode', 'dashboard', 'media', 'workspaces', 'network', 'battery', 'system', 'reading'])
-const panels = WIDGETS.filter(definition => !desktopOnly.has(definition.type) && !isDesktopLauncher(definition.type))
+const excludedFromInlinePicker = new Set(['dashboard', 'media', 'workspaces', 'network', 'battery', 'system', 'reading', 'mood-board'])
+const panels = WIDGETS.filter(({type}) => !excludedFromInlinePicker.has(type) && !isDesktopOnlyPanel(type) &&
+  (!isWorkflowType(type) || type==='custom-tracker'))
 
 export function InlinePanel({ block, pageId, locked, patch }: {
   block: Block
@@ -30,8 +33,8 @@ export function InlinePanel({ block, pageId, locked, patch }: {
       b.panelType = next.type
       b.panelConfig = structuredClone(next.config ?? {})
     })
-  }} options={panels.map(panel => ({
-    value: panel.type, label: panel.type === 'calendar' ? 'Calendar' : panel.name, detail: panel.group
+  }} options={[...panels,...(definition&&isWorkflowType(definition.type)&&definition.type!=='custom-tracker'?[definition]:[])].map(panel => ({
+    value: panel.type, label: panel.name, group: panelFamily(panel.type,false)?.name ?? panel.group
   }))} />
   if (!definition) return <div className="widget inline-panel inline-panel-empty">{locked ? 'Panel unavailable' : picker}</div>
   const widget = {
@@ -43,8 +46,11 @@ export function InlinePanel({ block, pageId, locked, patch }: {
   const set = (key: string, value: any): void => {
     patch(b => { (b.panelConfig ??= structuredClone(definition.config ?? {}))[key] = value })
   }
+  const patchConfig = (edit:(config:Record<string,any>)=>void):void =>
+    patch(b=>edit(b.panelConfig ??= structuredClone(definition.config ?? {})))
   const name = widgetTitle(widget, data) || definition.name
   return <WidgetActionHost layoutReadOnly={locked} widget={widget} name={name} className={'widget inline-panel wt-' + definition.type} aria-label={name + ' panel'}
+    patchConfig={patchConfig} source={{page:pageId,id:block.id,block:true}}
     resetTimer={() => patch(b => {
       const cfg = b.panelConfig ??= {}
       cfg.endsAt = null
@@ -57,7 +63,7 @@ export function InlinePanel({ block, pageId, locked, patch }: {
         ...(isDesktop ? [{ label: 'Link to desktop', icon: 'monitor', onClick: () => void addDesktopWidget(widget.type, { config: { deskLink: { page: pageId, id: block.id, block: true } } }) }] : [])
       ]} />}
     </header>
-    <PanelBody fitToBounds={false}><WidgetBody w={widget} setConfig={set} /></PanelBody>
+    <PanelBody fitToBounds={false}><WidgetBody w={widget} setConfig={set} patchConfig={patchConfig} /></PanelBody>
     {configuring && !locked && <Modal title="Panel settings" width={660} onClose={() => setConfiguring(false)}>
       <div className="modal-body inline-panel-settings">
         <div className="inline-panel-fields">
@@ -65,7 +71,6 @@ export function InlinePanel({ block, pageId, locked, patch }: {
             const title = event.target.value
             patch(b => { b.text = title })
           }} /></label>
-          <label>Panel type{picker}</label>
         </div>
         <WidgetConfigFields w={widget} set={set} selfPageId={pageId} patch={recipe => patch(b => {
           const draft = { ...widget, config: b.panelConfig ??= structuredClone(definition.config ?? {}) }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { imageFromFile } from './Blocks'
-import { Button } from './ui'
+import { Button, Segmented } from './ui'
 import type { Block, StudioEntry } from '../types'
 import { uid } from '../lib/util'
 import { toast } from '../store'
@@ -70,8 +70,10 @@ export function CreativeStudio(props:StudioProps): JSX.Element {
 
 function StudioEntries({block,locked,set}:StudioProps){
   const entries=block.entries || []
-  const mode=block.style || 'Reference sheet'
-  const sheet=mode==='Reference sheet', sketch=mode==='Sketch practice', drafts=mode==='Draft comparison', experiments=mode==='Experiments', voice=mode==='Voice ideas'
+  const mode=block.style || 'Comparison'
+  const comparison=['Comparison','Sketch practice','Draft comparison'].includes(mode)
+  const [format,setFormat]=useState<'text'|'images'>(mode==='Sketch practice'?'images':'text')
+  const sketch=comparison&&format==='images', drafts=comparison&&format==='text', experiments=mode==='Experiments', voice=mode==='Voice ideas'
   const [selected,select]=useState(''), [second,setSecond]=useState('')
   const [unfinished,filter]=useState(true)
   const current=entries.find(e=>e.id===selected) || entries[0]
@@ -90,23 +92,16 @@ function StudioEntries({block,locked,set}:StudioProps){
   const option=(e:StudioEntry)=><option value={e.id} key={e.id}>{e.title || 'Untitled'}</option>
   const alt=entries.find(e=>e.id===second && e.id!==current?.id) || entries.find(e=>e.id!==current?.id)
   return <section className="creative-studio" aria-label={mode}>
+    {comparison&&<Segmented small value={format} onChange={setFormat} options={[{value:'text',label:'Compare drafts'},{value:'images',label:'Compare images'}]}/>}
     <div className="row wrap gap-sm">
       {!locked && <Button small onClick={()=>add()}>{drafts?'New draft':experiments?'New experiment':sketch?'New sketch pair':voice?'New voice note':'New reference'}</Button>}
-      {!locked && (sheet||sketch) && <label className="btn btn-sm">{sketch?'Early sketch':'Add image'}<input type="file" accept="image/*" onChange={e=>{void file(e.target.files?.[0]);e.target.value=''}}/></label>}
+      {!locked && sketch && <label className="btn btn-sm">Early image<input type="file" accept="image/*" onChange={e=>{void file(e.target.files?.[0]);e.target.value=''}}/></label>}
       {sketch && current && !locked && <label className="btn btn-sm">Later sketch<input type="file" accept="image/*" onChange={e=>{void file(e.target.files?.[0],true);e.target.value=''}}/></label>}
       {experiments && <><label><input type="checkbox" checked={unfinished} onChange={e=>filter(e.target.checked)}/> Unfinished only</label><Button small disabled={!entries.some(e=>!e.done)} onClick={()=>{const open=entries.filter(e=>!e.done);select(open[Math.floor(Math.random()*open.length)].id)}}>Pick one to revisit</Button></>}
     </div>
-    {sheet && <div className="reference-sheet">{entries.map(entry=><button key={entry.id} type="button" aria-label={entry.title || entry.color || 'Reference'} aria-pressed={current?.id===entry.id}
-      onClick={()=>select(entry.id)} onKeyDown={e=>{
-        if(sheet && !locked && /^[0-5]$/.test(e.key)){e.preventDefault();patch(entry.id,{rating:Number(e.key)});select(entry.id)}
-      }}>
-      {entry.image && <img draggable={false} src={entry.image} alt=""/>}<span>{sheet ? (entry.title||'Reference')+' · '+(entry.rating||0)+'/5' : entry.title || entry.color}</span>
-    </button>)}</div>}
     {entries.length>0 && <><label>Entry<select className="input" value={display.some(e=>e.id===current?.id)?current?.id:''} onChange={e=>select(e.target.value)}><option value="" disabled>Select entry</option>{display.map(option)}</select></label>
       {current && display.some(e=>e.id===current.id) && <div className="studio-entry">
         <label>Name<input className="input" value={current.title} readOnly={locked} onChange={e=>patch(current.id,{title:e.target.value})}/></label>
-        {sheet && <label>Source credit<input className="input" value={current.credit||''} readOnly={locked} onChange={e=>patch(current.id,{credit:e.target.value})}/></label>}
-        {sheet && <label>Rating<input type="number" min="0" max="5" value={current.rating||0} readOnly={locked} onChange={e=>patch(current.id,{rating:Math.min(5,Math.max(0,Number(e.target.value)))})}/></label>}
         {sketch && <div className="draft-pair">{[current.image,current.later].map((url,i)=><figure key={i}><figcaption>{i?'Later':'Early'}</figcaption>{url && <img src={url} alt={i?'Later sketch':'Early sketch'}/>}</figure>)}</div>}
         {voice && <>{!locked && <VoiceCapture key={current.id} save={audio=>patch(current.id,{audio})}/>} {current.audio && <audio controls src={current.audio}/>}</>}
         <div className={drafts?'draft-pair':''}><label>{drafts?'Draft text':voice?'Summary':'Notes'}<textarea className="input" readOnly={locked} value={current.notes} onChange={e=>patch(current.id,{notes:e.target.value})}/></label>

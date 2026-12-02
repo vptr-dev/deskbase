@@ -406,7 +406,7 @@ export interface Rect { x: number; y: number; width: number; height: number }
 export interface PageVersion { at: number; title: string; icon: string; blocks: any[] }
 export interface Backdrop { stamp: string; displays: { id: number; url: string }[] }
 export interface DisplayInfo { id: number; label: string; primary: boolean; width: number; height: number; scale: number; bounds: Rect; workArea: Rect }
-export interface DeskSpec { id: string; x: number; y: number; w: number; h: number; displayId?: number | null; material: 'glass' | 'blur' | 'acrylic' | 'tint' | 'clear'; layer: 'desktop' | 'normal' | 'top'; radius: number; clickThrough: boolean; title: string; group?: string | null }
+export interface DeskSpec { id: string; x: number; y: number; w: number; h: number; minWidth?: number; minHeight?: number; displayId?: number | null; material: 'glass' | 'blur' | 'acrylic' | 'tint' | 'clear'; layer: 'desktop' | 'normal' | 'top'; radius: number; clickThrough: boolean; title: string; group?: string | null }
 export interface NetStats { supported: boolean; down: number; up: number; rx: number; tx: number; ip: string; online: boolean }
 export interface SysStats { cpu: number; ram: number; ramUsed: number; ramTotal: number; disk: number; diskFree: number; diskTotal: number; uptime: number }
 export interface Place { name: string; region: string; country: string; lat: number; lon: number }

@@ -2673,12 +2673,7 @@ select option, select optgroup { color: CanvasText; background-color: Canvas; }
 .creative-studio, .studio-entry, .creative-studio label { display:grid; gap:8px; min-width:0; }
 .creative-studio { gap:14px; }
 .creative-studio input[type=file] { max-width:100%; font-size:12px; }
-.mood-canvas { position:relative; height:clamp(200px,38vh,440px); background:var(--hover); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
-.mood-canvas button { position:absolute; width:17%; height:30%; touch-action:none; overflow:hidden; cursor:grab; }
-.reference-sheet { display:grid; grid-template-columns:repeat(auto-fill,minmax(110px,1fr)); gap:8px; }
-.reference-sheet img,.mood-canvas img,.studio-entry figure img { max-width:100%; max-height:180px; object-fit:contain; }
-.reference-sheet button,.mood-canvas button { display:grid; place-items:center; border:1px solid var(--line); border-radius:6px; }
-.reference-sheet button[aria-pressed=true],.mood-canvas button[aria-pressed=true] { outline:2px solid var(--accent); outline-offset:-2px; }
+.studio-entry figure img { max-width:100%; max-height:180px; object-fit:contain; }
 .studio-entry figure { margin:0; }
 .studio-entry audio { max-width:100%; }
 
@@ -3076,8 +3071,6 @@ select option, select optgroup { color: CanvasText; background-color: Canvas; }
 .block-template-row strong, .block-template-row small { display: block; overflow-wrap: anywhere; }
 .block-catalog-templates { padding: 3px 5px; border-top: 1px solid var(--line); }
 .habit-toolbar { flex-wrap: wrap; }
-.sidebar-routines { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px; }
-.sidebar-routines > .nav-item { min-width: 0; }
 .brightness-panel {
   --brightness-corner: 12px;
   --brightness-thumb: 50%;
@@ -3178,6 +3171,19 @@ select option, select optgroup { color: CanvasText; background-color: Canvas; }
 .volume-control[data-shape="pill"] { --brightness-corner: 24px; }
 .mood-board { display: grid; gap: 9px; min-width: 0; }
 .mood-board.is-compact { height: 100%; overflow: auto; align-content: start; }
+.mood-workspace { display: grid; align-items: start; gap: 9px; min-width: 0; }
+.mood-workspace.has-layers { grid-template-columns: minmax(0,1fr) minmax(164px,24%); }
+@media (max-width: 840px) { .mood-workspace.has-layers { grid-template-columns: 1fr; } }
+.mood-layers, .mood-string-list { background: var(--hover); border: 1px solid var(--line); border-radius: 9px; padding: 7px; min-width: 0; }
+.mood-layers { display: grid; gap: 4px; max-height: 310px; overflow: auto; }
+.mood-layers > strong { padding: 0 3px 3px; }
+.mood-layer { display: grid; grid-template-columns: minmax(0,1fr) auto auto auto; align-items: center; border-radius: 6px; min-width: 0; }
+.mood-layer[data-selected="true"] { background: var(--active); }
+.mood-layer-name { text-align: left; padding: 4px; min-width: 0; }
+.mood-layer .btn { min-width: 24px; padding-inline: 3px; }
+.mood-string-list > .row { padding-top: 7px; }
+.mood-strings { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.mood-connect-target { position: absolute; inset: 0; display: grid; place-items: center; background: color-mix(in srgb,var(--card) 36%,transparent); cursor: crosshair; }
 .mood-settings { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,135px),1fr)); gap: 8px; }
 .mood-settings label { display: grid; gap: 4px; min-width: 0; font-size: .88em; }
 .mood-settings label.row { display: flex; }
@@ -3214,10 +3220,16 @@ select option, select optgroup { color: CanvasText; background-color: Canvas; }
 .mood-card-copy { padding: 6px; display: grid; gap: 2px; font-size: .84em; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
 .mood-card-copy:empty { display: none; }
 .mood-card-copy small { color: var(--fg-2); }
-.mood-card-handle, .mood-card-resize { position: absolute; z-index: 1; touch-action: none; background: var(--solid); border: 1px solid var(--line-strong); border-radius: 4px; color: var(--fg); }
+.mood-card-handle, .mood-card-resize, .mood-card-rotate { position: absolute; z-index: 1; display: grid; place-items: center; min-width: 18px; min-height: 18px; touch-action: none; background: var(--solid); border: 1px solid var(--line-strong); border-radius: 4px; color: var(--fg); }
 .mood-card-handle { top: 2px; right: 2px; padding: 1px 3px; cursor: grab; }
 .mood-card-resize { bottom: 2px; right: 2px; padding: 0 2px; cursor: nwse-resize; }
-.mood-board:not(.is-compact) .mood-card:has(.mood-card-handle) .mood-card-copy { padding-inline-end: 24px; }
+.mood-card-rotate { top: 2px; left: 2px; padding: 1px 2px; cursor: grab; }
+.mood-card:has(.mood-card-rotate) .mood-card-copy { padding-top: 23px; }
+.mood-board:not(.is-compact) .mood-card:has(.mood-card-handle) .mood-card-copy { padding-inline-end: 23px; }
+.block-variants { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; }
+.block-variants input { grid-column: 1 / -1; }
+.block-variants .btn { justify-content: flex-start; white-space: normal; text-align: left; }
+.block-add-actions { display: flex; padding-block: 5px; }
 .habit-empty { display: flex; gap: 9px; align-items: center; padding: 12px; }
 .habit-tracker-name { display: block; }
 .habit-destination { display: grid; gap: 4px; }
@@ -3487,3 +3499,23 @@ select option, select optgroup { color: CanvasText; background-color: Canvas; }
 .launcher-settings-items > div { border-top: 1px solid var(--line); padding-top: 4px; }
 .launcher-show-more { grid-column: 1 / -1; justify-self: start; }
 :is(.wt-game-launcher,.wt-app-launcher) > .dw-body { overflow: auto; }
+.panel-view-control { display:grid; gap:6px; min-width:0; font-size:.86em; }
+.panel-view-control select { width:100%; min-width:0; }
+.panel-family-level, .desktop-source-choice { display:grid; gap:10px; align-content:start; }
+.panel-family-level > .btn { justify-self:start; }
+.desktop-source-choice { padding:4px; }
+.desktop-source-choice .source-select { width:100%; }
+.embed-widget-picker, .panel-recovery { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.panel-recovery .link { text-align:start; }
+.list-block-fields { flex:1; min-width:0; display:grid; gap:4px; }
+.list-block-link, .list-entry-block .list-block-callout { min-width:0; overflow-wrap:anywhere; }
+.list-entry-block .list-block-callout { border-inline-start:2px solid var(--accent-ink); padding-inline-start:8px; }
+.custom-list[data-list-layout="checklist"] .list-entry { gap:8px; }
+.dw-body.fit-panel { min-width:0; min-height:0; }
+@container (max-width: 260px) {
+  .custom-list .tracker-add { display:flex; flex-wrap:wrap; align-items:end; }
+  .custom-list .tracker-add > label { flex:1 1 110px; min-width:0; }
+  .custom-list .tracker-add .input { width:100%; min-width:0; }
+  .system-panel .system-shortcuts { grid-template-columns:repeat(auto-fit,minmax(min(100%, 100px),1fr)); }
+  .list-entry-block { min-width:0; }
+}

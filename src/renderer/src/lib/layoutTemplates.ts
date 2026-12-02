@@ -32,6 +32,7 @@ function layoutCopier(snapshot: AppData, d: AppData, mode: TemplateMode) {
       return
     }
     if(Array.isArray(c.extraSources))c.extraSources=c.extraSources.map((id:string)=>source(id,parent))
+    if(Array.isArray(c.calendarSourceIds))c.calendarSourceIds=c.calendarSourceIds.map((id:string)=>source(id,parent))
     if(Array.isArray(c.extraPages))c.extraPages=c.extraPages.map((id:string)=>source(id,parent))
     if (mode === 'fresh' && !c.pageId && ['tasks','quickadd','wishlist','list','study','reading','workout'].includes(type)) {
       const kind = type === 'reading' || type === 'workout' || type === 'study' || type === 'list' || type === 'wishlist' ? type : 'tasks'
@@ -53,6 +54,9 @@ function layoutCopier(snapshot: AppData, d: AppData, mode: TemplateMode) {
       c.metricId = metrics.get(c.metricId) ?? c.metricId
     }
     action(c.action, parent); action(c.footerButton?.action, parent)
+    if (mode==='fresh') for (const [variant,settings] of Object.entries(c.panelModes ?? {})) {
+      if (settings && typeof settings==='object') config(settings as PanelConfig,parent,variant as DeskWidget['type'])
+    }
   }
   function copyPage(id: string, parent: string | null, title?: string): string {
     const old = snapshot.pages[id]
@@ -92,11 +96,14 @@ function layoutCopier(snapshot: AppData, d: AppData, mode: TemplateMode) {
       for (const b of blocks) {
         if ((b.type === 'tool' || b.type === 'database') && b.ref) b.ref = source(b.ref, newId)
         if (b.type === 'todo' && mode === 'fresh') b.checked = false
+        if (b.type === 'todo' && mode === 'fresh') delete b.linkedTaskId
+        if (b.type==='panel' && b.panelType && b.panelConfig) config(b.panelConfig,newId,b.panelType)
         if (b.action?.kind === 'toggle' && b.action.pageId === id) b.action.pageId = newId
         action(b.action, newId); b.cols?.forEach(walk)
       }
     }
     walk(p.blocks)
+    if (mode==='fresh') for (const entry of p.entries ?? []) walk(entry.blocks ?? [])
     for (const w of p.widgets ?? []) {
       const next=uid(); widgetIds.set(id+'/'+w.id,next); w.id=next
       config(w.config, newId, w.type)

@@ -12,7 +12,8 @@ import { filterTasks, groupTasks, sortTasks } from '../pages/TasksPage'
 import { defaultAction, runButtonAction } from './ButtonActions'
 import { uid } from '../lib/util'
 import { WidgetScope, scopedData, useWidgetData } from '../lib/widgetScope'
-import { aggregateWidgets, NamedToolWidget } from './NamedSources'
+import { NamedToolWidget, usesAggregateSources } from './NamedSources'
+import { activePanelMode, editPanelMode, panelModeConfig } from '../../../shared/panel-families'
 import { ensureTaskPlanner } from '../lib/widgetSources'
 import { taskQuickAddDefaults } from '../lib/quickAdd'
 import { blockTextColor } from '../lib/look'
@@ -119,7 +120,7 @@ export const WIDGETS: { type: WidgetType; name: string; icon: string; desc: stri
   { type: 'text', name: 'Heading', icon: 'type', desc: 'A title, rule or reminder in big type', w: 4, h: 2, group: 'More', config: { text: '', size: 28, weight: 650 } },
   { type: 'image', name: 'Picture', icon: 'image', desc: 'A reference image or photo', w: 3, h: 3, group: 'More', config: { src: null, fit: 'cover' } },
   ...Object.entries(WORKFLOW_BLOCKS).map(([type, block]) => ({
-    type: type as WorkflowType, name: block.name, icon: block.icon, desc: block.description, w: 5, h: 5, group: 'Blocks' as const
+    type: type as WorkflowType, name: type==='custom-tracker'?'Workflow':block.name, icon: block.icon, desc: block.description, w: 5, h: 5, group: 'Blocks' as const
   })),
   ...serviceIds.map(type => ({ type, name: SERVICES[type].name, icon: SERVICES[type].icon, desc: SERVICES[type].desc,
     w: 4, h: 4, group: 'Connections' as const, config: { count: 8, summary: true } }))
@@ -510,15 +511,26 @@ type WidgetBodyProps = { w: AnyWidget; setConfig: SetConfig; locked?: boolean; d
 const RenderingWidgets = createContext<string[]>([])
 
 export function WidgetBody(props: WidgetBodyProps): JSX.Element {
+  const mode=activePanelMode(props.w.type,props.w.config,!!props.desktop)
+  if (mode===props.w.type) return <ScopedWidgetBody {...props}/>
+  const config=panelModeConfig(props.w.type,props.w.config,mode)
+  const patch=props.patchConfig
+  return <ScopedWidgetBody key={mode} {...props} w={{...props.w,type:mode,config}}
+    patchConfig={patch && (edit=>patch(root=>editPanelMode(props.w.type,root,mode,edit)))}
+    setConfig={(key,value)=>patch?.(root=>editPanelMode(props.w.type,root,mode,c=>{c[key]=value}))} />
+}
+
+function ScopedWidgetBody(props: WidgetBodyProps): JSX.Element {
   const ancestors = useContext(RenderingWidgets)
   const data=useData(d=>d)
   const id = props.w.config.sourcePageId
   const extra = props.w.config.extraSources
   const calendars = props.w.type === 'calendar' ? props.w.config.calendarSourceIds : undefined
+  const aggregateSources = usesAggregateSources(props.w)
   const scope = useMemo(() => {
     if (Array.isArray(calendars)) return scopedData(data, calendars, false)
-    return (id || extra?.length) && aggregateWidgets.has(props.w.type) ? scopedData(data, [id, ...(extra ?? [])].filter(Boolean)) : null
-  }, [id, data, props.w.type, extra, calendars])
+    return (id || extra?.length) && aggregateSources ? scopedData(data, [id, ...(extra ?? [])].filter(Boolean)) : null
+  }, [id, data, aggregateSources, extra, calendars])
   if (ancestors.includes(props.w.id)) return <div className="small muted">This widget is already displayed above.</div>
   const button = props.w.config.footerButton
   return <RenderingWidgets.Provider value={[...ancestors,props.w.id]}><WidgetScope.Provider value={scope}><WidgetContent {...props} /></WidgetScope.Provider>{button && props.w.type !== 'button' && <div className="widget-action"><CustomButton config={button} /></div>}</RenderingWidgets.Provider>
@@ -552,11 +564,11 @@ function WidgetContent({ w, setConfig, locked, desktop, preview, patchConfig }: 
     case 'stopwatch': return <StopwatchWidget cfg={c} setConfig={setConfig} />
     case 'timeleft': return <TimeLeftWidget cfg={c} />
     case 'moon': return <MoonWidget cfg={c} />
-    case 'desktop-mode': return <DesktopModePanel />
+    case 'desktop-mode': return desktop ? <DesktopModePanel /> : <Missing text="Available on the desktop." />
     case 'brightness': return desktop ? <BrightnessPanel cfg={c} preview={preview} /> : <Missing text="Available on the desktop." />
     case 'volume': return desktop ? <VolumePanel key={c.direction} cfg={c} preview={preview} /> : <Missing text="Available on the desktop." />
     case 'wifi': case 'accessibility': return desktop ? <NetworkControls cfg={c} preview={preview} wifi={w.type==='wifi'} /> : <Missing text="Available on the desktop." />
-    case 'mood-board': return <MoodBoardPanel pageId={c.pageId} blockId={c.blockId} />
+    case 'mood-board': return <MoodBoardPanel pageId={c.pageId} blockId={c.blockId} preview={preview} />
     case 'workspaces': return <WorkspaceSwitcher look={c.look}/>
     case 'launcher': return <LauncherWidget cfg={c} id={w.id} />
     case 'search': return <SearchWidget cfg={c} />
@@ -594,10 +606,12 @@ function WidgetContent({ w, setConfig, locked, desktop, preview, patchConfig }: 
   }
 }
 /** Title shown in the widget header (empty = no header). */
-export function widgetTitle(w: AnyWidget, d: AppData): string {
+export function widgetTitle(w: AnyWidget, d: AppData, desktop = false): string {
   if (w.title !== undefined && w.title !== null) return w.title
+  const mode=activePanelMode(w.type,w.config,desktop)
+  if (mode!==w.type) return widgetTitle({...w,type:mode,config:panelModeConfig(w.type,w.config,mode)},d,desktop) || widgetDef(mode).name
   const sourceName=d.pages[w.config.sourcePageId ?? w.config.pageId]?.title
-  if(sourceName && (aggregateWidgets.has(w.type) || ['tasks','list','study','reading','workout','habits','goals','table','wishlist','tracker'].includes(w.type)))return sourceName
+  if(sourceName && (usesAggregateSources(w) || ['tasks','list','study','reading','workout','habits','goals','table','wishlist','tracker'].includes(w.type)))return sourceName
   switch (w.type) {
     case 'value': case 'progress': case 'stat': case 'clock': case 'countdown': case 'quickadd': case 'page': case 'focus': case 'image': case 'text': case 'dashboard': case 'week':
     case 'calendar': case 'weather': case 'daylight': case 'system': case 'timer':
@@ -826,12 +840,13 @@ function PageTabContent({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   )
 }
 
-function collectTodos(d: AppData, pageId: string, subpages: boolean, cfg: Record<string, any>): { b: Block; pageId: string }[] {
+function collectTodos(d: AppData, pageId: string, subpages: boolean, cfg: Record<string, any>, visited = new Set<string>()): { b: Block; pageId: string }[] {
   const p = d.pages[pageId]
-  if (!p || p.deletedAt) return []
+  if (!p || p.deletedAt || visited.has(pageId)) return []
+  visited.add(pageId)
   const own = scoped(p, cfg).filter((b) => b.type === 'todo' && b.text.trim()).map((b) => ({ b, pageId }))
   if (!subpages) return own
-  return [...own, ...p.children.flatMap((c) => collectTodos(d, c, true, {}))]
+  return [...own, ...p.children.flatMap(c=>collectTodos(d,c,true,{},visited))]
 }
 
 function ChecklistWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
@@ -849,12 +864,13 @@ function ChecklistWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
       </div>
       <div className="w-scroll">
         {list.slice(0, 300).map(({ b, pageId }) => (
-          <label key={b.id} data-widget-item={b.text} className={`mb-todo ${b.checked ? 'done' : ''}`}>
+          <label key={pageId+'/'+b.id} data-widget-item={b.text} data-checklist-page={pageId} data-checklist-id={b.id}
+            data-checklist-task={b.linkedTaskId && d.tasks[b.linkedTaskId] ? b.linkedTaskId : undefined} className={`mb-todo ${b.checked ? 'done' : ''}`}>
             <Checkbox color={b.iconColor} checked={!!b.checked} size={16} onChange={(v) => setBlock(pageId, b.id, (x) => { x.checked = v })} />
             <span><Marks text={b.text} /></span>
           </label>
         ))}
-        {list.length === 0 && <div className="w-missing"><Icon name="circle-check" size={22} /><span>All done</span></div>}
+        {list.length === 0 && <div className="w-missing"><Icon name="circle-check" size={22} /><span>{all.length ? 'All done' : 'No checklist items yet.'}</span></div>}
       </div>
     </div>
   )

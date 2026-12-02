@@ -71,7 +71,7 @@ function Breadcrumbs({ page }: { page: Page }): JSX.Element {
   )
 }
 
-function SaveIndicator(): JSX.Element | null {
+function SaveIndicator(): JSX.Element {
   const saving = useApp((s) => s.saving)
   const label = saving === 'error' ? 'Save failed' : saving === 'saving' ? 'Saving…' : 'Saved'
   return <div className="save-status no-drag" data-save={saving}>
@@ -204,8 +204,9 @@ function PageView({ id }: { id: string }): JSX.Element | null {
         <BlockEditor pageId={id} locked={page.locked} />
         {page.locked && <QuickPageNote pageId={id} />}
       </div>}
-      {listPage && (!page.locked || page.blocks.some(block=>block.text || block.type!=='p')) && <details className="list-notes">
-        <summary>List blocks</summary><BlockEditor pageId={id} locked={page.locked} compatibleOnly />
+      {page.type!=='doc' && (listPage || !showNotes) && (!page.locked || page.blocks.some(block=>block.text || block.type!=='p')) && <details className="list-notes"
+        open={page.blocks.some(block=>block.type!=='p'||!!block.text.trim()) || undefined}>
+        <summary>Page blocks</summary><BlockEditor pageId={id} locked={page.locked} compatibleOnly={listPage} />
       </details>}
       {page.type === 'doc' ? <DocPage pageId={page.id} /> : <ToolBody page={page} />}
       {page.type !== 'dashboard' && <Backlinks pageId={id} />}
