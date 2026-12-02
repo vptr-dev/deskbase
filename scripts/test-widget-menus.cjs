@@ -139,7 +139,7 @@ if (!process.versions.electron) {
     tasks.win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' })
     await waitFor('recurring task', () => evaluate(main, 'Object.values(__desk.getData().tasks).some(t => t.title === "Water plants" && t.repeat === "weekly")'))
     await rightClick(tasks.win, '.task-title')
-    assert.deepEqual(await evaluate(tasks.win, '[...document.querySelectorAll(".widget-menu-heading")].map(el => el.innerText)'), ['Water plants', 'Open tasks', 'Desktop'])
+    assert.deepEqual(await evaluate(tasks.win, '[...document.querySelectorAll(".widget-menu-heading")].map(el => el.innerText)'), ['Water plants', 'Tasks', 'Desktop'])
     tasks.win.setSize(200, 155)
     await waitFor('scrollable compact menu', () => evaluate(tasks.win, `(() => {
       const m = document.querySelector('.widget-action-popover')
