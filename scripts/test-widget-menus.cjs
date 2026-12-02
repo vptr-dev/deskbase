@@ -274,19 +274,17 @@ if (!process.versions.electron) {
     console.log('Sidebar menu anchoring, folder creation and page word-count settings passed.')
 
     await evaluate(main, `document.querySelector('.blocks-tail').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`)
-    await waitFor('block picker search', () => evaluate(main, `document.activeElement === document.querySelector('.block-catalog input')`))
-    await setInput(main, '.block-catalog input', 'database')
-    await waitFor('database is absent from the block catalog', () => evaluate(main, `document.querySelector('.block-catalog p')?.innerText === 'No matching blocks'`))
-    await setInput(main, '.block-catalog input', 'game asset register')
-    await waitFor('asset database example is absent', () => evaluate(main, `!document.querySelector('.block-catalog [role="menuitem"]')`))
-    await setInput(main, '.block-catalog input', 'Meeting brief')
-    await waitFor('workflow category found by template name', () => evaluate(main, `[...document.querySelectorAll('.block-catalog [role="menuitem"]')].some(button => button.textContent.includes('Workflow'))`))
-    // An exact starter name inserts directly. Search by category to exercise the chooser.
-    await setInput(main, '.block-catalog input', 'workflow')
-    await evaluate(main, `[...document.querySelectorAll('.block-catalog [role="menuitem"]')].find(button => button.textContent.includes('Workflow')).click()`)
-    await waitFor('workflow template chooser', () => evaluate(main, `!!document.querySelector('.block-variants input')`))
-    await setInput(main, '.block-variants input', 'Meeting brief')
-    await evaluate(main, `[...document.querySelectorAll('.block-variants button')].find(button => button.innerText.trim() === 'Meeting brief').click()`)
+    const blockBrowser = '[role="dialog"][aria-label="Insert a block"]'
+    const blockSearch = blockBrowser + ' input[type="search"]'
+    const blockNames = `[...document.querySelectorAll(${JSON.stringify(blockBrowser + ' .type-card strong')})].map(label => label.textContent)`
+    await waitFor('block picker search', () => evaluate(main, `document.activeElement === document.querySelector(${JSON.stringify(blockSearch)})`))
+    await setInput(main, blockSearch, 'database')
+    await waitFor('new and existing databases in the block catalog', () => evaluate(main, `(${blockNames}).includes('Database') && (${blockNames}).includes('Existing database')`))
+    await setInput(main, blockSearch, 'game asset register')
+    await waitFor('unmatched search shows the empty state', () => evaluate(main, `document.querySelector(${JSON.stringify(blockBrowser + ' .catalog-empty')})?.innerText.includes('No matching blocks')`))
+    await setInput(main, blockSearch, 'Meeting brief')
+    await waitFor('workflow found by template name', () => evaluate(main, `(${blockNames}).includes('Meeting brief')`))
+    await evaluate(main, `[...document.querySelectorAll(${JSON.stringify(blockBrowser + ' .type-card')})].find(button => button.querySelector('strong')?.textContent === 'Meeting brief').click()`)
     await waitFor('meeting brief inserted with its settings closed', () => evaluate(main, `
       document.querySelector('.inline-panel.wt-custom-tracker .widget-head strong')?.textContent === 'Meeting brief' &&
       !document.querySelector('.inline-panel-settings')`))
