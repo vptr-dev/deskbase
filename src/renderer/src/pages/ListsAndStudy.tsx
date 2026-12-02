@@ -4,56 +4,13 @@ import { StudyDiagram, StudyPlan, saveStudySheet } from '../components/StudyTool
 import { StudyPaper, mistakeReasons } from '../components/StudyPaper'
 import { Collection } from '../components/Collection'
 import { useState } from 'react'
-import type { DiagramMask, ListEntry, Page, StudyCard } from '../types'
+import type { DiagramMask, Page, StudyCard } from '../types'
 import { toast, updatePage, useData } from '../store'
 import { addDays, today, uid } from '../lib/util'
-import { Button, Checkbox, Progress, Segmented } from '../components/ui'
+import { Button, Segmented } from '../components/ui'
 
-export function ListTracker({ page }: {page: Page}): JSX.Element {
-  return page.type==='reading'?<ReadingProgress page={page}/>:<Collection page={page}/>
-}
-function ReadingProgress({page}:{page:Page}):JSX.Element {
-  const [filter,setFilter] = useState<'all'|'open'|'done'>('all')
-  const [name,setName] = useState('')
-  const [quantity,setQuantity] = useState(page.type==='reading'?'100':'1')
-  const [unit,setUnit] = useState(page.type==='reading'?'pages':'')
-  const [editing,setEditing] = useState<string | null>(null)
-  const rows = page.entries ?? []
-  const visible = rows.filter(r => filter === 'all' || (r.done >= r.target) === (filter === 'done'))
-  function update(id: string, fn: (r: ListEntry)=>void): void {
-    updatePage(page.id,p => {const row=p.entries?.find(e=>e.id===id); if(row)fn(row)})
-  }
-  function clear(): void { setName('');setUnit(page.type==='reading'?'pages':'');setQuantity(page.type==='reading'?'100':'1');setEditing(null) }
-  return <section className="list-tracker">
-    <div className="row between wrap gap-sm"><Segmented small value={filter} onChange={setFilter} options={[{value:'all',label:'All'},{value:'open',label:'In progress'},{value:'done',label:'Done'}]} />
-      {rows.length>0 && <span className="muted small">{rows.filter(r=>r.done>=r.target).length} of {rows.length} complete</span>}</div>
-    <form className="tracker-add" onSubmit={e=>{e.preventDefault();const target=Number(quantity);if(!name.trim()||!Number.isFinite(target)||target<1)return
-      if(editing) update(editing,r=>{r.name=name.trim();r.unit=unit.trim();r.target=target;r.done=Math.min(r.done,target)})
-      else updatePage(page.id,p=>{(p.entries??=[]).push({id:uid(),name:name.trim(),unit:unit.trim(),done:0,target})})
-      clear()
-    }}>
-      <label>{page.type==='reading'?'Book title':'Item'}<input aria-label="List item" required className="input input-sm" value={name} onChange={e=>setName(e.target.value)} /></label>
-      <label>{page.type==='reading'?'Total pages':'Target'}<input className="input input-sm" type="number" min="1" value={quantity} onChange={e=>setQuantity(e.target.value)} /></label>
-      <label>Unit<input className="input input-sm" placeholder="e.g. pages" value={unit} onChange={e=>setUnit(e.target.value)} /></label>
-      <button className="btn btn-primary btn-sm" disabled={!name.trim()}>{editing?'Save':'Add'}</button>{editing&&<button type="button" className="btn btn-sm" onClick={clear}>Cancel</button>}
-    </form>
-    {visible.map(row=><div key={row.id} data-widget-item={row.name} className="list-entry">
-      <Checkbox checked={row.done>=row.target} onChange={on=>update(row.id,r=>{r.done=on?r.target:0})}/>
-      <div className="grow"><strong>{row.name}</strong>{row.target>1 && <><div className="small muted">{row.done} / {row.target} {row.unit}</div><Progress value={row.done/row.target}/></>}</div>
-      {page.type==='reading'&&<label className="small">Page <input className="input input-sm" style={{width:'6em'}} aria-label={'Current page of '+row.name} type="number" min="0" max={row.target} value={row.done} onChange={e=>{const n=e.target.valueAsNumber;if(Number.isFinite(n))update(row.id,r=>{r.done=Math.min(r.target,Math.max(0,n))})}}/></label>}
-      {row.target>1 && <button className="btn btn-sm" data-item-action="Add one" disabled={row.done>=row.target} onClick={()=>update(row.id,r=>{r.done=Math.min(r.target,r.done+1)})}>+1</button>}
-      <Button small kind="ghost" icon="edit" title={'Edit '+row.name} onClick={()=>{setEditing(row.id);setName(row.name);setQuantity(String(row.target));setUnit(row.unit)}}/>
-      <Button small kind="ghost" icon="trash" title={'Remove '+row.name} onClick={() => confirmAction({
-          title: 'Delete list entry?',
-          message: 'Remove "' + row.name + '" and its details from this list?',
-          action: 'Delete entry',
-          confirm: () => {
-            updatePage(page.id, p => { p.entries = p.entries?.filter(r => r.id !== row.id) })
-            if (editing === row.id) clear()
-          }
-        })}/>
-    </div>)}
-  </section>
+export function ListTracker({ page }: { page: Page }): JSX.Element {
+  return <Collection page={page} />
 }
 
 export function StudyDeck({page}: {page:Page}): JSX.Element {

@@ -295,6 +295,10 @@ export function Sidebar({ pageActions }: { pageActions?: ReactNode }): JSX.Eleme
 
       <nav className="sidebar-nav">
         <button className="nav-item" onClick={() => setOverlay('search')}><Icon name="search" size={15} /> <span>Search</span><kbd>Ctrl K</kbd></button>
+        <div className="sidebar-routines">
+          <button className={'nav-item' + (current === '@habits' || current === '@since' ? ' active' : '')} aria-current={current === '@habits' || current === '@since' ? 'page' : undefined} onClick={() => openView('@since')}><Icon name="repeat" size={15} /><span>Since</span></button>
+          <button className={'nav-item' + (current === '@time' ? ' active' : '')} aria-current={current === '@time' ? 'page' : undefined} onClick={() => openView('@time')}><Icon name="clock" size={15} /><span>Time</span></button>
+        </div>
         <div className="sidebar-tools" role="group" aria-label="Workspace tools">
           <button className="icon-btn" title="New page" aria-label="New page" onClick={() => setOverlay('newPage', { parentId: null })}><Icon name="plus" size={16} /></button>
           <button className={'icon-btn' + (current === '@desktop' ? ' active' : '')} aria-current={current === '@desktop' ? 'page' : undefined} title="Desktop" aria-label="Desktop" onClick={() => openView('@desktop')}><Icon name="monitor" size={15} /></button>

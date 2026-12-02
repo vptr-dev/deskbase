@@ -1,9 +1,17 @@
+import type { CustomRepeat } from '../types'
+import { normalizeRepeat, occurrence, validDay } from './recurrence'
+import { addDays, uid } from './util'
+
 /** Small, editable tools shared by documents, dashboards and desktop widgets. */
-export type FieldKind = 'text' | 'note' | 'date' | 'time' | 'number' | 'checklist'
-export type WorkflowField = { id: string; label: string; kind: FieldKind }
+export type FieldKind = 'text' | 'note' | 'date' | 'time' | 'number' | 'checklist' | 'checkbox' | 'select' | 'url' | 'heading'
+export type WorkflowField = { id: string; label: string; kind: FieldKind; help?: string; wide?: boolean; options?: string[]; nextRun?: 'keep' | 'reset' | 'clear' }
 export type ChecklistEntry = { id: string; text: string; checked: boolean }
 export type WorkflowValues = Record<string, string | ChecklistEntry[]>
-export type WorkflowConfig = { fields?: WorkflowField[]; values?: WorkflowValues; hideCompleted?: boolean; compact?: boolean }
+export type WorkflowRun = { date: string; values: WorkflowValues; history: {id:string; date:string; fields:WorkflowField[]; values:WorkflowValues}[] }
+export type WorkflowConfig = {
+  fields?: WorkflowField[]; values?: WorkflowValues; hideCompleted?: boolean; compact?: boolean
+  introduction?: string; layout?: 'auto' | 'stacked'; repeat?: CustomRepeat; run?: WorkflowRun
+}
 type Definition = { name: string; description: string; icon: string; group: string; fields: readonly (readonly [string, FieldKind])[] }
 
 export const WORKFLOW_BLOCKS = {
@@ -27,7 +35,6 @@ export const WORKFLOW_BLOCKS = {
   'care-handover': { name: 'Care handover', description: 'Share a clear list of routines, handover notes and supplies.', icon: 'heart', group: 'Community', fields: [['Handover date', 'date'], ['Things to know', 'note'], ['Routines', 'checklist'], ['Supplies to replenish', 'checklist']] },
   'volunteer-shift': { name: 'Volunteer shift', description: 'Plan your arrival, role, supplies and follow-up.', icon: 'users', group: 'Community', fields: [['Role or location', 'text'], ['Shift date', 'date'], ['Arrive at', 'time'], ['Before the shift', 'checklist'], ['Follow-up notes', 'note']] },
   'custom-tracker': { name: 'Custom tracker', description: 'Choose your own fields, dates, numbers and checklists.', icon: 'activity', group: 'Tracking', fields: [['Name', 'text'], ['Date', 'date'], ['Notes', 'note'], ['Next steps', 'checklist']] },
-  'game-session': { name: 'Game session plan', description: 'Get a group ready to play with a time and a short setup list.', icon: 'dice', group: 'Community', fields: [['Game or group', 'text'], ['Start time', 'time'], ['Setup', 'checklist'], ['Ideas for next time', 'note']] }
 } as const satisfies Record<string, Definition>
 
 export type WorkflowType = keyof typeof WORKFLOW_BLOCKS
@@ -40,13 +47,40 @@ export function workflowFields(type: WorkflowType, custom?: WorkflowField[]): Wo
   return custom ?? WORKFLOW_BLOCKS[type].fields.map(([label, kind], index) => ({ id: 'field-' + index, label, kind }))
 }
 
+export const workflowValues = (config: WorkflowConfig): WorkflowValues => config.run?.values ?? config.values ?? {}
+
+export function nextWorkflowDate(config: WorkflowConfig): string | null {
+  const rule=normalizeRepeat(config.repeat)
+  if (typeof rule!=='object') return null
+  return occurrence(rule,validDay(config.run?.date)?addDays(config.run.date,1):rule.start)
+}
+
+export function startWorkflowRun(type:WorkflowType,config:WorkflowConfig,date:string): WorkflowRun {
+  const values=workflowValues(config)
+  const fields=workflowFields(type,config.fields)
+  const next:WorkflowValues={}
+  for (const field of fields) {
+    const value=values[field.id]
+    if (value===undefined || field.kind==='heading') continue
+    const behavior=field.nextRun ?? (field.kind==='checklist'||field.kind==='checkbox'?'reset':'keep')
+    if (behavior==='clear') continue
+    next[field.id]=Array.isArray(value)?value.map(item=>({...item,checked:behavior==='reset'?false:item.checked})):
+      behavior==='reset' && field.kind==='checkbox'?'':value
+  }
+  const filled = Object.values(values).some(value=>value.length>0)
+  return {
+    date,values:next,
+    history:[...(Array.isArray(config.run?.history)?config.run.history:[]),...(filled?[{id:uid(),date:config.run?.date ?? '',fields,values}]:[])]
+  }
+}
+
 export function workflowBlockText(type: string, title: string, config?: WorkflowConfig): string | undefined {
   if (!isWorkflowType(type)) return
   const fields = workflowFields(type, config?.fields)
-  const values = config?.values
+  const values = workflowValues(config ?? {})
   const sections = [`### ${title.trim() || WORKFLOW_BLOCKS[type].name}`]
   for (const { id, label, kind } of fields) {
-    const value = values?.[id]
+    const value = values[id]
     if (kind === 'checklist' && Array.isArray(value) && value.length) {
       const entries = value.map(entry => `- [${entry.checked ? 'x' : ' '}] ${entry.text}`)
       sections.push([`**${label}**`, ...entries].join('\n'))

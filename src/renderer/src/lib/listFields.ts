@@ -1,0 +1,56 @@
+import type { ListEntry, Page } from '../types'
+
+export const listFieldKinds = {
+  text: 'Text', note: 'Long text', number: 'Number', date: 'Date', time: 'Time',
+  checkbox: 'Checkbox', select: 'Select', multi: 'Multi-select', url: 'Link'
+} as const
+export type ListFieldKind = keyof typeof listFieldKinds
+export type ListValue = string | number | boolean | string[]
+export type ListField = { id: string; name: string; kind: ListFieldKind; options?: string[]; category?: string; legacyName?: string }
+export type ListCategory = { id: string; name: string; description?: string }
+export type ListOptions = { statuses: string[]; fields: ListField[]; categories: ListCategory[]; description: string; progress: boolean; groupBy: string }
+
+export const listLines = (text: string): string[] => [...new Set(text.split('\n').map(line => line.trim()).filter(Boolean))]
+const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string' && !!entry.trim()) : []
+
+export function listOptions(page: Page): ListOptions {
+  const settings = page.view?.collection
+  const rawFields: unknown[] = Array.isArray(settings?.fields) ? settings.fields : []
+  const fields = rawFields.flatMap<ListField>(value => {
+    if (typeof value === 'string' && value.trim()) return [{ id: 'legacy:' + value, name: value, kind: 'text', legacyName: value }]
+    if (!value || typeof value !== 'object') return []
+    const field = value as ListField
+    if (typeof field.id !== 'string' || typeof field.name !== 'string' || !Object.hasOwn(listFieldKinds, field.kind)) return []
+    return [{ ...field, options: strings(field.options) }]
+  })
+  const categories: ListCategory[] = (Array.isArray(settings?.categories) ? settings.categories : []).filter((value: unknown) => {
+    const category = value as ListCategory | null
+    return category && typeof category.id === 'string' && typeof category.name === 'string' && category.name.trim()
+  })
+  return {
+    fields, categories, statuses: strings(settings?.statuses),
+    groupBy: typeof settings?.groupBy === 'string' ? settings.groupBy : 'category',
+    description: typeof settings?.description === 'string' ? settings.description : '',
+    progress: typeof settings?.progress === 'boolean' ? settings.progress : page.type === 'reading' || (page.entries ?? []).some(row => row.target > 1 || row.done > 0 || row.unit)
+  }
+}
+
+export function fieldValue(row: ListEntry, field: ListField): ListValue | undefined {
+  return row.properties?.[field.id] ?? (field.legacyName ? row.fields?.[field.legacyName] : undefined)
+}
+
+export function valueLabel(value: ListValue | undefined): string {
+  if (value === undefined || value === '') return ''
+  if (Array.isArray(value)) return value.join(', ')
+  if (typeof value === 'boolean') return value ? 'Checked' : 'Unchecked'
+  return String(value)
+}
+
+export function parseListValue(input: string, field: ListField): ListValue | undefined {
+  const value = input.trim()
+  if (!value) return undefined
+  if (field.kind === 'number') return Number.isFinite(Number(value)) ? Number(value) : undefined
+  if (field.kind === 'checkbox') return /^(true|yes|1|checked)$/i.test(value) ? true : /^(false|no|0|unchecked)$/i.test(value) ? false : undefined
+  if (field.kind === 'multi') return [...new Set(value.split(/[,\n]/).map(x => x.trim()).filter(Boolean))]
+  return value
+}

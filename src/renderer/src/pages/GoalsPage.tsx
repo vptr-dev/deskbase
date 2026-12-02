@@ -1,17 +1,21 @@
 import { parseQuickAdd } from '../lib/quickAdd'
 import { useState } from 'react'
-import { act, emit, pageItems, removeItem, unemit, upsert, useData, patch, fireConfetti } from '../store'
+import { act, emit, pageItems, removeItem, unemit, useData, patch, fireConfetti } from '../store'
 import type { Goal, Task } from '../types'
-import { COLORS } from '../lib/defaults'
+import { COLORS, newPage } from '../lib/defaults'
+import { availablePageTitle } from '../lib/pageNames'
+import { goalQuantityError, goalQuantityStats, newGoalQuantity } from '../lib/goalQuantity'
 import { diffDays, friendlyDay, today, uid } from '../lib/util'
 import { addTask, setTaskDone } from '../store'
 import { Button, ColorDots, Empty, IconPickerButton, Modal, Ring, Segmented } from '../components/ui'
 import { Glyph, Icon } from '../components/Icon'
+import { GoalQuantityFields, GoalQuantityPanel } from '../components/GoalQuantityPanel'
 
 export const goalTasks = (g: Goal, tasks: Record<string, Task>): Task[] => Object.values(tasks).filter((t) => t.goalId === g.id)
 
 export const goalProgress = (g: Goal, tasks: Record<string, Task> = {}): number => {
   if (g.done) return 1
+  if (g.progressMode === 'quantity') return g.quantity ? goalQuantityStats(g.quantity).fraction : 0
   if (g.progressMode === 'manual') return g.manual / 100
   if (g.progressMode === 'tasks') {
     const list = goalTasks(g, tasks)
@@ -32,12 +36,39 @@ export function setGoalDone(id: string, done: boolean): void {
   if (done) fireConfetti()
 }
 
-function GoalEditor({ goal, onClose }: { goal: Goal; onClose: () => void }): JSX.Element {
+function GoalEditor({ goal, onClose, measuredOnly }: { goal: Goal; onClose: () => void; measuredOnly?: boolean }): JSX.Element {
   const [g, setG] = useState(goal)
-  const set = (p: Partial<Goal>): void => setG({ ...g, ...p })
+  const set = (p: Partial<Goal>): void => setG(current => ({ ...current, ...p }))
+  const quantity = g.progressMode === 'quantity' ? g.quantity ?? newGoalQuantity() : undefined
+  const canSave = Boolean(g.title.trim()) && (!quantity || !goalQuantityError(quantity, g.deadline))
+  const save = (): void => {
+    if (!canSave) return
+    const { title, why, category, deadline, progressMode, icon, color } = g
+    const fields = { title: title.trim(), why, category, deadline, progressMode, icon, color }
+    if (goal.title) {
+      patch('goals', goal.id, current => {
+        Object.assign(current, fields)
+        if (quantity) current.quantity = { ...quantity, unit: quantity.unit.trim(), entries: current.quantity?.entries ?? [] }
+      })
+    } else {
+      act(d => {
+        let owner = d.pages[g.pageId]
+        if (!owner || owner.deletedAt) {
+          owner = Object.values(d.pages).find(page => page.type === 'goals' && !page.deletedAt && !page.template) ?? newPage('goals', 'Goals')
+          if (!d.pages[owner.id]) {
+            owner.title = availablePageTitle(d.pages, owner)
+            d.pages[owner.id] = owner
+            d.rootOrder.push(owner.id)
+          }
+        }
+        d.goals[g.id] = { ...g, ...fields, pageId:owner.id, order:pageItems(d.goals, owner.id).length, quantity: quantity && { ...quantity, unit: quantity.unit.trim() } }
+      })
+    }
+    onClose()
+  }
   return (
     <Modal onClose={onClose} width={500}>
-      <div className="modal-head"><h3>{goal.title ? 'Edit goal' : 'New goal'}</h3></div>
+      <div className="modal-head"><h3>{goal.title ? 'Edit' : 'New'} {measuredOnly ? 'aim' : 'goal'}</h3></div>
       <div className="modal-body form">
         <div className="row gap-sm">
           <IconPickerButton value={g.icon} placeholder="target" color={g.color} onChange={(icon) => set({ icon: icon || 'target' })} />
@@ -49,15 +80,18 @@ function GoalEditor({ goal, onClose }: { goal: Goal; onClose: () => void }): JSX
         <input id="goal-cat" className="input" placeholder="Health, Career, Skills…" value={g.category} onChange={(e) => set({ category: e.target.value })} />
         <label>Deadline</label>
         <input id="goal-deadline" type="date" className="input" value={g.deadline ?? ''} onChange={(e) => set({ deadline: e.target.value || null })} />
-        <label>Progress</label>
-        <Segmented small value={g.progressMode} onChange={(progressMode) => set({ progressMode })} options={[{ value: 'milestones', label: 'Milestones' }, { value: 'tasks', label: 'Linked tasks' }, { value: 'manual', label: 'Manual %' }]} />
+        {!measuredOnly && <><label>Progress</label>
+        <Segmented small value={g.progressMode} onChange={progressMode => {
+          set({ progressMode, quantity: g.quantity ?? (progressMode === 'quantity' ? newGoalQuantity() : undefined) })
+        }} options={[{ value: 'milestones', label: 'Milestones' }, { value: 'tasks', label: 'Linked tasks' }, { value: 'manual', label: 'Manual %' }, { value: 'quantity', label: 'Measured amount' }]} /></>}
+        {quantity && <GoalQuantityFields quantity={quantity} deadline={g.deadline} onChange={next => set({ quantity: next })} />}
         <label>Color</label>
         <ColorDots value={g.color} colors={COLORS} onChange={(color) => set({ color })} />
       </div>
       <div className="modal-foot">
         <div className="spacer" />
         <Button onClick={onClose}>Cancel</Button>
-        <Button kind="primary" disabled={!g.title.trim()} onClick={() => { upsert('goals', g); onClose() }}>Save</Button>
+        <Button kind="primary" disabled={!canSave} onClick={save}>Save</Button>
       </div>
     </Modal>
   )
@@ -87,7 +121,9 @@ function GoalCard({ g, onEdit }: { g: Goal; onEdit: () => void }): JSX.Element {
         <Button small kind="ghost" icon="edit" title="Edit" onClick={onEdit} />
       </div>
       {g.why && <p className="goal-why">{g.why}</p>}
-      {g.progressMode === 'tasks' ? (
+      {g.progressMode === 'quantity' ? (
+        g.quantity && <GoalQuantityPanel goal={g} quantity={g.quantity} />
+      ) : g.progressMode === 'tasks' ? (
         <div className="milestones">
           {linked.length === 0 && <div className="muted small">No linked tasks</div>}
           {linked.slice(0, 8).map((t) => (
@@ -136,24 +172,26 @@ function GoalCard({ g, onEdit }: { g: Goal; onEdit: () => void }): JSX.Element {
   )
 }
 
-export function GoalsPage({ pageId }: { pageId: string }): JSX.Element {
+export function GoalsPage({ pageId, measuredOnly }: { pageId?: string; measuredOnly?: boolean }): JSX.Element {
   const all = useData((d) => d.goals)
+  const pages = useData(d => d.pages)
   const [editing, setEditing] = useState<Goal | null>(null)
   const [tab, setTab] = useState<'active' | 'done'>('active')
-  const goals = pageItems(all, pageId)
+  const goals = (pageId ? pageItems(all, pageId) : Object.values(all).filter(goal => !pages[goal.pageId]?.deletedAt && pages[goal.pageId] && !pages[goal.pageId].template))
+    .filter(goal => !measuredOnly || goal.progressMode === 'quantity')
   const list = goals.filter((g) => (tab === 'done' ? g.done : !g.done))
-  const blank = (): Goal => ({ id: uid(), pageId, title: '', why: '', icon: 'target', deadline: null, milestones: [], progressMode: 'milestones', manual: 0, color: COLORS[goals.length % COLORS.length], done: false, createdAt: Date.now(), category: '', difficulty: 'hard', order: goals.length })
+  const blank = (): Goal => ({ id: uid(), pageId:pageId ?? '', title: '', why: '', icon: 'target', deadline: null, milestones: [], progressMode: measuredOnly ? 'quantity' : 'milestones', quantity:measuredOnly ? newGoalQuantity() : undefined, manual: 0, color: COLORS[goals.length % COLORS.length], done: false, createdAt: Date.now(), category: '', difficulty: 'hard', order: goals.length })
   return (
     <div className="goals-page">
       <div className="toolbar">
         <Segmented small value={tab} onChange={setTab} options={[{ value: 'active', label: `Active ${goals.filter((g) => !g.done).length}` }, { value: 'done', label: `Completed ${goals.filter((g) => g.done).length}` }]} />
         <div className="spacer" />
-        <Button kind="primary" small icon="plus" onClick={() => setEditing(blank())}>New goal</Button>
+        <Button kind="primary" small icon="plus" onClick={() => setEditing(blank())}>{measuredOnly ? 'New aim' : 'New goal'}</Button>
       </div>
-      {list.length === 0 ? null : (
+      {list.length === 0 ? <Empty icon="target" title={`No ${tab === 'done' ? 'completed' : 'active'} ${measuredOnly ? 'aims' : 'goals'}`} /> : (
         <div className="card-grid">{list.map((g) => <GoalCard key={g.id} g={g} onEdit={() => setEditing(g)} />)}</div>
       )}
-      {editing && <GoalEditor goal={editing} onClose={() => setEditing(null)} />}
+      {editing && <GoalEditor goal={editing} measuredOnly={measuredOnly} onClose={() => setEditing(null)} />}
     </div>
   )
 }

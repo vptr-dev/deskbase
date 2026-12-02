@@ -1,4 +1,6 @@
 import { isDesktopLauncher } from '../../../shared/desktop-launcher'
+import { BrightnessFields } from './BrightnessPanel'
+import { SystemFields } from './SystemControls'
 import { LauncherLibrarySettings } from './LauncherLibrarySettings'
 import { isWorkflowType } from '../lib/workflowBlocks'
 import { WorkflowBlockSettings } from './WorkflowBlock'
@@ -342,9 +344,13 @@ export function WidgetConfigFields({ w, set, patch, selfPageId }: {
         <Chip on={c.showLaps !== false} label="Lap list" onChange={(v) => set('showLaps', v)} />
       </Field>}
       {w.type === 'timeleft' && <>
-        <Field label="Look"><Segmented small value={c.look ?? 'bars'} onChange={(v) => set('look', v)} options={[{ value: 'bars', label: 'Bars' }, { value: 'rings', label: 'Rings' }]} /></Field>
+        <Field label="Look"><Segmented small value={c.look ?? 'bars'} onChange={(v) => set('look', v)} options={[{ value: 'bars', label: 'Bars' }, { value: 'rings', label: 'Rings' }, { value:'marks',label:'Marks' }]} /></Field>
+        {c.look==='marks' && <Field label="Marks"><Segmented small value={c.shape ?? 'lines'} onChange={value=>set('shape',value)} options={[
+          {value:'lines',label:'Lines'},{value:'squares',label:'Squares'},{value:'dots',label:'Dots'}
+        ]}/></Field>}
         <Field label="Show">
           {(['day', 'week', 'month', 'year'] as const).map((k) => <Chip key={k} on={c[k] !== false} label={k[0].toUpperCase() + k.slice(1)} onChange={(v) => set(k, v)} />)}
+          {(['minute','hour','life'] as const).map(k=><Chip key={k} on={!!c[k]} label={k[0].toUpperCase()+k.slice(1)} onChange={value=>set(k,value)}/>)}
           {c.look !== 'rings' && <Chip on={c.left !== false} label="Time left" onChange={(v) => set('left', v)} />}
         </Field>
       </>}
@@ -356,6 +362,8 @@ export function WidgetConfigFields({ w, set, patch, selfPageId }: {
           <Chip on={c.next !== false} label="Next full moon" onChange={(v) => set('next', v)} />
         </Field>
       </>}
+      {w.type === 'brightness' && <BrightnessFields cfg={c} set={set} />}
+      {['volume','wifi','accessibility'].includes(w.type) && <SystemFields type={w.type} cfg={c} set={set} />}
       {w.type === 'battery' && <>
         <Field label="Look"><Segmented small value={c.look ?? 'ring'} onChange={(v) => set('look', v)} options={[{ value: 'ring', label: 'Ring' }, { value: 'bar', label: 'Bar' }]} /></Field>
         {c.look !== 'bar' && <Field label="Time left"><Toggle checked={c.details !== false} onChange={(v) => set('details', v)} /></Field>}
@@ -493,12 +501,18 @@ export function WidgetConfigFields({ w, set, patch, selfPageId }: {
         </>}
       </>}
       {w.type === 'countdown' && <>
+        {!!d.countdowns.length && <Field label="Saved countdown or streak"><SourceSelect label="Saved countdown or streak" value={c.countdownId ?? ''} onChange={value=>set('countdownId',value || undefined)}
+          options={[{value:'',label:'Manual date'},...d.countdowns.map(entry=>({value:entry.id,label:entry.title || 'Untitled',detail:`${entry.mode==='since'?'Streak':'Countdown'} · ${entry.date}`}))]}/></Field>}
+        {!c.countdownId && <>
         <Field label="What"><input className="input input-sm" value={c.title ?? ''} placeholder="Trip, launch, birthday…" onChange={(e) => set('title', e.target.value)} /></Field>
         <Field label="Date"><input className="input input-sm" type="date" value={c.date ?? ''} onChange={(e) => set('date', e.target.value)} /></Field>
         <Field label="Every year"><Toggle checked={!!c.yearly} onChange={(v) => set('yearly', v)} /></Field>
-        <Field label="Look"><Segmented small value={c.look ?? 'number'} onChange={(v) => set('look', v)} options={[{ value: 'number', label: 'Number' }, { value: 'clock', label: 'Countdown' }, { value: 'ring', label: 'Ring' }, { value: 'bar', label: 'Bar' }]} /></Field>
-        {c.look === 'clock' && <Field label="Time"><input className="input input-sm w-80" type="time" value={c.time ?? ''} onChange={(e) => set('time', e.target.value)} /></Field>}
-        {(c.look === 'ring' || c.look === 'bar') && <Field label="Counting from" sub="The ring or bar fills up from this day"><input className="input input-sm" type="date" value={c.from ?? ''} onChange={(e) => set('from', e.target.value)} /></Field>}
+        </>}
+        {d.countdowns.find(entry=>entry.id===c.countdownId)?.mode==='since' ? <Field label="Show start date"><Toggle checked={!!c.showStart} onChange={value=>set('showStart',value)} /></Field> : <>
+          <Field label="Look"><Segmented small value={c.look ?? 'number'} onChange={(v) => set('look', v)} options={[{ value: 'number', label: 'Number' }, { value: 'clock', label: 'Countdown' }, { value: 'ring', label: 'Ring' }, { value: 'bar', label: 'Bar' }]} /></Field>
+          {c.look === 'clock' && !c.countdownId && <Field label="Time"><input className="input input-sm w-80" type="time" value={c.time ?? ''} onChange={(e) => set('time', e.target.value)} /></Field>}
+          {(c.look === 'ring' || c.look === 'bar') && <Field label="Counting from" sub="The ring or bar fills up from this day"><input className="input input-sm" type="date" value={c.from ?? ''} onChange={(e) => set('from', e.target.value)} /></Field>}
+        </>}
       </>}
       {w.type !== 'button' && <><Field label="Custom button"><Toggle checked={!!c.footerButton} onChange={on => set('footerButton', on ? { label: 'Button' } : null)} /></Field>
         {c.footerButton && editButton(c.footerButton, changes => set('footerButton', { ...c.footerButton, ...changes }))}</>}

@@ -3,6 +3,7 @@ import type { AppData, Block, ButtonAction, DeskWidget, Page } from '../types'
 import { act, getData } from '../store'
 import { newPage } from './defaults'
 import { uid } from './util'
+import { ensureDesktopPanelSource, type WidgetSource } from '../../../shared/page-panel-sources'
 
 export type TemplateMode = 'linked' | 'fresh'
 type PanelConfig = Record<string, any>
@@ -12,6 +13,7 @@ function layoutCopier(snapshot: AppData, d: AppData, mode: TemplateMode) {
   const pages = new Map<string, string>()
   const metrics = new Map<string, string>()
   const defaults = new Map<string, string>()
+  const widgetIds = new Map<string, string>()
   function source(id: string, parent: string | null): string {
     if (!id || mode === 'linked' || !snapshot.pages[id] || snapshot.pages[id].deletedAt) return id
     return pages.get(id) ?? copyPage(id, parent)
@@ -23,6 +25,12 @@ function layoutCopier(snapshot: AppData, d: AppData, mode: TemplateMode) {
     a.then?.forEach(step => action(step, parent))
   }
   function config(c: PanelConfig, parent: string | null, type: DeskWidget['type']): void {
+    const link=c.deskLink as WidgetSource | undefined
+    if (link?.page) {
+      const page=source(link.page,parent)
+      if (page!==link.page) c.deskLink={...link,page,id:link.pageView?page:link.block?link.id:widgetIds.get(link.page+'/'+link.id) ?? link.id}
+      return
+    }
     if(Array.isArray(c.extraSources))c.extraSources=c.extraSources.map((id:string)=>source(id,parent))
     if(Array.isArray(c.extraPages))c.extraPages=c.extraPages.map((id:string)=>source(id,parent))
     if (mode === 'fresh' && !c.pageId && ['tasks','quickadd','wishlist','list','study','reading','workout'].includes(type)) {
@@ -89,7 +97,10 @@ function layoutCopier(snapshot: AppData, d: AppData, mode: TemplateMode) {
       }
     }
     walk(p.blocks)
-    for (const w of p.widgets ?? []) { w.id = uid(); config(w.config, newId, w.type) }
+    for (const w of p.widgets ?? []) {
+      const next=uid(); widgetIds.set(id+'/'+w.id,next); w.id=next
+      config(w.config, newId, w.type)
+    }
     if (p.db && mode === 'fresh') for (const row of Object.values(snapshot.pages).filter(r => r.rowOf === id && r.template && !r.deletedAt)) {
       const rid = uid(); d.pages[rid] = { ...structuredClone(row), id: rid, parentId: null, rowOf: newId, children: [], createdAt: now, updatedAt: now }
     }
@@ -135,7 +146,9 @@ export function createFromPanelLayout(templateId: string, name: string, mode: Te
       const w: DeskWidget = structuredClone(original)
       w.id = uid(); w.space = space; w.createdAt = Date.now()
       if (w.group) { if (!groups.has(w.group)) groups.set(w.group, uid()); w.group = groups.get(w.group) }
-      copier.config(w.config, null, w.type); d.desktop.widgets.push(w)
+      copier.config(w.config, null, w.type)
+      ensureDesktopPanelSource(d,w)
+      d.desktop.widgets.push(w)
     }
     d.desktop.active = space; d.desktop.enabled = true
   })

@@ -5,7 +5,8 @@ import { api, type PageVersion } from '../lib/api'
 import { findBlock } from './Blocks'
 import { parseInline, pageByTitle } from '../lib/links'
 import { copyArrangement, walkBlocks } from '../lib/documentTools'
-import { uid } from '../lib/util'
+import { today, uid } from '../lib/util'
+import { isWorkflowType, startWorkflowRun } from '../lib/workflowBlocks'
 import type { Block } from '../types'
 
 export type EditorAction = 'save' | 'shelf' | 'history' | 'read' | 'links' | 'paste'
@@ -17,6 +18,8 @@ export function DocumentTools({ pageId, request, close, insert, replace }: {
   const pages = useData(d => d.pages)
   const snippets = useData(d => d.settings.blockSnippets)
   const [name, setName] = useState('')
+  const [query,setQuery] = useState('')
+  const [fresh,setFresh] = useState(true)
   const [versions, setVersions] = useState<PageVersion[]>([])
   const [version, selectVersion] = useState(0)
   const [compare, selectCompare] = useState(-1)
@@ -34,7 +37,8 @@ export function DocumentTools({ pageId, request, close, insert, replace }: {
   const [sourcePage, sourceId] = (request.ref || '').split('/')
   const source = pages[sourcePage]
   const original = source && !source.deletedAt ? findBlock(source.blocks, sourceId) : undefined
-  const headings = { save:'Save snippet', shelf:'Snippet shelf', history:'Paragraph history', read:'Page preview', links:'Resolve page links', paste:'Paste block link' }
+  const headings = { save:'Save block template', shelf:'Block templates', history:'Paragraph history', read:'Page preview', links:'Resolve page links', paste:'Paste block link' }
+  const matching=(snippets ?? []).filter(template=>template.name.toLowerCase().includes(query.trim().toLowerCase()))
   const missing = new Set<string>()
   if (action === 'links') walkBlocks(page.blocks, b => {
     for (const text of [b.text,b.body || '']) for (const part of parseInline(text)) {
@@ -52,10 +56,28 @@ export function DocumentTools({ pageId, request, close, insert, replace }: {
       if (!found.length) return
       act(d => { (d.settings.blockSnippets ??= []).push({ id:uid(), name:name.trim(), pageId, blocks:JSON.parse(JSON.stringify(found)) }) })
       close()
-    }}><label>Snippet name<input className="input" autoFocus value={name} onChange={e => setName(e.target.value)}/></label><Button kind="primary" disabled={!name.trim()} type="submit">Save</Button></form>}
-    {action === 'shelf' && <>{!snippets?.length && <p>No snippets saved yet.</p>}{snippets?.map(s => <div className="row between" key={s.id}><button className="menu-item" onClick={() => {
-      insert(copyArrangement(s.blocks,s.pageId,pageId)); close()
-    }}>{s.name}</button><Button small onClick={() => act(d=>{d.settings.blockSnippets=d.settings.blockSnippets?.filter(x=>x.id!==s.id)})}>Remove</Button></div>)}</>}
+    }}><label>Template name<input className="input" autoFocus value={name} onChange={e => setName(e.target.value)}/></label><Button kind="primary" disabled={!name.trim()} type="submit">Save template</Button></form>}
+    {action === 'shelf' && <div className="block-template-picker">
+      <input className="input input-sm" autoFocus type="search" placeholder="Search block templates" aria-label="Search block templates" value={query} onChange={event=>setQuery(event.target.value)}/>
+      <label className="row gap-xs"><input type="checkbox" checked={fresh} onChange={event=>setFresh(event.target.checked)}/> Start a fresh copy</label>
+      {!matching.length && <p className="muted small">{snippets?.length?'No matching templates.':'No block templates yet.'}</p>}
+      {matching.map(s=><div className="block-template-row" key={s.id}>
+        <div className="min0 grow"><strong>{s.name}</strong><small className="muted">{s.blocks.length} {s.blocks.length===1?'block':'blocks'}</small></div>
+        <Button small icon="plus" onClick={()=>{
+          const copies=copyArrangement(s.blocks,s.pageId,pageId)
+          if (fresh) walkBlocks(copies,block=>{
+            if (block.type==='todo') block.checked=false
+            if (block.type==='panel' && block.panelType && isWorkflowType(block.panelType) && block.panelConfig) {
+              const config=block.panelConfig
+              config.values=startWorkflowRun(block.panelType,config,today()).values
+              delete config.run
+            }
+          })
+          insert(copies);close()
+        }}>Insert</Button>
+        <Button small kind="ghost" icon="trash" title={'Remove '+s.name} onClick={()=>act(d=>{d.settings.blockSnippets=d.settings.blockSnippets?.filter(x=>x.id!==s.id)})}/>
+      </div>)}
+    </div>}
     {action === 'paste' && <><Button onClick={()=>{replace({id,type:'synced',ref:request.ref,text:'',style:'reference'});close()}}>Reference</Button>
       <Button onClick={()=>{replace({id,type:'synced',ref:request.ref,text:''});close()}}>Synced preview</Button>
       <Button disabled={!original} onClick={()=>{if(original){replace(copyArrangement([original],sourcePage,pageId)[0]);close()}}}>Independent copy</Button></>}

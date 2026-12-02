@@ -6,7 +6,7 @@
 
 ## Install
 
-Download **`Deskbase-Setup-1.1.0.exe`** from the [latest release](https://github.com/vptr-dev/deskbase/releases/latest), then run the installer and follow the prompts. If Deskbase is already installed, check for the update from Settings and choose **Restart to install** when it is ready.
+Download **`Deskbase-Setup-1.2.0.exe`** from the [latest release](https://github.com/vptr-dev/deskbase/releases/latest), then run the installer and follow the prompts. If Deskbase is already installed, check for the update from Settings and choose **Restart to install** when it is ready.
 
 ## Pages and panels
 
@@ -21,6 +21,8 @@ In a task list or widget, use the gear to set up repeating tasks. Snooze an item
 **Trash** has its own page with search and restore. **Settings** and **Appearance** group advanced options under expandable sections. Choose **Windows accent** in Appearance to use the system color.
 
 Use **Desktop → Edit → Add panel → Launchers** for installed games, Windows apps and custom shortcuts. Star favourites to keep them within reach.
+
+Use **Desktop → Add panel → System controls** for brightness, sound, Wi-Fi and accessibility. Add a mood board or pegboard to a page, then select that named board in the desktop panel picker.
 
 ## Money, people and trips
 

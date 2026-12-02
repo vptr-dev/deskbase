@@ -1,5 +1,6 @@
 import { LayoutViewContext } from '../components/ModeSwitch'
-import { editLinkedPanel, linkedPanel, type WidgetSource } from './widgetSources'
+import { editLinkedPanel, linkedPanel, openPanelSource, type WidgetSource } from './widgetSources'
+import { ensureDesktopPanelSource, pagePanel } from '../../../shared/page-panel-sources'
 import { scheduledSwitch } from './workspaceSchedule'
 import { confirmAction } from './confirmation'
 import { rememberWorkspaceNavigation, showWorkspaceNavigation } from './tabs'
@@ -224,6 +225,7 @@ export async function addDeskSet(id = DESK_SETS[0].id, display?: number): Promis
         })
       }
       if (panels.length !== sizes.length) continue
+      for (const panel of panels) ensureDesktopPanelSource(d,panel,widgetDef(panel.type).name)
       d.desktop.enabled = true
       d.desktop.widgets.push(...panels)
       added = true
@@ -243,6 +245,8 @@ async function freePlace(w: number, h: number, display?: number): Promise<{ x: n
 
 const SIZE: Partial<Record<WidgetType, [number, number]>> = {
   'desktop-mode': [192, 72], 'game-launcher': [420, 340], 'app-launcher': [360, 320],
+  brightness: [310, 188],
+  volume: [265, 164], wifi: [310, 155], accessibility: [360, 215], 'mood-board': [480, 335],
   clock: [260, 260], countdown: [220, 170], stat: [220, 170], progress: [220, 220], value: [300, 190], quickadd: [380, 76], page: [260, 80],
   focus: [300, 170], text: [420, 150], image: [320, 320], week: [560, 150], calendar: [560, 270], chart: [380, 260],
   weather: [560, 270], daylight: [260, 260], system: [260, 260], timer: [128, 128], sections: [320, 420], table: [440, 260], tasks: [320, 300],
@@ -263,11 +267,25 @@ export async function addDesktopWidget(type: WidgetType, init: Partial<DeskWidge
   const id = uid()
   act((d) => {
     d.desktop.enabled = true
-    d.desktop.widgets.push({ id, type, config: { ...(def.config ?? {}) }, style: {}, layer: 'desktop', space: d.desktop.active, createdAt: Date.now(), ...init, x: pos.x, y: pos.y, w, h })
+    const panel: DeskWidget = { id, type, config: { ...(def.config ?? {}) }, style: {}, layer: 'desktop', space: d.desktop.active, createdAt: Date.now(), ...init, x: pos.x, y: pos.y, w, h }
+    ensureDesktopPanelSource(d,panel,def.name)
+    d.desktop.widgets.push(panel)
   })
   useDesk.setState({ selected: id })
   toast(`${def.name} is on your desktop`)
   return id
+}
+
+export function showPageOnDesktop(pageId: string): void {
+  const page=getData().pages[pageId]
+  const panel=page && !page.deletedAt ? pagePanel(page) : undefined
+  if (panel) void addDesktopWidget(panel.type,{config:{deskLink:{page:pageId,id:pageId,pageView:true}}})
+}
+
+export function desktopPanelName(w: DeskWidget, data = getData()): string {
+  const link=w.config.deskLink as WidgetSource | undefined
+  const source=link && linkedPanel(data,link)
+  return source ? widgetTitle(source,data) || widgetDef(source.type).name : widgetTitle(w,data) || widgetDef(w.type).name
 }
 
 // ---------- context menu ----------
@@ -369,7 +387,7 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
   const link = w.config.deskLink as WidgetSource | undefined
   const source = link ? linkedPanel(data, link) : undefined
   const widget = source ? { ...w, ...source, id: w.id } : w
-  const title = w.title ?? widgetTitle(widget, data)
+  const title = link ? desktopPanelName(w,data) : widgetTitle(widget,data)
   const setContent = (edit: (config: Record<string, any>) => void, key?: string): void => {
     if (link) act(d => editLinkedPanel(d, link, edit), { key })
     else patchDesk(id, x => edit(x.config), key)
@@ -427,17 +445,18 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
   return (
     <DocContext.Provider value={doc}>
       <Frost doc={doc} w={w} material={st.material} radius={st.radius} amount={st.blur} />
-      <WidgetActionHost widget={widget} name={title || widgetDef(widget.type).name} source={link?.block ? undefined : link ?? {page:null,id}} ownerPage={link?.page ?? undefined} desktopId={id}
+      <WidgetActionHost widget={widget} name={title || widgetDef(widget.type).name} source={{page:null,id}} ownerPage={link?.page ?? undefined} desktopId={id}
         resetTimer={() => setContent(config => { config.endsAt = null; config.left = null })}
         layoutReadOnly={!editing}
         globalActions={[
+          ...(link && source ? [{ label:'Open panel in app',icon:'pageLink',onClick:()=>openPanelSource(link,true) }] : []),
           { label: editing ? 'Switch to desktop View' : 'Switch to desktop Edit', icon: editing ? 'eye' : 'edit', onClick: () => setDeskEditing(!editing) },
           ...(editing ? [
           { label: 'Duplicate panel', icon: 'copy', onClick: () => runCommand(id,'duplicate') },
           { label: 'Hide panel', icon: 'eyeOff', onClick: () => runCommand(id,'hide') }
           ] : [])
         ]}
-        className={`dw wt-${w.type} ${widgetClass(st)} ${editing ? 'editing' : ''} ${selected && editing ? 'selected' : ''}`}
+        className={`dw wt-${widget.type} ${widgetClass(st)} ${editing ? 'editing' : ''} ${selected && editing ? 'selected' : ''}`}
         data-theme={st.theme === 'auto' ? undefined : st.theme}
         style={widgetVars(st)}
         onPointerDown={(e) => {
@@ -483,7 +502,7 @@ function specOf(w: DeskWidget, base: WidgetStyle): DeskSpec {
     id: w.id, x: w.x, y: w.y, w: w.w, h: w.h, displayId: w.config.displayId ?? null,
     // With the wallpaper at hand, the panel draws its own blur (see Frost) instead of Windows'.
     material: st.material === 'auto' ? 'glass' : frosted(st.material) && useWall.getState().wp ? 'glass' : st.material, layer: 'desktop', radius: st.radius, clickThrough: !!w.config.clickThrough,
-    title: widgetTitle(w, getData()) || widgetDef(w.type).name, group: w.group ?? null
+    title: desktopPanelName(w), group: w.group ?? null
   }
 }
 const same = (a: DeskSpec, b: DeskSpec): boolean => JSON.stringify(a) === JSON.stringify(b)

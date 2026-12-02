@@ -15,6 +15,8 @@ import { linkInfo } from './linkinfo'
 import { registerAi } from './ai'
 import { importNotionExport, importNotionPages, listNotionPages, notionDbPath } from './notion'
 import { findPlace, netStats, sysStats, weather } from './sysinfo'
+import { readBrightness, setBrightness, stopBrightness } from './brightness'
+import { openSystemSetting, readOrSetAudio, readWifi } from './system-controls'
 import { backdrop } from './wallpaper'
 import { listVersions, saveVersion } from './history'
 import { attachDesktopHost, closeAllWidgets, deskBounds, deskClose, deskDrag, deskDragEnd, deskEdit, deskFocus, deskMenu, deskPrepare, deskShow, deskUpdate, listDisplays, type DeskSpec } from './desktop'
@@ -360,6 +362,11 @@ function registerIpc(): void {
   })
   ipcMain.handle('sys:stats', (_e, drive?: string) => sysStats(drive))
   ipcMain.handle('sys:net', () => netStats())
+  ipcMain.handle('brightness:read', (_event, force: unknown) => readBrightness(force === true))
+  ipcMain.handle('brightness:set', (_event, ids: unknown, percent: unknown) => setBrightness(ids, percent))
+  ipcMain.handle('system:settings', (_event, id: unknown) => openSystemSetting(id))
+  ipcMain.handle('system:audio', (_event, direction: unknown, percent?: unknown, muted?: unknown) => readOrSetAudio(direction,percent,muted))
+  ipcMain.handle('system:wifi', () => readWifi())
   ipcMain.handle('net:places', (_e, q: string) => findPlace(String(q ?? '')))
   ipcMain.handle('net:weather', (_e, lat: number, lon: number, f: boolean) => weather(Number(lat), Number(lon), !!f))
   ipcMain.handle('app:setShell', async (_e, p: { closeToTray?: boolean; quickAddHotkey?: boolean; quickAddKey?:string }) => {
@@ -438,6 +445,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', () => showWindow())
   app.on('before-quit', () => { quitting = true })
   app.on('will-quit', () => globalShortcut.unregisterAll())
+  app.on('will-quit', stopBrightness)
   app.whenReady().then(() => {
     // Same id as the first releases, so the taskbar pin, notifications and the sign-in entry carry over.
     if (isWin) app.setAppUserModelId('com.vptrdev.planner')

@@ -9,7 +9,7 @@ async function test() {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'deskbase-storage-'))
   try {
     const built = await esbuild.build({
-      stdin: { contents: "export * from './src/main/storage'; export * from './src/main/vault'; export * from './src/main/history'", resolveDir: process.cwd() },
+      stdin: { contents: "export * from './src/main/storage'; export * from './src/main/vault'; export * from './src/main/history'; export * from './src/renderer/src/lib/workflowBlocks'", resolveDir: process.cwd() },
       write: false, bundle: true, platform: 'node', format: 'cjs', external: ['electron']
     })
     function restart() {
@@ -76,6 +76,49 @@ async function test() {
     assert.equal(migration.pages.nested.inlineTool, true)
     assert.equal(migration.pages.ordinary.inlineTool, undefined)
     assert.equal(migration.tasks.existing.title, 'Keep me')
+    const linked = store.parseImport(JSON.stringify({
+      schema: 39,
+      pages: { list: { id: 'list', title: 'Watch list', type: 'list', entries: [{ id: 'film', name: 'Original' }], blocks: [
+        { id: 'session', type: 'panel', panelType: 'game-session', panelConfig: { values: { 'field-0': 'Keep game notes' } } }
+      ] } },
+      rootOrder: ['list'],
+      desktop: { widgets: [
+        { id: 'note', type: 'note', title: 'Desktop notes', config: { text: 'Keep this', pinnedEverywhere: true }, x: 28, y: 48 },
+        { id: 'clock', type: 'clock', config: {} }
+      ] }
+    }))
+    const [note, clock] = linked.desktop.widgets
+    const source = linked.pages[note.config.deskLink.page].widgets.find(panel => panel.id === note.config.deskLink.id)
+    assert.equal(linked.schema, 44)
+    assert.equal(source.title, 'Desktop notes')
+    assert.equal(source.config.text, 'Keep this')
+    assert.equal(note.config.pinnedEverywhere, true)
+    assert.equal(note.x, 28)
+    assert.equal(clock.config.deskLink, undefined)
+    assert.equal(linked.pages.list.entries[0].id, 'film')
+    assert.equal(linked.pages.list.blocks[0].panelType, 'custom-tracker')
+    assert.equal(linked.pages.list.blocks[0].panelConfig.values['field-0'], 'Keep game notes')
+    assert.equal(linked.pages.list.blocks[0].panelConfig.fields[0].label, 'Game or group')
+    const countdowns=[{id:'legacy',title:'Old streak',mode:'since',date:'2026-11-21',previousStarts:[{from:'2026-11-19',until:'2026-11-21'}]},
+      {id:'date',title:'Repeating date',date:'2026-12-04',repeat:'weekly',time:'18:00',notes:'Keep this too'}]
+    const fasting={sessions:[{id:'recorded',start:1000,end:3000,note:'Keep the log'},{id:'active',start:4000,target:8000}]}
+    store.saveData({...linked,countdowns,fasting})
+    const reopened=restart().loadData().data
+    assert.deepEqual(reopened.countdowns,countdowns)
+    assert.deepEqual(reopened.fasting,fasting)
+    const repeat = { unit:'day', interval:2, start:'2030-02-01', weekStart:1, days:[], excludedDates:['2030-02-03'] }
+    const original = {
+      repeat,
+      fields:[{id:'one',label:'Checklist',kind:'checklist'},{id:'two',label:'Notes',kind:'note',nextRun:'clear'},{id:'three',label:'Topic',kind:'text'}],
+      values:{one:[{id:'food',text:'Bring lunch',checked:true}],two:'Original notes',three:'Study'}
+    }
+    const run = store.startWorkflowRun('custom-tracker',original,'2030-02-01')
+    assert.equal(run.values.one[0].checked,false)
+    assert.equal(run.values.two,undefined)
+    assert.equal(run.values.three,'Study')
+    assert.equal(run.history[0].values.one[0].checked,true)
+    assert.equal(run.history[0].values.two,'Original notes')
+    assert.equal(store.nextWorkflowDate({...original,run}),'2030-02-05')
     const primary=store.dataFile()
     fs.writeFileSync(primary,JSON.stringify({...sample,schema:999}))
     assert.throws(()=>store.loadData(),/newer/)

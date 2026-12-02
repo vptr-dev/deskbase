@@ -31,7 +31,7 @@ export function EmbeddedWidget({ block, locked, select }: { block: Block; locked
     editLinkedPanel(d, link ?? source, recipe)
   })
   return <WidgetActionHost layoutReadOnly={locked} className={'widget embedded-widget wt-' + w.type + ' ' + widgetClass(st)} data-theme={st.theme === 'auto' ? undefined : st.theme}
-    style={widgetVars(st)} widget={w} source={link?.block ? undefined : link ?? source} ownerPage={link?.page ?? undefined} name={name} resetTimer={() => patch(c => { c.endsAt = null; c.left = null })}>
+    style={widgetVars(st)} widget={w} source={source} ownerPage={link?.page ?? undefined} name={name} resetTimer={() => patch(c => { c.endsAt = null; c.left = null })}>
     <div className="widget-head"><Icon name={widgetDef(w.type).icon} size={14} /><strong className="grow">{name}</strong>
       {!locked && <button className="icon-btn" title="Choose a different widget" onClick={() => setChoosing(true)}><Icon name="link" size={13} /></button>}</div>
     <PanelBody><WidgetBody w={w} setConfig={(k,v) => patch(c => { c[k] = v })} /></PanelBody>

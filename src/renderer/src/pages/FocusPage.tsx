@@ -1,8 +1,8 @@
 import { create } from 'zustand'
-import { act, emit, getData, toast, useData } from '../store'
+import { act, emit, getData, setSettings, toast, useData } from '../store'
 import { api } from '../lib/api'
 import { DAYS_SHORT, addDays, dayKey, formatMinutes, parseDay, today, uid } from '../lib/util'
-import { BarChart, Button, Ring, Segmented, Stat } from '../components/ui'
+import { BarChart, Button, Progress, Ring, Segmented, Stat } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { playChime } from '../lib/sound'
 import { type NoiseKind, setNoise, setNoiseVolume } from '../lib/noise'
@@ -85,6 +85,9 @@ export function FocusPage(): JSX.Element {
   const settings = useData((d) => d.settings)
   const secs = remainingSecs(s)
   const watch = s.mode === 'stopwatch'
+  const style = settings.focusStyle ?? 'ring'
+  const fraction = watch ? (secs % 3600) / 3600 : s.total ? Math.max(0,Math.min(1,1 - secs / s.total)) : 0
+  const timer = <div className="center"><div className="clock">{fmtClock(secs)}</div><div className="muted small">{watch ? 'Stopwatch' : `Session ${s.cycle + 1}`}</div></div>
   const t = today()
   const todayMin = sessions.filter((f) => f.kind === 'focus' && dayKey(new Date(f.start)) === t).reduce((a, f) => a + f.minutes, 0)
   const weekMin = sessions.filter((f) => f.kind === 'focus' && dayKey(new Date(f.start)) > addDays(t, -7)).reduce((a, f) => a + f.minutes, 0)
@@ -101,12 +104,14 @@ export function FocusPage(): JSX.Element {
     <div className="focus-page">
       <div className="focus-main glass">
         <Segmented value={s.mode} onChange={(m) => !s.running && focusActions.reset(m)} options={[{ value: 'focus', label: 'Focus' }, { value: 'break', label: 'Short break' }, { value: 'long', label: 'Long break' }, { value: 'stopwatch', label: 'Stopwatch' }]} />
-        <Ring value={watch ? (secs % 3600) / 3600 : s.total ? 1 - secs / s.total : 0} size={240} stroke={10} color={s.mode === 'focus' || watch ? 'var(--accent)' : '#30d158'}>
-          <div className="center">
-            <div className="clock">{fmtClock(secs)}</div>
-            <div className="muted small">{watch ? 'Stopwatch' : `Session ${s.cycle + 1}`}</div>
-          </div>
-        </Ring>
+        {style==='ring' ? <Ring value={fraction} size={240} stroke={10} color="var(--accent)">{timer}</Ring> : <div className="focus-timer-face">
+          {timer}
+          {style==='bar' && <Progress value={fraction} height={9} />}
+          {style==='segments' && <div className="focus-timer-segments" aria-hidden>{Array.from({length:16},(_,index)=><i key={index} data-complete={index<Math.floor(fraction*16)} />)}</div>}
+        </div>}
+        <Segmented small value={style} onChange={focusStyle=>setSettings(draft=>{draft.focusStyle=focusStyle})} options={[
+          {value:'ring',label:'Ring'},{value:'bar',label:'Bar'},{value:'segments',label:'Segments'},{value:'numbers',label:'Numbers'}
+        ]} />
         <input id="focus-label" className="input focus-label" placeholder="What are you working on?" value={s.label} onChange={(e) => useFocus.setState({ label: e.target.value })} />
         <select id="focus-task" className="input input-sm" value={s.taskId ?? ''} onChange={(e) => {
           const task = tasks.find((x) => x.id === e.target.value)

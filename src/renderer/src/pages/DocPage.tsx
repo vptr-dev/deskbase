@@ -1,6 +1,7 @@
 import { RenameSource } from '../components/RenameSource'
 import { isDesktop } from '../lib/api'
-import { addDesktopWidget } from '../lib/desktop'
+import { showPageOnDesktop } from '../lib/desktop'
+import { pagePanel } from '../../../shared/page-panel-sources'
 import { WORKFLOW_BLOCKS, type WorkflowType } from '../lib/workflowBlocks'
 import { InlinePanel } from '../components/InlinePanel'
 import { InlineConnection } from '../components/InlineConnection'
@@ -63,7 +64,7 @@ const SLASH: SlashItem[] = [
   { type: 'columns', label: '3 columns', icon: 'columns', hint: '', cols: 3 },
   ...[4, 5, 6, 8, 12].map(cols => ({ type: 'columns' as const, label: cols + ' columns', icon: 'columns', hint: '', cols })),
   { type: 'tabs', label: 'Tabs', icon: 'tabs', hint: '' },
-  ...PAGE_TYPES.filter(p => p.type !== 'doc' && p.type !== 'database').map(p => ({
+  ...PAGE_TYPES.filter(p => p.type !== 'doc' && p.type !== 'database' && p.type !== 'reading').map(p => ({
     type: 'tool' as const, tool: p.type, icon: p.icon, label: p.type === 'calendar' ? 'Planner calendar' : p.name,
     hint: 'Inline', category: pageGroup(p.type), keywords: p.type + (p.type === 'calendar' ? ' schedule' : '')
   })),
@@ -186,7 +187,8 @@ const INLINE_COLORS = ['red', 'orange', 'green', 'blue', 'purple', 'gray']
 
 const BlockRow = memo(function BlockRow({ render }: { b: Block; deps: string; render: () => JSX.Element }): JSX.Element { return render() }, (a, z) => a.b === z.b && a.deps === z.deps)
 
-export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: boolean; col?: ColumnRef }): JSX.Element {
+export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: string; locked?: boolean; col?: ColumnRef; compatibleOnly?: boolean }): JSX.Element {
+  const catalog = compatibleOnly ? SLASH.filter(item => TEXT_TYPES.has(item.type) || ['table','divider','image','bookmark','link','columns'].includes(item.type)) : SLASH
   const blocks = useData((d) => listOf(d.pages[pageId], col) ?? EMPTY)
   const spell = useData((d) => d.settings.spellcheck)
   const [move, setMove] = useState<{ids:string[]; index:number; before:boolean} | null>(null)
@@ -356,6 +358,7 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
   }
 
   const applySlash = (id: string, s: SlashItem): void => {
+    if (!catalog.includes(s)) return
     if (s.type === 'tool' || s.creative) {
       const creative = s.creative ? creativeBlock(s.creative, pageId) : undefined
       const tool = creative?.source ?? (s.tool ? newPage(s.tool, undefined, pageId) : undefined)
@@ -399,8 +402,8 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
 
   const slashMatches = (q: string): SlashItem[] => {
     const ql = q.toLowerCase().trim()
-    if (!ql) return SLASH.filter(item => !item.category || item.label === 'Panel')
-    return SLASH.filter((s) => s.label.toLowerCase().includes(ql) || s.type.includes(ql) || s.keywords?.includes(ql))
+    if (!ql) return catalog.filter(item => !item.category || item.label === 'Panel')
+    return catalog.filter((s) => s.label.toLowerCase().includes(ql) || s.type.includes(ql) || s.keywords?.includes(ql))
   }
 
   const pickMention = (insert: string): void => {
@@ -602,8 +605,8 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
     }
     items.push(
       {label:'Move with keyboard', onClick:()=>setMove({ids:targetsOf(id),index:0,before:true})},
-      {label:'Save as snippet', onClick:()=>setRequest({ action:'save', id, ids:current().filter(x=>targetsOf(id).includes(x.id)).map(x=>x.id) })},
-      {label:'Insert snippet below', onClick:()=>setRequest({action:'shelf',id})},
+      {label:'Save as block template', onClick:()=>setRequest({ action:'save', id, ids:current().filter(x=>targetsOf(id).includes(x.id)).map(x=>x.id) })},
+      {label:'Insert block template below', onClick:()=>setRequest({action:'shelf',id})},
       {label:'Resolve page links', onClick:()=>setRequest({action:'links',id})}
     )
     if (!col) items.push({label:'Full-width section',checked:!!b.fullWidth,onClick:()=>setBlock(id,x=>{x.fullWidth=!x.fullWidth})})
@@ -677,6 +680,7 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
       }} insert={copies=>edit(bs=>{
         const index=bs.findIndex(x=>x.id===request.id)
         if(index>=0)bs.splice(index+1,0,...copies)
+        else if(request.id==='')bs.push(...copies)
       })} replace={replacement=>{edit(bs=>{const i=bs.findIndex(x=>x.id===request.id);if(i>=0)bs.splice(i,1,replacement)});lineAfter(replacement.id)}}/>}
         {insertMenu && <Popover anchor={insertMenu} onClose={() => setInsertMenu(null)} width={300} className="block-catalog" stablePoint>
           <div className="row gap-xs block-catalog-search">
@@ -690,12 +694,15 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
             }} />
             <Button small onClick={() => setBrowseBlocks(!browseBlocks)}>{browseBlocks ? 'Essentials' : 'Browse all'}</Button>
           </div>
-          <Menu onClose={() => setInsertMenu(null)} items={groupedBlockItems(browseBlocks && !insertQuery.trim() ? SLASH : slashMatches(insertQuery), item => {
+          <Menu onClose={() => setInsertMenu(null)} items={groupedBlockItems(browseBlocks && !insertQuery.trim() ? catalog : slashMatches(insertQuery), item => {
               const tail = current().at(-1)
               const id = tail?.type === 'p' && !tail.text ? tail.id : insertAfter(tail?.id ?? '')
               applySlash(id, item)
             })} />
           {insertQuery.trim() && !slashMatches(insertQuery).length && <p className="pad small muted">No matching blocks</p>}
+          {!compatibleOnly && <div className="block-catalog-templates"><Button small kind="ghost" icon="copy" onClick={()=>{
+            setInsertMenu(null);setRequest({action:'shelf',id:current().at(-1)?.id ?? ''})
+          }}>Block templates</Button></div>}
         </Popover>}
       {blocks.map((b, idx) => {
         if (hidden.has(b.id)) return null
@@ -739,7 +746,7 @@ export function BlockEditor({ pageId, locked, col }: { pageId: string; locked?: 
           case 'columns':
             content = (
               <div className="cols" style={{ gridTemplateColumns: b.widths && b.widths.length === b.cols?.length ? b.widths.map((w) => `minmax(130px, ${w}fr)`).join(' ') : `repeat(${b.cols?.length ?? 2}, minmax(130px, 1fr))` }}>
-                {(b.cols ?? []).map((_, ci) => <div key={ci} className="col"><BlockEditor pageId={pageId} locked={locked} col={{ block: b.id, index: ci }} /></div>)}
+                {(b.cols ?? []).map((_, ci) => <div key={ci} className="col"><BlockEditor pageId={pageId} locked={locked} compatibleOnly={compatibleOnly} col={{ block: b.id, index: ci }} /></div>)}
               </div>
             )
             break
@@ -941,7 +948,7 @@ function InlineTool({ block, pageId, locked, onPick }: { block: Block; pageId: s
         { label: 'Rename source', icon: 'edit', disabled: target.locked, onClick: () => setRenaming(true) },
         { label: 'Switch source', icon: 'layers', onClick: () => setPicking(value => !value) },
         ...(!target.inlineTool ? [{ label: 'Open source page', icon: 'pageLink', onClick: () => openPage(target.id) }] : []),
-        ...(isDesktop ? [{ label: 'Show on desktop', icon: 'monitor', onClick: () => addDesktopWidget(target.type === 'dashboard' ? 'dashboard' : 'pageview', { config: { pageId: target.id } }) }] : [])
+        ...(isDesktop && pagePanel(target) ? [{ label: 'Show on desktop', icon: 'monitor', onClick: () => showPageOnDesktop(target.id) }] : [])
       ]} />}
     </header>
     {picking && !locked && <SourceSelect label="Shared source" value={target.id} options={candidates.map(page => ({ value: page.id, label: page.title || info.name }))} onChange={id => { onPick(id); setPicking(false) }} />}
@@ -976,7 +983,7 @@ function InlineDatabase({ block, pageId, locked, set }: { block: Block; pageId: 
           { label: 'Rename source', icon: 'edit', disabled: target.locked, onClick: () => setRenaming(true) },
           { label: 'Switch source', icon: 'layers', onClick: () => setPicking(value => !value) },
           ...(!target.inlineTool ? [{ label: 'Open source page', icon: 'pageLink', onClick: () => openPage(target.id) }] : []),
-          ...(isDesktop ? [{ label: 'Show on desktop', icon: 'monitor', onClick: () => addDesktopWidget('database', { config: { dbId: target.id } }) }] : [])
+          ...(isDesktop ? [{ label: 'Show on desktop', icon: 'monitor', onClick: () => showPageOnDesktop(target.id) }] : [])
         ]} />}
       </header>
       {picking && !locked && <PagePicker exclude={pageId} only="database" onPick={id => { set(b => { b.ref = id }); setPicking(false) }} />}

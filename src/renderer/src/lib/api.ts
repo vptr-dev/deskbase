@@ -8,6 +8,8 @@ import { download } from './util'
 import { migrate } from '../../../main/migrations'
 import { type AiConfig, type AiProvider, type ChatMessage, type ChatOptions, PROVIDERS, listOpenAiModels, providerInfo, streamOllama, streamOpenAi } from '../../../shared/ai-core'
 import type { ImportResult, NotionPageInfo } from '../../../shared/import-types'
+import type { BrightnessReading } from '../../../shared/brightness'
+import type { AudioDirection, AudioLevel, SystemSetting, WifiState } from '../../../shared/system-controls'
 
 export interface AppInfo {
   version: string
@@ -53,6 +55,15 @@ export interface Bridge {
   onQuickAdd(cb: () => void): () => void
   openExternal(url: string): Promise<void>
   displays(): Promise<DisplayInfo[]>
+  brightness: {
+    read(force?: boolean): Promise<BrightnessReading>
+    set(ids: string[], percent: number): Promise<BrightnessReading>
+  }
+  systemControls: {
+    open(id:SystemSetting): Promise<boolean>
+    audio(direction:AudioDirection, percent?: number, muted?: boolean): Promise<AudioLevel|null>
+    wifi(): Promise<WifiState|null>
+  }
   onOpenPage(cb: (id: string) => void): () => void
   showMain(): Promise<void>
   desktopLaunchers: {
@@ -330,6 +341,11 @@ const browserBridge: Bridge = {
   onOpenPage: () => () => {},
   showMain: async () => {},
   desktopLaunchers: { catalog: async () => [], open: async () => false },
+  systemControls: { open: async () => false, audio: async () => null, wifi: async () => null },
+  brightness: {
+    read: async () => ({ monitors: [], error: 'Brightness control requires the Windows app.' }),
+    set: async () => ({ monitors: [], error: 'Brightness control requires the Windows app.' })
+  },
   launcherFiles: {pick:async()=>null,list:async()=>[]},
   launch: async (t) => { if (/^https?:/i.test(t)) window.open(t, '_blank'); return true },
   linkInfo: async (u) => { try { const h = new URL(u).hostname; return { site: h.replace(/^www\./, ''), icon: `https://${h}/favicon.ico` } } catch { return {} } },

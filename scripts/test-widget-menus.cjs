@@ -167,8 +167,11 @@ if (!process.versions.electron) {
     await waitFor('meeting workflow', () => evaluate(workflow.win, '!!document.querySelector(\'[aria-label="Add to Agenda"]\')'))
     await setInput(workflow.win, '[aria-label="Add to Agenda"]', 'Confirm handover')
     await evaluate(workflow.win, `document.querySelector('[aria-label="Add item to Agenda"]').click()`)
-    await waitFor('desktop workflow data saved into the workspace', () => evaluate(main, `__desk.getData().desktop.widgets.find(w => w.id === ${JSON.stringify(workflow.id)})
-      ?.config.values['field-1']?.[0]?.text === 'Confirm handover'`))
+    await waitFor('desktop workflow data saved on its source page', () => evaluate(main, `(() => {
+      const data = __desk.getData()
+      const link = data.desktop.widgets.find(w => w.id === ${JSON.stringify(workflow.id)})?.config.deskLink
+      return link && data.pages[link.page]?.widgets.find(w => w.id === link.id)?.config.values?.['field-1']?.[0]?.text === 'Confirm handover'
+    })()`))
     await evaluate(main, `__desk.act(d => { d.desktop.widgets = d.desktop.widgets.filter(w => w.id !== ${JSON.stringify(workflow.id)}) })`)
     console.log('The shared workflow block saves content from a real desktop widget.')
 
@@ -194,10 +197,15 @@ if (!process.versions.electron) {
     })()`))
     await evaluate(main, '__desk.openPage("native-linked-planner")')
     await waitFor('desktop action embedded in page', () => evaluate(main, `!!document.querySelector('.embedded-widget .task-title')`))
-    await evaluate(main, '__desk.act(d => { d.desktop.widgets.find(w => w.id === ' + JSON.stringify(tasks.id) + ').config.filter = "overdue" })')
+    await evaluate(main, `__desk.act(d => {
+      const link = d.desktop.widgets.find(w => w.id === ${JSON.stringify(tasks.id)}).config.deskLink
+      const panel = d.pages[link.page].widgets.find(w => w.id === link.id)
+      panel.title = 'Renamed task panel'
+      panel.config.filter = 'overdue'
+    })`)
     await waitFor('linked panel follows source filter', async () =>
-      await evaluate(main, '!!document.querySelector(".embedded-widget") && !document.querySelector(".embedded-widget .task-title")') &&
-      await evaluate(tasks.win, '!document.querySelector(".dw .task-title")'))
+      await evaluate(main, 'document.querySelector(".embedded-widget .widget-head strong")?.textContent === "Renamed task panel" && !document.querySelector(".embedded-widget .task-title")') &&
+      await evaluate(tasks.win, 'document.querySelector(".dw .widget-title")?.textContent === "Renamed task panel" && !document.querySelector(".dw .task-title")'))
     console.log('The desktop panel and linked inline block share their filter.')
 
     await evaluate(main, `document.querySelector('button[aria-label="New folder"]').click()`)
@@ -309,6 +317,25 @@ if (!process.versions.electron) {
     await evaluate(main, `[...document.querySelectorAll('[aria-label="Preview backup"] button')].find(b => b.innerText === 'Cancel').click()`)
     assert.equal(await evaluate(main, '__desk.getData().desktop.widgets.length'), 3)
     console.log('Backup preview displays workspace names and item counts and cancels safely.')
+
+    await evaluate(main, '__desk.openView("@habits")')
+    await waitFor('empty habit workspace with creation action', () => evaluate(main, `(() => {
+      const add = [...document.querySelectorAll('.habits-page button')].find(button => button.innerText.trim() === 'New habit')
+      if (!add) return false
+      add.click()
+      return true
+    })()`))
+    await waitFor('habit name field', () => evaluate(main, '!!document.querySelector("#habit-name")'))
+    await setInput(main, '#habit-name', 'Practise the piano')
+    await evaluate(main, `[...document.querySelectorAll('.modal button')].find(button => button.innerText.trim() === 'Add habit').click()`)
+    await waitFor('habit and tracker created together', () => evaluate(main, `(() => {
+      const data = __desk.getData()
+      const habit = Object.values(data.habits).find(habit => habit.name === 'Practise the piano')
+      return habit && data.pages[habit.pageId]?.type === 'habits' && document.querySelector('.habits-page').innerText.includes(habit.name)
+    })()`))
+    await evaluate(main,'__desk.openView("@time")')
+    await waitFor('time marks rendered in app',()=>evaluate(main,'!!document.querySelector(".time-page .pk-tl-mark-grid")'))
+    console.log('The app can create its first habit and show time left from the sidebar.')
 
     await evaluate(main,'__desk.api.save(__desk.getData())')
   }

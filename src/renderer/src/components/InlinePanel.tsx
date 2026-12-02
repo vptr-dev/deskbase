@@ -12,7 +12,7 @@ import { WidgetActionHost } from './WidgetActionHost'
 import { WidgetConfigFields } from './WidgetConfig'
 import { WIDGETS, WidgetBody } from './Widgets'
 
-const desktopOnly = new Set(['desktop-mode', 'dashboard', 'media', 'workspaces', 'network', 'battery', 'system'])
+const desktopOnly = new Set(['desktop-mode', 'dashboard', 'media', 'workspaces', 'network', 'battery', 'system', 'reading'])
 const panels = WIDGETS.filter(definition => !desktopOnly.has(definition.type) && !isDesktopLauncher(definition.type))
 
 export function InlinePanel({ block, pageId, locked, patch }: {

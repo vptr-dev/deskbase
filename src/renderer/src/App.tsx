@@ -24,6 +24,8 @@ import { DocPage, BlockEditor, QuickPageNote } from './pages/DocPage'
 import { FocusMini, focusActions } from './pages/FocusPage'
 import { RowProps } from './pages/DatabasePage'
 import { DesktopPage } from './pages/DesktopPage'
+import { SincePage } from './pages/SincePage'
+import { TimePage } from './pages/TimePage'
 import { taskReminderAt } from './lib/recurrence'
 import { SettingsPage } from './pages/SettingsPage'
 import { AppearancePage } from './pages/AppearancePage'
@@ -35,10 +37,12 @@ import { HistoryDialog } from './components/History'
 import { applyImport, refreshFromNotion } from './lib/importer'
 import { loadFeed, startConnections, useFeeds, useMedia } from './lib/connections'
 import { fireReminders, workspaceQuiet } from './lib/reminders'
+import { dueFastingWindow } from './lib/timeTracking'
 import { ConnectionsPage } from './pages/ConnectionsPage'
 import { isDesktop } from './lib/api'
 import { accentInk, applyCustomCss, applyLook, readableOn } from './lib/look'
-import { addDeskSet, addDesktopWidget, addSpace, runCommand, startDesktop, switchSpace } from './lib/desktop'
+import { addDeskSet, addDesktopWidget, addSpace, runCommand, showPageOnDesktop, startDesktop, switchSpace } from './lib/desktop'
+import { pagePanel } from '../../shared/page-panel-sources'
 import { watchHistory } from './lib/history'
 import { WindowControls } from './components/WindowControls'
 import { titledSource } from './lib/pageNames'
@@ -69,8 +73,11 @@ function Breadcrumbs({ page }: { page: Page }): JSX.Element {
 
 function SaveIndicator(): JSX.Element | null {
   const saving = useApp((s) => s.saving)
-  if (saving === 'saved') return null
-  return <span className={'save-status small ' + (saving === 'error' ? 'danger' : 'muted')} role={saving === 'error' ? 'alert' : 'status'}>{saving === 'error' ? 'Save failed' : 'Saving...'}</span>
+  const label = saving === 'error' ? 'Save failed' : saving === 'saving' ? 'Saving…' : 'Saved'
+  return <div className="save-status no-drag" data-save={saving}>
+    <span role="status" title={label}><Icon name={saving === 'error' ? 'alert' : saving === 'saving' ? 'refresh' : 'check'} size={13} /><span>{label}</span></span>
+    {saving === 'error' && <button className="link" type="button" onClick={() => void flushSave()}>Retry</button>}
+  </div>
 }
 
 function SubpageList({ page }: { page: Page }): JSX.Element | null {
@@ -158,6 +165,7 @@ function PageView({ id }: { id: string }): JSX.Element | null {
   if (!page) return null
   const info = typeInfo(page.type)
   const showNotes = page.type !== 'doc' && page.view?.notes
+  const listPage = page.type === 'list' || page.type === 'reading'
   return (
     <LayoutViewContext.Provider value={!!page.locked}>
     <div style={page.accent ? { "--accent":page.accent, "--accent-ink":accentInk(page.accent, dark), "--on-accent":readableOn(page.accent), "--on-accent-ink":readableOn(accentInk(page.accent, dark)) } as React.CSSProperties : undefined} className={`page ${page.fullWidth || ['calendar', 'board', 'project', 'database', 'dashboard'].includes(page.type) ? 'full' : ''} page-${page.type} ${page.cover ? 'page-has-cover' : ''}`}>
@@ -192,10 +200,13 @@ function PageView({ id }: { id: string }): JSX.Element | null {
       </div>
       {page.rowOf && <RowProps rowId={page.id} />}
       <SubpageList page={page} />
-      {showNotes && <div className="page-notes glass">
+      {showNotes && !listPage && <div className="page-notes glass">
         <BlockEditor pageId={id} locked={page.locked} />
         {page.locked && <QuickPageNote pageId={id} />}
       </div>}
+      {listPage && (!page.locked || page.blocks.some(block=>block.text || block.type!=='p')) && <details className="list-notes">
+        <summary>List blocks</summary><BlockEditor pageId={id} locked={page.locked} compatibleOnly />
+      </details>}
       {page.type === 'doc' ? <DocPage pageId={page.id} /> : <ToolBody page={page} />}
       {page.type !== 'dashboard' && <Backlinks pageId={id} />}
     </div>
@@ -396,9 +407,20 @@ function useTicker(): void {
     let n = 0
     const id = setInterval(() => {
       focusActions.tick()
-      const d = getData()
+      let d = getData()
+      const refresh = n++ % 15 === 0
+      if (refresh && d.fasting && dueFastingWindow(d.fasting)) {
+        act(draft => {
+          const log = draft.fasting
+          const due = log && dueFastingWindow(log)
+          if (!due || !log?.schedule) return
+          log.schedule.lastStart = due.start
+          log.sessions.push({id:`fast-${due.start}`,start:due.start,target:due.end})
+        }, {history:false})
+        d = getData()
+      }
       if (!d.settings.notifications || workspaceQuiet(d)) return
-      if (n++ % 15 === 0) fireReminders(d)
+      if (refresh) fireReminders(d)
       const now = Date.now()
       const due = Object.values(d.tasks).filter(t => {
         if (t.done) return false
@@ -495,7 +517,7 @@ function MainApp(): JSX.Element {
                 ...(page.view?.reviewedAt?[{label:'Clear review date',onClick:()=>updatePage(page.id,p=>{delete p.view!.reviewedAt})}]:[]),
                 { label: 'Page history' , icon: 'history', onClick: () => setOverlay('history', { pageId: page.id }) },
                 ...(page.source?.kind === 'notion' ? [{ label: 'Refresh from Notion', icon: 'refresh', onClick: () => { refreshFromNotion([page.id]) } }] : []),
-                ...(isDesktop && page.type === 'doc' ? [{ label: 'Show on desktop', icon: 'monitor', onClick: () => { addDesktopWidget(page.blocks.some((b) => b.type === 'todo') ? 'checklist' : 'pageview', { config: { pageId: page.id, hideChecked: true }, w: 340, h: 420 }) } }] : []),
+                ...(isDesktop && pagePanel(page) ? [{ label: 'Show on desktop', icon: 'monitor', onClick: () => showPageOnDesktop(page.id) }] : []),
                 { divider: true, label: '' },
                 { label: `Edited ${new Date(page.updatedAt).toLocaleString()}`, disabled: true },
                 ...(!page.locked ? [{ label: 'Move to trash', icon: 'trash', danger: true, onClick: () => trashPage(page.id) }] : [])
@@ -531,7 +553,7 @@ function MainApp(): JSX.Element {
             positions.set(location, e.currentTarget.scrollTop)
             if (positions.size > 80) positions.delete(positions.keys().next().value!)
           }}>
-          {view === '@settings' ? <SettingsPage /> : view === '@desktop' ? <DesktopPage key="desktop" /> : view === '@appearance' ? <AppearancePage key="appearance" /> : view === '@assistant' ? <AssistantPage key="assistant" /> : view === '@connections' ? <ConnectionsPage key="connections" /> : view === '@trash' ? <TrashPage /> : page && !page.deletedAt ? <PageView key={page.id} id={page.id} /> : (
+          {view === '@settings' ? <SettingsPage /> : view === '@desktop' ? <DesktopPage key="desktop" /> : view === '@habits' || view === '@since' ? <SincePage /> : view === '@time' ? <TimePage/> : view === '@appearance' ? <AppearancePage key="appearance" /> : view === '@assistant' ? <AssistantPage key="assistant" /> : view === '@connections' ? <ConnectionsPage key="connections" /> : view === '@trash' ? <TrashPage /> : page && !page.deletedAt ? <PageView key={page.id} id={page.id} /> : (
             <StartView />
           )}
         </div>

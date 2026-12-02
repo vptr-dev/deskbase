@@ -18,12 +18,13 @@ export function pageGroup(type: PageType): PageGroup {
 }
 
 export const creativeOptions = creativeNames.map(name => {
+  if (name==='Mood board'||name==='Pegboard') return {name,group:'Utilities' as const,icon:'layout-grid',desc:'A page-owned canvas for images, notes, links and palettes'}
   const group: PageGroup = name === 'Activity log' ? 'Tracking' : ['Draft comparison','Sketch practice'].includes(name) ? 'Writing'
     : ['Reference sheet','Voice ideas'].includes(name) ? 'Utilities' : 'Miscellaneous'
   return {name,group,icon:name==='Voice ideas'?'mic':'palette', desc:isCreativeDatabase(name) ? 'A database with dates, outcomes and editable fields' : 'Creative panel'}
 })
 
 export const pageCatalog = [
-  ...PAGE_TYPES.filter(item => item.type !== 'database').map(item => ({...item,group:pageGroup(item.type),creative:false as const})),
+  ...PAGE_TYPES.filter(item => item.type !== 'database' && item.type !== 'reading').map(item => ({...item,group:pageGroup(item.type),creative:false as const})),
   ...creativeOptions.map(item => ({...item,creative:true as const}))
 ]

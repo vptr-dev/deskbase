@@ -8,8 +8,10 @@
  */
 
 import { emojiToIcon, isEmoji } from '../shared/emoji-icons'
+import { migratePagePanels } from '../shared/page-panel-sources'
+import type { AppData } from '../renderer/src/types'
 
-export const CURRENT_SCHEMA = 39
+export const CURRENT_SCHEMA = 44
 
 type Raw = Record<string, any>
 
@@ -301,6 +303,26 @@ migrations[37] = d => d
 
 // Desktop libraries use new panel types and optional local configuration.
 migrations[38] = d => d
+
+// The page owns panel content. Existing desktop placements and workflow values are retained.
+migrations[39] = d => {
+  if (!d.pages || typeof d.pages !== 'object') d.pages = {}
+  if (!Array.isArray(d.rootOrder)) d.rootOrder=Object.keys(d.pages)
+  migratePagePanels(d as AppData)
+  return d
+}
+
+// Workflow runs, habit reminders and time tools extend existing records with optional settings.
+migrations[40] = d => d
+
+// Measured goals, recurring countdowns, streak settings and optional fasting history.
+migrations[41] = d => d
+
+// Desktop brightness panels save their selected displays and appearance in panel config.
+migrations[42] = d => d
+
+// System controls and expanded mood boards use optional panel and block settings.
+migrations[43] = d => d
 
 export function migrate(input: Raw): { data: Raw; from: number; changed: boolean } {
   let data: Raw = input && typeof input === 'object' ? input : {}

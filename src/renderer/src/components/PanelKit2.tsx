@@ -497,21 +497,49 @@ export function StopwatchWidget({ cfg, setConfig }: { cfg: Cfg; setConfig: SetCo
 
 // ---------- time left ----------
 export function TimeLeftWidget({ cfg }: { cfg: Cfg }): JSX.Element {
-  const now = new Date(useTick(60_000))
-  const weekStart = useData((d) => d.settings.weekStart)
-  const day0 = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  const wk0 = new Date(day0)
-  wk0.setDate(day0.getDate() - ((day0.getDay() - weekStart + 7) % 7))
-  const mo0 = new Date(now.getFullYear(), now.getMonth(), 1)
-  const mo1 = new Date(now.getFullYear(), now.getMonth() + 1, 1)
-  const yr0 = new Date(now.getFullYear(), 0, 1)
-  const yr1 = new Date(now.getFullYear() + 1, 0, 1)
+  const now = new Date(useTick(cfg.minute ? 1000 : 60_000))
+  const weekStart = useData(d=>d.settings.weekStart)
+  const lifeSettings = useData(d=>d.settings.timeAwareness)
+  const day0 = new Date(now.getFullYear(),now.getMonth(),now.getDate())
+  const day1 = new Date(now.getFullYear(),now.getMonth(),now.getDate()+1)
+  const wk0 = new Date(now.getFullYear(),now.getMonth(),now.getDate()-((now.getDay()-weekStart+7)%7))
+  const wk1 = new Date(wk0.getFullYear(),wk0.getMonth(),wk0.getDate()+7)
+  const mo0 = new Date(now.getFullYear(),now.getMonth(),1)
+  const mo1 = new Date(now.getFullYear(),now.getMonth()+1,1)
+  const yr0 = new Date(now.getFullYear(),0,1)
+  const yr1 = new Date(now.getFullYear()+1,0,1)
+  const quarter = Math.floor(now.getMonth()/3)
+  const quarter0 = new Date(now.getFullYear(),quarter*3,1)
+  const quarter1 = new Date(now.getFullYear(),(quarter+1)*3,1)
+  const minute0 = now.getTime() - now.getSeconds()*1000 - now.getMilliseconds()
+  const hour0 = minute0 - now.getMinutes()*60_000
+  const period = (id:string,label:string,start:number,end:number,size:number,unitMs:number,unit:string) => ({
+    id,label,size,f:Math.max(0,Math.min(1,(+now-start)/(end-start))),
+    left:`${Math.max(0,Math.ceil((end-+now)/unitMs))}${unit} left`
+  })
+  const startDate=lifeSettings?.lifeStart
+  const lifeStart = startDate ? new Date(startDate+'T00:00:00') : undefined
+  const endYear = lifeStart && lifeStart.getFullYear()+Math.max(1,Math.min(150,Math.trunc(Number(lifeSettings?.horizonYears))||85))
+  const lifeEnd = lifeStart && endYear && new Date(endYear,lifeStart.getMonth(),lifeStart.getDate())
   const parts = [
-    { id: 'day', label: 'Day', f: (now.getTime() - day0.getTime()) / 864e5, left: `${Math.ceil((864e5 - (now.getTime() - day0.getTime())) / 3600e3)}h left` },
-    { id: 'week', label: 'Week', f: (now.getTime() - wk0.getTime()) / (7 * 864e5), left: `${7 - Math.floor((now.getTime() - wk0.getTime()) / 864e5) - 1}d left` },
-    { id: 'month', label: MONTHS_LONG[now.getMonth()], f: (now.getTime() - mo0.getTime()) / (mo1.getTime() - mo0.getTime()), left: `${Math.ceil((mo1.getTime() - now.getTime()) / 864e5)}d left` },
-    { id: 'year', label: String(now.getFullYear()), f: (now.getTime() - yr0.getTime()) / (yr1.getTime() - yr0.getTime()), left: `${Math.ceil((yr1.getTime() - now.getTime()) / 864e5)}d left` }
-  ].filter((p) => cfg[p.id] !== false)
+    ...(cfg.minute?[period('minute','Minute',minute0,minute0+60_000,60,1000,'s')]:[]),
+    ...(cfg.hour?[period('hour','Hour',hour0,hour0+3600_000,60,60_000,'m')]:[]),
+    period('day','Day',+day0,+day1,Math.round((+day1-+day0)/3600_000),3600_000,'h'),
+    period('week','Week',+wk0,+wk1,7,864e5,'d'),
+    period('month',MONTHS_LONG[now.getMonth()],+mo0,+mo1,new Date(now.getFullYear(),now.getMonth()+1,0).getDate(),864e5,'d'),
+    ...(cfg.quarter?[period('quarter',`Quarter ${quarter+1}`,+quarter0,+quarter1,13,864e5,'d')]:[]),
+    period('year',String(now.getFullYear()),+yr0,+yr1,52,864e5,'d'),
+    ...(cfg.life && lifeStart && lifeEnd && +lifeStart<=+now?[period('life','Life estimate',+lifeStart,+lifeEnd,Math.min(cfg.fullLife?7900:660,Math.ceil((+lifeEnd-+lifeStart)/(7*864e5))),7*864e5,'w')]:[])
+  ].filter(p=>cfg[p.id]!==false)
+  if (!parts.length) return <div className="w-missing">Choose a time range in settings.</div>
+  if (cfg.look==='marks') return <div className="pk pk-tl-marks">
+    {parts.map(part=><section key={part.id} className="pk-tl-mark-row">
+      <div className="pk-tl-head"><span>{part.label}</span><span className="muted">{cfg.left!==false?part.left:`${Math.floor(part.f*100)}% elapsed`}</span></div>
+      <div className="pk-tl-mark-grid" data-shape={cfg.shape ?? lifeSettings?.shape ?? 'lines'} data-span={part.id==='life' && cfg.fullLife?'life':undefined} aria-hidden>
+        {Array.from({length:part.size},(_,index)=><i key={index} data-elapsed={index<Math.floor(part.f*part.size)}/>)}
+      </div>
+    </section>)}
+  </div>
   if (cfg.look === 'rings') {
     return (
       <div className="pk pk-tl-rings">

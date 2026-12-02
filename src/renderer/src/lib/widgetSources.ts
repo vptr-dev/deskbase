@@ -1,13 +1,16 @@
 import { availablePageTitle } from './pageNames'
+import { pagePanel, type WidgetSource } from '../../../shared/page-panel-sources'
 import type { AppData, Block, Widget, DeskWidget } from '../types'
-import { act, getData } from '../store'
+import { act, getData, openPage } from '../store'
 import { newPage } from './defaults'
+import { api } from './api'
+import { isMoodBoard } from '../../../shared/mood-board'
 
-export interface WidgetSource { page: string | null; id: string; block?: boolean }
+export type { WidgetSource } from '../../../shared/page-panel-sources'
 
 function panelBlock(blocks: Block[], id: string): Block | undefined {
   for (const block of blocks) {
-    if (block.id === id && block.type === 'panel') return block
+    if (block.id === id && (block.type === 'panel' || isMoodBoard(block))) return block
     for (const column of block.cols ?? []) {
       const found = panelBlock(column, id)
       if (found) return found
@@ -17,13 +20,16 @@ function panelBlock(blocks: Block[], id: string): Block | undefined {
 
 export function linkedPanel(d: AppData, source: WidgetSource): Pick<Widget, 'id' | 'type' | 'title' | 'config'> | undefined {
   const page = source.page ? d.pages[source.page] : undefined
+  if (source.pageView) return page && !page.deletedAt ? pagePanel(page) : undefined
   if (!source.block) return sourceWidget(d, source)
   if (!page || page.deletedAt) return
   const block = panelBlock(page.blocks, source.id)
+  if (block && isMoodBoard(block)) return {id:block.id,type:'mood-board',title:block.text.trim()||'Mood board',config:{pageId:page.id,blockId:block.id}}
   if (block?.panelType) return { id: block.id, type: block.panelType, title: block.text || undefined, config: block.panelConfig ?? {} }
 }
 
 export function editLinkedPanel(d: AppData, source: WidgetSource, edit: (config: Record<string, any>) => void): void {
+  if (source.pageView) return
   const page = source.page ? d.pages[source.page] : undefined
   if (source.page && (!page || page.deletedAt)) return
   if (source.block && page) {
@@ -39,6 +45,52 @@ export function sourceWidget(d: AppData, source: WidgetSource): Widget | DeskWid
   if (!source.page) return d.desktop.widgets.find(w => w.id === source.id)
   const p = d.pages[source.page]
   return p && !p.deletedAt ? p.widgets?.find(w => w.id === source.id) : undefined
+}
+
+export type NamedPanel = { source: WidgetSource; name: string; pageName: string; type: Widget['type']; key: string }
+export const panelSourceKey = (source: WidgetSource): string => JSON.stringify([source.page, source.id, !!source.block, !!source.pageView])
+
+type NamedPanelView = Pick<Widget,'id'|'type'|'config'|'title'>
+
+export function namedPagePanels(pages: AppData['pages'], titleOf: (panel: NamedPanelView) => string): NamedPanel[] {
+  const choices: NamedPanel[] = []
+  for (const page of Object.values(pages)) {
+    if (page.deletedAt || page.template || page.rowOf) continue
+    const pageName=page.title || 'Untitled page'
+    const add = (source: WidgetSource, panel: NamedPanelView): void => {
+      choices.push({ source, name:titleOf(panel),pageName,type:panel.type,key:panelSourceKey(source) })
+    }
+    const view=pagePanel(page)
+    if (view && (!page.inlineTool || page.type==='goals' || page.type==='habits') && !page.view?.desktopPanelSources) add({page:page.id,id:page.id,pageView:true},view)
+    for (const widget of page.widgets ?? []) add({page:page.id,id:widget.id},widget)
+    const blocks = (items: Block[]): void => {
+      for(const block of items){
+        if(block.type==='panel' && block.panelType) add({page:page.id,id:block.id,block:true}, { id:block.id, type:block.panelType, title:block.text || undefined, config:block.panelConfig ?? {} })
+        if(isMoodBoard(block)) add({page:page.id,id:block.id,block:true},{id:block.id,type:'mood-board',title:block.text.trim()||'Mood board',config:{pageId:page.id,blockId:block.id}})
+        for(const children of block.cols ?? []) blocks(children)
+      }
+    }
+    blocks(page.blocks)
+  }
+  return choices.sort((a,b)=>a.name.localeCompare(b.name) || a.pageName.localeCompare(b.pageName))
+}
+
+export function openPanelSource(source: WidgetSource, fromDesktop = false): void {
+  if (!source.page) return
+  const owner=getData().pages[source.page]
+  if (!owner || owner.deletedAt) return
+  const visibleOwner = owner.inlineTool && owner.parentId ? getData().pages[owner.parentId] : owner
+  openPage(visibleOwner && !visibleOwner.deletedAt ? visibleOwner.id : owner.id)
+  if (fromDesktop) void api.showMain()
+  if (source.pageView) return
+  let remaining=12
+  const reveal = (): void => {
+    const node=document.querySelector<HTMLElement>(`[data-${source.block?'block':'panel-id'}="${CSS.escape(source.id)}"]`)
+    if (node) { node.scrollIntoView({block:'center'});node.animate([{outline:'2px solid var(--accent-ink)'},{outline:'2px solid transparent'}],{duration:1100});return }
+    if (source.block) window.dispatchEvent(new CustomEvent('desk:reveal-block',{detail:source.id}))
+    if (remaining-- > 0) requestAnimationFrame(reveal)
+  }
+  requestAnimationFrame(reveal)
 }
 
 export function ensureTaskPlanner(preferred?: string): string {

@@ -3,6 +3,9 @@
 import type { AppData, Block, Page } from '../types'
 import { api } from './api'
 import { plainText } from './links'
+import { habitDoneOn, habitDueToday, habitWeekMet, isWeekly } from './habits'
+import { addDays, today } from './util'
+import { fastingWindows, timeAt } from './timeTracking'
 
 const MENTION = /@(\d{4}-\d{2}-\d{2})(?: (\d{1,2}):(\d{2})(?![\d:]))?(?![\w-])/g
 /** Reminders missed by up to this long (the app was closed or asleep) still come. */
@@ -43,6 +46,26 @@ function remindersIn(page: Page): Omit<Reminder, 'pageId'>[] {
 export function allReminders(d: AppData): Reminder[] {
   const out: Reminder[] = []
   for (const p of Object.values(d.pages)) if (!p.deletedAt && !p.template) for (const r of remindersIn(p)) out.push({ ...r, pageId: p.id })
+  const date=today()
+  for (const counter of d.countdowns) {
+    if (counter.mode !== 'since' || !counter.remindAfterDays) continue
+    const at = timeAt(addDays(counter.date, counter.remindAfterDays), counter.time ?? '09:00')
+    const end = counter.endDate ? timeAt(counter.endDate, counter.endTime ?? '23:59') : Infinity
+    if (Number.isFinite(at) && at <= end) out.push({ key:`streak:${counter.id}:${at}`, at, pageId:'', text:`${counter.title} · ${counter.remindAfterDays} days` })
+  }
+  if (d.fasting?.schedule?.reminders) {
+    for (const window of fastingWindows(d.fasting.schedule)) out.push({ key:`fast-start:${window.start}`, at:window.start, pageId:'', text:'Planned fast starts' })
+    const active = d.fasting.sessions.find(item => item.end === undefined && item.target !== undefined)
+    if (active?.target) out.push({key:`fast-target:${active.id}:${active.target}`,at:active.target,pageId:'',text:'Planned fast finish'})
+  }
+  for (const day of [addDays(date,-1),date,addDays(date,1)]) {
+    for (const habit of Object.values(d.habits)) {
+      const page=d.pages[habit.pageId]
+      if (!page || page.deletedAt || page.template || habit.archived || !/^([01]\d|2[0-3]):[0-5]\d$/.test(habit.reminderTime ?? '') || !habitDueToday(habit,day)) continue
+      if (habit.kind==='good' && (habitDoneOn(habit,day) || (isWeekly(habit) && habitWeekMet(habit,day)))) continue
+      out.push({key:`habit:${habit.id}:${day}`,at:new Date(day+'T'+habit.reminderTime).getTime(),pageId:page.id,text:habit.name})
+    }
+  }
   return out.sort((a, b) => a.at - b.at)
 }
 

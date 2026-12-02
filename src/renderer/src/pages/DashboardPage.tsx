@@ -1,4 +1,5 @@
 import { isDesktopLauncher } from '../../../shared/desktop-launcher'
+import { isSystemPanel } from '../../../shared/system-controls'
 import { confirmAction } from '../lib/confirmation'
 import { panelCategory, panelUsesNamedSource, type PanelCategory } from '../components/NamedSources'
 import { WidgetActionHost } from '../components/WidgetActionHost'
@@ -58,7 +59,7 @@ export function WidgetGallery({ onPick, extra }: { onPick: (type: WidgetType) =>
   const [query, setQuery] = useState('')
   const [scope, setScope] = useState<'All' | PanelCategory>('All')
   const term = query.trim().toLowerCase()
-  const available = WIDGETS.filter(widget => widget.type !== 'dashboard' && widget.type !== 'desktop-mode' && !isDesktopLauncher(widget.type) &&
+  const available = WIDGETS.filter(widget => widget.type !== 'dashboard' && widget.type !== 'desktop-mode' && widget.type !== 'mood-board' && !isSystemPanel(widget.type) && widget.type !== 'reading' && !isDesktopLauncher(widget.type) &&
     (scope === 'All' || scope === panelCategory(widget.type, widget.group)) &&
     (widget.name + ' ' + widget.desc).toLowerCase().includes(term))
   const groups = [...new Set(available.map(widget => widget.group))]
@@ -310,7 +311,7 @@ export function DashboardGrid({ pageId, bare, layoutReadOnly }: { pageId: string
             const title = widgetTitle(w, d)
             const st = fullStyle(DASH_STYLE, w.style, auto)
             return (
-              <WidgetActionHost key={w.id} widget={w} name={widgetDef(w.type).name} source={{page:pageId,id:w.id}}
+              <WidgetActionHost key={w.id} data-panel-id={w.id} widget={w} name={widgetTitle(w,d) || widgetDef(w.type).name} source={{page:pageId,id:w.id}}
                 resetTimer={() => patchWidget(pageId,w.id,x => { x.config.endsAt = null; x.config.left = null })}
                 layoutReadOnly={!editing}
                 globalActions={editing ? [{ label: 'Duplicate panel', icon: 'copy', onClick: () => updatePage(pageId,p => {

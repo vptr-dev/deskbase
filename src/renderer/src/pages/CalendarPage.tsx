@@ -12,6 +12,7 @@ import { Button, Empty, Segmented, SourceSelect } from '../components/ui'
 import { QuickAdd, TaskRow, useTaskDrawer } from '../components/TaskItems'
 import { type CalEvent, eventsByDay, useCalendarEvents } from '../lib/connections'
 import { EventRow } from '../components/PanelKit5'
+import { countdownDatesBetween, timeAt } from '../lib/timeTracking'
 
 function CalendarEvents({ events, day }: { events: CalEvent[]; day: string }) {
   const conflicts=conflictingEvents(events,day)
@@ -47,8 +48,12 @@ function Agenda({ byDay, evBy, onOpen, days, onDays }: { days: number; onDays: (
 
 export function CalendarPage({ pageId, layoutReadOnly }: { pageId: string; layoutReadOnly?: boolean }): JSX.Element {
   const pages=useData(d=>d.pages)
-  const feeds:string[]|undefined=pages[pageId]?.view?.calendarFeeds
-  const sources:string[]|undefined=pages[pageId]?.view?.sourceIds
+  const [localFeeds, setLocalFeeds] = useState<string[]>()
+  const [localSources, setLocalSources] = useState<string[]>()
+  const [localOptions, setLocalOptions] = useState<CalendarOptions>()
+  const [localMode, setLocalMode] = useState<'month' | 'week' | 'agenda'>('week')
+  const feeds:string[]|undefined=pageId ? pages[pageId]?.view?.calendarFeeds : localFeeds
+  const sources:string[]|undefined=pageId ? pages[pageId]?.view?.sourceIds : localSources
   const [meetingLength,setMeetingLength]=useState(30)
   const [meetingPicked,setMeetingPicked]=useState<string[]>([])
   const [copied,setCopied]=useState(false)
@@ -59,17 +64,23 @@ export function CalendarPage({ pageId, layoutReadOnly }: { pageId: string; layou
   const tasks = useData((d) => d.tasks)
   const habits = useData((d) => d.habits)
   const appWeekStart = useData(d => d.settings.weekStart)
-  const rawOptions = useData(d => d.pages[pageId]?.view?.calendar)
+  const storedOptions = useData(d => d.pages[pageId]?.view?.calendar)
+  const rawOptions = pageId ? storedOptions : localOptions
   const options = useMemo(() => calendarOptions(rawOptions), [rawOptions])
   const weekStart = options.weekStart ?? appWeekStart
   const [editing, setEditing] = useState(false)
-  const saveOptions = (calendar: CalendarOptions): void => updatePage(pageId, p => {
-    p.view = { ...p.view, calendar }
-  })
+  const saveOptions = (calendar: CalendarOptions): void => {
+    if (!pageId) setLocalOptions(calendar)
+    else updatePage(pageId, p => { p.view = { ...p.view, calendar } })
+  }
   const initial=useData(d=>d.pages[pageId]?.view?.calendarDay) as string|undefined
   const [cursor, setCursor] = useState(initial||today())
-  const mode: 'month' | 'week' | 'agenda' = useData((d) => d.pages[pageId]?.view?.mode ?? 'month')
-  const setMode = (m: 'month' | 'week' | 'agenda'): void => updatePage(pageId, (p) => { p.view = { ...(p.view ?? {}), mode: m } })
+  const storedMode = useData((d) => d.pages[pageId]?.view?.mode ?? 'month')
+  const mode: 'month' | 'week' | 'agenda' = pageId ? storedMode : localMode
+  const setMode = (m: 'month' | 'week' | 'agenda'): void => {
+    if (!pageId) setLocalMode(m)
+    else updatePage(pageId, (p) => { p.view = { ...(p.view ?? {}), mode: m } })
+  }
   const [dropOn, setDropOn] = useDropHighlight<string>()
   const dropProps = (k: string): React.HTMLAttributes<HTMLDivElement> => ({
     onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes('text/task')) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (dropOn !== k) setDropOn(k) } },
@@ -90,8 +101,10 @@ export function CalendarPage({ pageId, layoutReadOnly }: { pageId: string; layou
   const cancelledRecent = cancelled.filter(e=>(!feeds || feeds.includes(e.conn)) && e.start>=addDays(today(),-14)).slice(0,30)
   const countdowns=useData(d=>d.countdowns)
   const evBy = useMemo(() => {
-    const years=[Number(cursor.slice(0,4))-1,Number(cursor.slice(0,4)),Number(cursor.slice(0,4))+1]
-    const local:CalEvent[]=countdowns.flatMap(c=>(c.yearly?years.map(y=>y+c.date.slice(4)):[c.date]).filter(Boolean).map(date=>({id:c.id,title:c.title,start:date,color:c.color,conn:'countdown',connName:'Countdown',allDay:true,at:parseDay(date).getTime()})))
+    const year=Number(cursor.slice(0,4))
+    const local:CalEvent[]=countdowns.flatMap(c=>countdownDatesBetween(c, `${year-1}-01-01`, `${year+1}-12-31`).map(date=>({
+      id:`${c.id}:${date}`,title:c.title,start:date,color:c.color,conn:'countdown',connName:'Countdown',allDay:!c.time,time:c.time,at:timeAt(date,c.time)
+    })))
     return Object.fromEntries(Object.entries(eventsByDay([...(options.events?events.filter(e=>!feeds || feeds.includes(e.conn)):[]),...local])).filter(([day]) => options.weekdays.includes(parseDay(day).getDay())))
   }, [events, options,countdowns,cursor,feeds])
   const [, openTask, drawer] = useTaskDrawer()
@@ -155,8 +168,8 @@ export function CalendarPage({ pageId, layoutReadOnly }: { pageId: string; layou
         })}
       </details>}
       <CalendarSources local={sources} feeds={feeds} hideRename={layoutReadOnly}
-        setLocal={ids => updatePage(pageId, p => { p.view = { ...p.view, sourceIds: ids } })}
-        setFeeds={ids => updatePage(pageId, p => { p.view = { ...p.view, calendarFeeds: ids } })} />
+        setLocal={ids => pageId ? updatePage(pageId, p => { p.view = { ...p.view, sourceIds: ids } }) : setLocalSources(ids)}
+        setFeeds={ids => pageId ? updatePage(pageId, p => { p.view = { ...p.view, calendarFeeds: ids } }) : setLocalFeeds(ids)} />
       {timetableWeek(cursor,options.timetableStart,options.timetablePattern) && <div className="calendar-week-cycle">
         {timetableWeek(cursor,options.timetableStart,options.timetablePattern)}
       </div>}

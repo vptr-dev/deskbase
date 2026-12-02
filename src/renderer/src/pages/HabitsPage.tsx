@@ -1,12 +1,13 @@
 import { firstScheduledDate, ScheduleFields } from '../components/ScheduleFields'
 import { repeatLabel, validDay } from '../lib/recurrence'
-import { useState } from 'react'
-import { act, emit, pageItems, removeItem, unemit, upsert, useData, patch, updatePage } from '../store'
+import { useEffect, useRef, useState } from 'react'
+import { act, emit, pageItems, removeItem, unemit, useData, patch, updatePage } from '../store'
 import type { Habit } from '../types'
-import { habitNeedsCatchUp, habitBestStreak, habitDayTarget, habitDoneOn, habitDueToday, habitRate, habitScheduled, habitStreak, habitWeekCount, isWeekly } from '../lib/habits'
-import { COLORS } from '../lib/defaults'
+import { freezableDay, habitNeedsCatchUp, habitBestStreak, habitDayTarget, habitDoneOn, habitDueToday, habitRate, habitScheduled, habitStreak, habitWeekCount, isWeekly } from '../lib/habits'
+import { COLORS, newPage } from '../lib/defaults'
+import { availablePageTitle } from '../lib/pageNames'
 import { DAYS_SHORT, MONTHS_LONG, addDays, friendlyDay, parseDay, today, uid } from '../lib/util'
-import { Button, ColorDots, Empty, IconPickerButton, MenuButton, Modal, Ring, Segmented } from '../components/ui'
+import { Button, ColorDots, IconPickerButton, MenuButton, Modal, PreferenceGroup, Ring, Segmented, SourceSelect } from '../components/ui'
 import { Glyph, Icon } from '../components/Icon'
 
 export function logHabit(id: string, day: string, delta: number): void {
@@ -30,20 +31,71 @@ function newHabit(pageId: string, order: number): Habit {
   return { id: uid(), pageId, name: '', icon: 'circle-check', color: COLORS[order % COLORS.length], kind: 'good', target: 1, days: [0, 1, 2, 3, 4, 5, 6], log: {}, difficulty: 'easy', stat: null, createdAt: Date.now(), order, period: 'day', dayNotes: {}, frozen: [] }
 }
 
-function HabitEditor({ habit, onClose }: { habit: Habit; onClose: () => void }): JSX.Element {
+const habitStarters: Record<string, Pick<Habit,'name'|'icon'|'target'|'period'|'kind'>> = {
+  read:{name:'Read',icon:'book-open',target:1,period:'day',kind:'good'},
+  practice:{name:'Practice a skill',icon:'target',target:3,period:'week',kind:'good'},
+  plan:{name:'Plan tomorrow',icon:'calendar',target:1,period:'day',kind:'good'},
+  reflect:{name:'Write a reflection',icon:'notebook-pen',target:1,period:'day',kind:'good'},
+  avoid:{name:'Avoid a distraction',icon:'focus',target:1,period:'day',kind:'bad'}
+}
+
+function HabitEditor({ habit, trackerId, onClose, onSaved }: { habit: Habit; trackerId?: string; onClose: () => void; onSaved: (pageId: string) => void }): JSX.Element {
   const weekStart = useData(d => d.settings.weekStart)
+  const pages = useData(d => d.pages)
+  const trackers = Object.values(pages).filter(page => page.type==='habits' && !page.deletedAt && !page.template)
+  const existing = useData(d => !!d.habits[habit.id])
+  const openedExisting = useRef(existing)
   const [h, setH] = useState<Habit>(habit)
+  const [starter,setStarter]=useState('')
   const [pauseFrom,setPauseFrom]=useState(today)
   const [pauseUntil,setPauseUntil]=useState(today)
-  const set = (p: Partial<Habit>): void => setH({ ...h, ...p })
+  const set = (p: Partial<Habit>): void => setH(current => ({ ...current, ...p }))
+  const valid = !!h.name.trim() && (!h.schedule || !!firstScheduledDate(h.schedule)) &&
+    (h.kind==='bad' || h.period==='week' || !!h.schedule || h.days.length>0)
+  useEffect(()=>{if (openedExisting.current && !existing) onClose()},[existing,onClose])
+  function save(): void {
+    if (!valid) return
+    let destination = ''
+    act(d => {
+      const current = d.habits[habit.id]
+      if (openedExisting.current && !current) return
+      let pageId = h.pageId
+      const page = d.pages[pageId]
+      if (page && (page.deletedAt || page.type!=='habits')) pageId = ''
+      if (!d.pages[pageId]) {
+        if (trackerId) return
+        const next = newPage('habits','Habit tracker')
+        next.title = availablePageTitle(d.pages,next)
+        d.pages[next.id] = next
+        d.rootOrder.push(next.id)
+        pageId = next.id
+      }
+      const { log, dayNotes, frozen, restartOn, order, archived, ...fields } = h
+      if (current) Object.assign(current, fields, { name: h.name.trim(), pageId })
+      else {
+        const lastOrder = pageItems(d.habits,pageId).at(-1)?.order ?? -1
+        d.habits[h.id] = { ...h, name: h.name.trim(), pageId, order: lastOrder+1 }
+      }
+      destination = pageId
+    })
+    if (destination) onSaved(destination)
+    onClose()
+  }
   return (
-    <Modal onClose={onClose} width={480}>
-      <div className="modal-head"><h3>{habit.name ? 'Edit habit' : 'New habit'}</h3></div>
-      <div className="modal-body form">
+    <Modal onClose={onClose} width={540} title={existing ? 'Edit habit' : 'New habit'}>
+      <div className="modal-body form habit-editor">
+        {!existing && <SourceSelect label="Habit template" value={starter} onChange={value=>{
+          setStarter(value)
+          const template=habitStarters[value]
+          if(template)set({...template,schedule:undefined})
+        }} options={[{value:'',label:'Start blank'},...Object.entries(habitStarters).map(([value,template])=>({value,label:template.name}))]}/>}
         <div className="row gap-sm">
           <IconPickerButton value={h.icon} placeholder="circle-check" color={h.color} onChange={(icon) => set({ icon: icon || 'circle-check' })} />
-          <input id="habit-name" className="input grow" autoFocus placeholder="Habit name" value={h.name} onChange={(e) => set({ name: e.target.value })} />
+          <input id="habit-name" aria-label="Habit name" className="input grow" autoFocus placeholder="Habit name" value={h.name}
+            onChange={(e) => set({ name: e.target.value })} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();save()}}} />
         </div>
+        {!trackerId && <div className="habit-destination"><span>Tracker</span><SourceSelect label="Habit tracker" value={h.pageId} onChange={pageId=>set({pageId})}
+          options={[...trackers.map(page=>({value:page.id,label:page.title || 'Untitled tracker'})),{value:'',label:'Create a tracker'}]} /></div>}
         <label>Type</label>
         <Segmented value={h.kind} onChange={(kind) => set({ kind, schedule: kind === 'bad' ? undefined : h.schedule })} options={[{ value: 'good', label: 'Build a habit' }, { value: 'bad', label: 'Quit a habit' }]} />
         {h.kind === 'good' && <>
@@ -56,18 +108,25 @@ function HabitEditor({ habit, onClose }: { habit: Habit; onClose: () => void }):
             <label>Times per week</label>
             <Segmented small value={Math.min(7, h.target)} onChange={(target) => set({ target })} options={[1, 2, 3, 4, 5, 6, 7].map((n) => ({ value: n, label: String(n) }))} />
           </> : <>
-            <label>Times per day</label>
-            <input id="habit-target" type="number" min={1} max={50} className="input w-80" value={h.target} onChange={(e) => set({ target: Math.max(1, Number(e.target.value) || 1) })} />
+            <div className="habit-target-fields">
+              <label>Daily target<input id="habit-target" aria-label="Daily target" type="number" min={1} max={1_000_000} className="input" value={h.target}
+                onChange={event=>set({target:Math.max(1,Math.min(1_000_000,Math.trunc(event.target.valueAsNumber)||1))})}/></label>
+              <label>Unit<input className="input" placeholder="e.g. minutes or pages" value={h.unit ?? ''} maxLength={30}
+                onChange={event=>set({unit:event.target.value})}/></label>
+            </div>
             {h.schedule ? <div className="repeat-form">
               <ScheduleFields id={h.id} draft={h.schedule} onChange={schedule => set({ schedule })} />
             </div> : <><label>Days</label>
             <div className="day-picker">
               {DAYS_SHORT.map((d, i) => (
-                <button key={d} className={h.days.includes(i) ? 'active' : ''} onClick={() => set({ days: h.days.includes(i) ? h.days.filter((x) => x !== i) : [...h.days, i].sort() })}>{d[0]}</button>
+                <button key={d} type="button" aria-label={d} aria-pressed={h.days.includes(i)} className={h.days.includes(i) ? 'active' : ''} onClick={() => set({ days: h.days.includes(i) ? h.days.filter((x) => x !== i) : [...h.days, i].sort() })}>{d}</button>
               ))}
             </div></>}
           </>}
         </>}
+        <label className="habit-reminder">Reminder time<input type="time" className="input input-sm" value={h.reminderTime ?? ''}
+          onChange={event=>set({reminderTime:event.target.value || undefined})}/></label>
+        <PreferenceGroup label="Pauses, color and notes">
         <label>Pause dates</label>
         <div className="row gap-xs wrap"><input type="date" className="input input-sm" aria-label="Pause starts" value={pauseFrom} onChange={e=>setPauseFrom(e.target.value)}/>
           <input type="date" className="input input-sm" aria-label="Pause ends" value={pauseUntil} onChange={e=>setPauseUntil(e.target.value)}/>
@@ -80,12 +139,13 @@ function HabitEditor({ habit, onClose }: { habit: Habit; onClose: () => void }):
         <ColorDots value={h.color} colors={COLORS} onChange={(color) => set({ color })} />
         <label>Notes</label>
         <textarea id="habit-notes" className="input" rows={2} value={h.notes ?? ''} onChange={(e) => set({ notes: e.target.value })} />
+        </PreferenceGroup>
       </div>
       <div className="modal-foot">
-        {habit.name && <Button kind="ghost" small icon="trash" onClick={() => removeItem('habits', h.id, 'habit')}>Delete</Button>}
+        {existing && <Button kind="ghost" small icon="trash" onClick={() => removeItem('habits', h.id, 'habit')}>Delete</Button>}
         <div className="spacer" />
         <Button onClick={onClose}>Cancel</Button>
-        <Button kind="primary" disabled={!h.name.trim() || (!!h.schedule && !firstScheduledDate(h.schedule))} onClick={() => { upsert('habits', { ...h, days: h.days.length ? h.days : [0, 1, 2, 3, 4, 5, 6] }); onClose() }}>Save</Button>
+        <Button kind="primary" disabled={!valid} onClick={save}>{existing ? 'Save changes' : 'Add habit'}</Button>
       </div>
     </Modal>
   )
@@ -109,24 +169,34 @@ function Heatmap({ habit, weeks = 26 }: { habit: Habit; weeks?: number }): JSX.E
   )
 }
 
-export function HabitsPage({ pageId }: { pageId: string }): JSX.Element {
+export function HabitsPage({ pageId }: { pageId?: string }): JSX.Element {
   const all = useData((d) => d.habits)
+  const pages = useData(d=>d.pages)
   const [editing, setEditing] = useState<Habit | null>(null)
   const [detail, setDetail] = useState<string | null>(null)
+  const [amount,setAmount]=useState('')
   const [showArchived, setShowArchived] = useState(false)
   const [dragId, setDragId] = useState<string | null>(null)
   const [overId, setOverId] = useState<string | null>(null)
   const [noteDraft, setNoteDraft] = useState<{ id: string; text: string } | null>(null)
-  const mode: 'week' | 'month' = useData((d) => d.pages[pageId]?.view?.habitMode) ?? 'week'
-  const habits = pageItems(all, pageId).filter((h) => !!h.archived === showArchived)
+  const [tracker,setTracker] = useState('')
+  const [overviewMode,setOverviewMode] = useState<'week'|'month'>('week')
+  const trackers=Object.values(pages).filter(page=>page.type==='habits' && !page.deletedAt && !page.template)
+  const selectedTracker=pageId || (trackers.some(page=>page.id===tracker)?tracker:'')
+  const mode: 'week' | 'month' = pageId ? pages[pageId]?.view?.habitMode ?? 'week' : overviewMode
+  const habits = (selectedTracker ? pageItems(all,selectedTracker) : Object.values(all).sort((a,b)=>a.order-b.order))
+    .filter(h=>pages[h.pageId] && !pages[h.pageId].deletedAt && !!h.archived===showArchived)
   const t = today()
   const days = Array.from({ length: 7 }, (_, i) => addDays(t, i - 6))
   const scheduledToday = habits.filter((h) => h.kind === 'good' && habitDueToday(h, t))
   const doneToday = scheduledToday.filter((h) => habitDoneOn(h, t)).length
+  const openNew = (): void => setEditing(newHabit(selectedTracker || trackers[0]?.id || '', habits.length))
   const reorder = (from: string, to: string): void => {
     if (from === to) return
     act((d) => {
-      const list = pageItems(d.habits, pageId).filter((h) => !!h.archived === showArchived)
+      const owner=d.habits[from]?.pageId
+      if (!owner || owner!==d.habits[to]?.pageId) return
+      const list = pageItems(d.habits, owner).filter((h) => !!h.archived === showArchived)
       const ids = list.map((h) => h.id)
       const fi = ids.indexOf(from)
       const ti = ids.indexOf(to)
@@ -144,16 +214,21 @@ export function HabitsPage({ pageId }: { pageId: string }): JSX.Element {
         </div>)}
       </details>}
 
-      <div className="toolbar">
+      <div className="toolbar habit-toolbar">
         <Ring value={scheduledToday.length ? doneToday / scheduledToday.length : 0} size={40} stroke={4}><span className="small">{doneToday}/{scheduledToday.length}</span></Ring>
         <div className="toolbar-text"><div className="strong">Today</div><div className="muted small">{scheduledToday.length - doneToday} left</div></div>
         <div className="spacer" />
-        <Segmented small value={mode} onChange={(v) => updatePage(pageId, (p) => { p.view = { ...(p.view ?? {}), habitMode: v } })} options={[{ value: 'week', label: 'Week' }, { value: 'month', label: 'Month' }]} />
+        {!pageId && trackers.length>1 && <SourceSelect label="Filter by habit tracker" value={selectedTracker} onChange={setTracker}
+          options={[{value:'',label:'All trackers'},...trackers.map(page=>({value:page.id,label:page.title || 'Untitled tracker'}))]}/>}
+        <Segmented small value={mode} onChange={(v) => {
+          if (pageId) updatePage(pageId,p=>{p.view={...p.view,habitMode:v}})
+          else setOverviewMode(v)
+        }} options={[{ value: 'week', label: 'Week' }, { value: 'month', label: 'Month' }]} />
         <Button kind="ghost" small icon={showArchived ? 'eye' : 'eyeOff'} onClick={() => setShowArchived(!showArchived)}>{showArchived ? 'Active' : 'Archived'}</Button>
-        <Button kind="primary" small icon="plus" onClick={() => setEditing(newHabit(pageId, habits.length))}>New habit</Button>
+        <Button kind="primary" small icon="plus" onClick={openNew}>New habit</Button>
       </div>
 
-      {habits.length === 0 ? null : mode === 'month' ? <MonthChains habits={habits} /> : (
+      {habits.length === 0 ? <div className="habit-empty muted"><Icon name="repeat" size={20}/><span>{showArchived?'No archived habits.':'No habits yet.'}</span></div> : mode === 'month' ? <MonthChains habits={habits} onEdit={setEditing} /> : (
         <div className="habit-table glass">
           <div className="habit-head">
             <div />
@@ -165,15 +240,18 @@ export function HabitsPage({ pageId }: { pageId: string }): JSX.Element {
             const weekly = isWeekly(h)
             const need = habitDayTarget(h)
             const frozen = new Set(h.frozen ?? [])
+            const missed = detail===h.id && !h.archived ? freezableDay(h) : null
             const note = h.dayNotes?.[t] ?? ''
             const recentNotes = Object.entries(h.dayNotes ?? {}).filter(([, v]) => v.trim()).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 5)
             return (
               <div key={h.id} className={`habit-row ${overId === h.id && dragId !== h.id ? 'drag-over' : ''}`}
                 onDragOver={(e) => { if (dragId) { e.preventDefault(); setOverId(h.id) } }}
                 onDrop={(e) => { e.preventDefault(); if (dragId) reorder(dragId, h.id); setDragId(null); setOverId(null) }}>
-                <button className="habit-name" draggable onDragStart={(e) => { setDragId(h.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', h.id) }} onDragEnd={() => { setDragId(null); setOverId(null) }} onClick={() => setDetail(detail === h.id ? null : h.id)}>
+                <button className="habit-name" draggable onDragStart={(e) => { setDragId(h.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', h.id) }} onDragEnd={() => { setDragId(null); setOverId(null) }} onClick={() => {setDetail(detail === h.id ? null : h.id);setAmount('')}}>
                   <span className="habit-icon" style={{ background: h.color + '26', color: h.color }}><Glyph value={h.icon} fallback="circle-check" size={16} /></span>
-                  <span className="habit-title">{h.name}{h.schedule && <span className="muted small"> · {repeatLabel(h.schedule)}</span>}{h.kind === 'bad' && <span className="muted small"> · quitting</span>}{weekly && <span className="muted small"> · {habitWeekCount(h, t)}/{h.target} this week</span>}</span>
+                  <span className="habit-title">{h.name}{h.schedule && <span className="muted small"> · {repeatLabel(h.schedule)}</span>}{h.kind === 'bad' && <span className="muted small"> · quitting</span>}{weekly && <span className="muted small"> · {habitWeekCount(h, t)}/{h.target} this week</span>}
+                    {!selectedTracker && trackers.length>1 && <small className="habit-tracker-name muted">{pages[h.pageId]?.title}</small>}
+                  </span>
                 </button>
                 {days.map((k) => {
                   const v = h.log[k] ?? 0
@@ -223,6 +301,17 @@ export function HabitsPage({ pageId }: { pageId: string }): JSX.Element {
                         {recentNotes.map(([k, v]) => <div key={k} className="history-row"><span className="ellipsis">{v}</span><span /><span className="muted small">{friendlyDay(k)}</span></div>)}
                       </div>
                     )}
+                    {missed && <Button small kind="ghost" icon="snowflake" onClick={()=>patch('habits',h.id,habit=>{
+                      if (!habitDoneOn(habit,missed) && habitScheduled(habit,missed)) habit.frozen=[...new Set([...(habit.frozen ?? []),missed])]
+                    })}>Protect {friendlyDay(missed).toLowerCase()}</Button>}
+                    {h.kind==='good' && !weekly && !!h.unit?.trim() && <form className="row gap-sm wrap" onSubmit={event=>{
+                      event.preventDefault();const value=Number(amount)
+                      if(Number.isFinite(value)&&value>0&&value<=1_000_000){logHabit(h.id,t,value);setAmount('')}
+                    }}>
+                      <span className="small">{h.log[t] ?? 0}/{h.target} {h.unit}</span>
+                      <input className="input input-sm w-80" aria-label={'Log '+h.unit} type="number" min="0.01" max="1000000" step="any" value={amount} onChange={event=>setAmount(event.target.value)}/>
+                      <Button small type="submit" disabled={!(Number(amount)>0)}>Log amount</Button>
+                    </form>}
                     {h.notes && <p className="muted">{h.notes}</p>}
                   </div>
                 )}
@@ -231,13 +320,16 @@ export function HabitsPage({ pageId }: { pageId: string }): JSX.Element {
           })}
         </div>
       )}
-      {editing && <HabitEditor habit={editing} onClose={() => setEditing(null)} />}
+      {editing && <HabitEditor key={editing.id} habit={editing} trackerId={pageId} onClose={() => setEditing(null)} onSaved={destination=>{
+        if (!editing.name) setShowArchived(false)
+        if (!pageId && tracker) setTracker(destination)
+      }} />}
     </div>
   )
 }
 
 /** Whole-month "don't break the chain" view: one strip per habit, done days link up. */
-function MonthChains({ habits }: { habits: Habit[] }): JSX.Element {
+function MonthChains({ habits, onEdit }: { habits: Habit[]; onEdit: (habit: Habit) => void }): JSX.Element {
   const t = today()
   const [ym, setYm] = useState(t.slice(0, 7))
   const [y, m] = ym.split('-').map(Number)
@@ -265,7 +357,7 @@ function MonthChains({ habits }: { habits: Habit[] }): JSX.Element {
           const elapsed = counted.length
           return (
             <div key={h.id} className="chain-row" style={{ ['--n' as any]: count, ['--c' as any]: h.color }}>
-              <span className="chain-name ellipsis" title={h.name}><Glyph value={h.icon} size={13} color={h.color} /> {h.name}</span>
+              <button type="button" className="chain-name ellipsis" title={'Edit '+h.name} onClick={()=>onEdit(h)}><Glyph value={h.icon} size={13} color={h.color} /> {h.name}</button>
               {days.map((k, i) => {
                 const on = k <= t && done(k)
                 const prev = i > 0 && days[i - 1] <= t && done(days[i - 1])

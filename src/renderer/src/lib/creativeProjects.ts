@@ -8,7 +8,7 @@ const registers = {
   'Game asset register': ['Asset type', 'Source file', 'Concept art'],
   'Scene board': ['Character', 'Location', 'Point of view']
 } as const
-export const creativeNames = [...Object.keys(registers).filter(name => name === 'Activity log'), 'Reference sheet', 'Sketch practice', 'Draft comparison', 'Voice ideas'] as const
+export const creativeNames = [...Object.keys(registers).filter(name => name === 'Activity log'), 'Mood board', 'Pegboard', 'Reference sheet', 'Sketch practice', 'Draft comparison', 'Voice ideas'] as const
 
 export function creativeBlock(kind: string, parentId: string, title = kind): { block: Block; source?: Page } {
   if (Object.hasOwn(registers, kind)) {
@@ -21,7 +21,9 @@ export function creativeBlock(kind: string, parentId: string, title = kind): { b
     db.views.push({id:uid(),name:'By status',type:'board',groupBy:status.id,cardProps:fields.map(f=>f.id)})
     return { block: {id:uid(),type:'database',text:'',ref:source.id}, source }
   }
-  return { block: {id:uid(),type:'studio',text:'',style:kind,entries:[]} }
+  const mood=kind==='Mood board'||kind==='Pegboard'
+  return { block: {id:uid(),type:'studio',text:mood?title:'',style:kind,entries:[],
+    ...(kind==='Pegboard'?{moodBoard:{shape:'pinned',surface:'dots',snap:true}}:{})} }
 }
 
 export function creativeProject(kind: string, title: string, parentId: string | null): { page: Page; source?: Page } {

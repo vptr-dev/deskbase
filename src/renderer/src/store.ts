@@ -57,22 +57,26 @@ export function toast(text: string, opts: Omit<Toast, 'id' | 'text'> = {}): void
 
 // ---------- persistence ----------
 let saveTimer: ReturnType<typeof setTimeout> | null = null
+let saveRevision = 0
 function scheduleSave(): void {
+  saveRevision++
   useApp.setState({ saving: 'saving' })
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = setTimeout(flushSave, 450)
 }
 export async function flushSave(): Promise<void> {
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = null }
+  const revision = ++saveRevision
+  useApp.setState({ saving: 'saving' })
   try {
     await api.save(getData())
-    useApp.setState({ saving: 'saved' })
+    if (revision === saveRevision) useApp.setState({ saving: 'saved' })
   } catch {
-    useApp.setState({ saving: 'error' })
+    if (revision === saveRevision) useApp.setState({ saving: 'error' })
   }
 }
 window.addEventListener('beforeunload', () => {
-  if (saveTimer) api.saveSync(getData())
+  if (useApp.getState().saving !== 'saved') api.saveSync(getData())
 })
 
 export async function boot(): Promise<void> {
@@ -182,6 +186,9 @@ export const fireConfetti = (): void => { if (!getData().settings.reduceMotion) 
 /** Views that aren't pages. */
 export const APP_VIEWS = {
   '@desktop': { title: 'Desktop', icon: 'monitor' },
+  '@habits': { title: 'Since', icon: 'repeat' },
+  '@since': { title: 'Since', icon: 'repeat' },
+  '@time': { title: 'Time', icon: 'clock' },
   '@appearance': { title: 'Appearance', icon: 'palette' },
   '@assistant': { title: 'Assistant', icon: 'sparkle' },
   '@connections': { title: 'Connections', icon: 'plug' },

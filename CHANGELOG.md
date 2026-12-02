@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.2.0 — 2026-12-02
+
+- Added Desktop System controls for multi-monitor brightness, speaker and microphone levels, Wi-Fi status, and accessibility shortcuts.
+- Expanded page-owned mood boards and pegboards with canvases, galleries, layers, tags and desktop mirrors.
+- Added Since and Time tools for habits, elapsed streaks, measurable aims, recurring countdowns, Planner, Focus and fasting.
+- Expanded custom lists and made content panels on the desktop link back to named page sources.
+
 ## 1.1.0 — 2026-11-30
 
 - Added Desktop-only Game and App launchers with automatic discovery, favourites, recents, and custom shortcuts.

@@ -1,4 +1,6 @@
 import { isDesktopLauncher, type CustomShortcut } from '../../../shared/desktop-launcher'
+import { migratePagePanels } from '../../../shared/page-panel-sources'
+import { listOptions, type ListValue } from './listFields'
 import { normalizeHousehold } from './household'
 import { wishlistCategories } from './wishlist'
 import type { AppData, AssistantChat, AssistantMessage, AssistantPreset, AssistantSettings, Block, Connection, DbSchema, Desktop, Look, Page, PageType, Settings, WidgetStyle } from '../types'
@@ -6,10 +8,14 @@ import { emojiToIcon } from '../../../shared/emoji-icons'
 import { serviceIds } from '../../../shared/services'
 import { boardKey } from '../../../shared/trello'
 import { normalizeRepeat, validDay } from './recurrence'
+import { normalizeGoalQuantity } from './goalQuantity'
+import { normalizeBrightnessConfig } from '../../../shared/brightness'
+import { boardSettings, isMoodBoard } from '../../../shared/mood-board'
+import { normalizeFasting, spanDuration, streakUnits, validTime } from './timeTracking'
 import { uid } from './util'
 
 /** Matches CURRENT_SCHEMA in src/main/migrations.ts (saving stamps that value anyway). */
-export const SCHEMA = 39
+export const SCHEMA = 44
 
 export const PAGE_TYPES: { type: PageType; name: string; icon: string; desc: string }[] = [
   { type: 'doc', name: 'Page', icon: 'file-text', desc: 'Notes and documents' },
@@ -27,7 +33,7 @@ export const PAGE_TYPES: { type: PageType; name: string; icon: string; desc: str
   { type: 'household', name: 'Household', icon: 'home', desc: 'Recipes, weekly meals and household stock' },
   { type: 'journal', name: 'Journal', icon: 'notebook-pen', desc: 'Daily notes and entries' },
   { type: 'goals', name: 'Goals', icon: 'target', desc: 'Goals and milestones' },
-  { type: 'list', name: 'Collection', icon: 'list-checks', desc: 'Organize movies, games, books or another list with your own categories' },
+  { type: 'list', name: 'Custom list', icon: 'list-checks', desc: 'Organize entries with typed fields, categories and checklists' },
   { type:'reading',name:'Reading list',icon:'book-open',desc:'Track books and pages read' },
   { type:'workout',name:'Workout log',icon:'activity',desc:'Record sets, reps and weight by exercise' },
   { type: 'study', name: 'Study deck', icon: 'graduation-cap', desc: 'Review flashcards by subject' },
@@ -258,6 +264,7 @@ function normBlocks(list: any[]): Block[] {
     const out: Block = { ...b, id: typeof b.id === 'string' && b.id ? b.id : uid(), type: typeof b.type === 'string' ? b.type : 'p', text: typeof b.text === 'string' ? b.text : '' }
     if (out.iconColor !== undefined && !optionalColor(out.iconColor)) delete out.iconColor
     if (out.type === 'studio') out.entries = Array.isArray(b.entries) ? b.entries.filter((item:any)=>item && typeof item.id==='string').map((item:any)=>({...item,title:typeof item.title==='string'?item.title:'',notes:typeof item.notes==='string'?item.notes:''})) : []
+    if (isMoodBoard(out) && out.moodBoard) out.moodBoard=boardSettings(out.moodBoard)
     if (out.type === 'tool' && typeof out.ref !== 'string') delete out.ref
     if (out.type === 'connection' && typeof out.connectionId !== 'string') delete out.connectionId
     if (out.type === 'panel' && typeof out.panelType !== 'string') delete out.panelType
@@ -333,6 +340,7 @@ export function normalize(raw: any): AppData {
   const d: AppData = {
     ...base,
     ...raw,
+    schema: Number.isSafeInteger(raw.schema) ? Math.max(SCHEMA, raw.schema) : SCHEMA,
     pages: obj(raw.pages),
     rootOrder: Array.isArray(raw.rootOrder) ? raw.rootOrder : Object.keys(raw.pages ?? {}),
     settings: normalizeSettings(raw.settings),
@@ -340,7 +348,17 @@ export function normalize(raw: any): AppData {
     recent: Array.isArray(raw.recent) ? raw.recent : [],
     tags: obj(raw.tags),
     assistant: normalizeAssistant(raw.assistant),
-    countdowns: Array.isArray(raw.countdowns) ? raw.countdowns.filter((c: any) => c && typeof c === 'object' && c.id).map((c: any) => ({ title: '', date: '', color: '#0a84ff', ...c, icon: emojiToIcon(c.icon, 'calendar') })) : [],
+    countdowns: Array.isArray(raw.countdowns) ? raw.countdowns.filter((c: any) => c && typeof c === 'object' && c.id).map((c: any) => ({
+      title:'',date:'',color:'#0a84ff',...c,icon:emojiToIcon(c.icon,'calendar'),
+      mode:c.mode==='since'?'since':undefined,notes:typeof c.notes==='string'?c.notes:undefined,
+      repeat:['weekly','fortnightly','monthly','yearly'].includes(c.repeat)?c.repeat:undefined,
+      time:validTime(c.time)?c.time:undefined,endTime:validTime(c.endTime)?c.endTime:undefined,endDate:validDay(c.endDate)?c.endDate:undefined,
+      goalDays:Number.isSafeInteger(c.goalDays) && c.goalDays>0?c.goalDays:undefined,remindAfterDays:Number.isSafeInteger(c.remindAfterDays) && c.remindAfterDays>0?c.remindAfterDays:undefined,
+      unit:streakUnits.includes(c.unit)?c.unit:undefined,
+      previousStarts:Array.isArray(c.previousStarts)?c.previousStarts.filter((item:any)=>item && spanDuration(item)>0):undefined,
+      checklist:Array.isArray(c.checklist)?c.checklist.filter((item:any)=>item && typeof item.id==='string' && typeof item.text==='string').map((item:any)=>({...item,checked:!!item.checked})):undefined
+    })) : [],
+    fasting: normalizeFasting(raw.fasting),
     values: obj(raw.values),
     rules: Array.isArray(raw.rules) ? raw.rules.filter((r: any) => r && typeof r === 'object' && r.id && r.valueId) : [],
     desktop: normalizeDesktop(raw.desktop),
@@ -354,11 +372,21 @@ export function normalize(raw: any): AppData {
     p.icon = p.icon ? emojiToIcon(p.icon, typeInfo(p.type).icon) : ''
     p.children = Array.isArray(p.children) ? [...new Set(p.children.filter((c: unknown) => typeof c === 'string'))] : []
     if(p.type==='workout')p.workouts=(Array.isArray(p.workouts)?p.workouts:[]).filter(w=>w&&typeof w.exercise==='string'&&Number.isFinite(w.reps)&&Number.isFinite(w.sets)&&Number.isFinite(w.weight))
-    if (p.type === 'list'||p.type==='reading') p.entries = (Array.isArray(p.entries) ? p.entries : []).filter(e => e && typeof e.name === 'string').map(e => {
-      const target = Number.isFinite(e.target) ? Math.max(1,e.target) : 1
-      return { ...e, id: e.id || uid(), name: e.name, category:typeof e.category==='string'?e.category:undefined, target, done: Number.isFinite(e.done) ? Math.max(0,Math.min(target,e.done)) : 0, unit: typeof e.unit === 'string' ? e.unit : '' }
-    })
-    if (p.type==='list') p.removedEntries=Array.isArray(p.removedEntries)?p.removedEntries.filter(r=>r && typeof r.id==='string' && typeof r.name==='string'):[]
+    if (p.type === 'list' || p.type === 'reading') {
+      const entries = (rawEntries: Page['entries']): NonNullable<Page['entries']> => (Array.isArray(rawEntries) ? rawEntries : []).filter(e => e && typeof e.name === 'string').map(e => {
+        const target = Number.isFinite(e.target) ? Math.max(1,e.target) : 1
+        const validValue = (value: unknown): value is ListValue => typeof value === 'string' || typeof value === 'boolean' ||
+          typeof value === 'number' && Number.isFinite(value) || Array.isArray(value) && value.every(item => typeof item === 'string')
+        return { ...e, id: e.id || uid(), name: e.name, category:typeof e.category==='string'?e.category:undefined, target,
+          done: Number.isFinite(e.done) ? Math.max(0,Math.min(target,e.done)) : 0, unit: typeof e.unit === 'string' ? e.unit : '',
+          description: typeof e.description === 'string' ? e.description : undefined,
+          properties: Object.fromEntries(Object.entries(obj(e.properties)).filter((entry): entry is [string,ListValue] => validValue(entry[1]))),
+          blocks: Array.isArray(e.blocks) ? normBlocks(e.blocks) : undefined }
+      })
+      p.entries = entries(p.entries)
+      p.removedEntries = entries(p.removedEntries)
+      if (p.view?.collection || p.type==='reading') p.view = { ...p.view, collection: listOptions(p) }
+    }
     if (p.type==='homehub') {
       const home=p.home || {}
       const photos=Array.isArray(home.photos)?home.photos.filter(p=>p && typeof p.name==='string' && typeof p.data==='string' && /^data:image\//.test(p.data)).slice(0,32):[]
@@ -567,6 +595,8 @@ export function normalize(raw: any): AppData {
   }
   for (const h of Object.values(d.habits)) {
     h.log = h.log ?? {}
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(h.reminderTime ?? '')) delete h.reminderTime
+    if (typeof h.unit!=='string') delete h.unit
     h.pauses=Array.isArray(h.pauses)?h.pauses.filter(p=>p&&validDay(p.from)&&validDay(p.until)&&p.from<=p.until):[]
     if(!validDay(h.restartOn))delete h.restartOn
     if (h.schedule) {
@@ -580,7 +610,10 @@ export function normalize(raw: any): AppData {
     h.frozen = Array.isArray(h.frozen) ? h.frozen : []
     h.icon = emojiToIcon(h.icon, 'circle-check')
   }
-  for (const g of Object.values(d.goals)) g.icon = emojiToIcon(g.icon, 'target')
+  for (const g of Object.values(d.goals)) {
+    g.icon = emojiToIcon(g.icon, 'target')
+    if (g.progressMode === 'quantity' || g.quantity) g.quantity = normalizeGoalQuantity(g.quantity)
+  }
   for (const m of Object.values(d.metrics)) m.icon = emojiToIcon(m.icon, 'activity')
   delete (d as any).profile
   for (const v of Object.values(d.values)) {
@@ -594,6 +627,7 @@ export function normalize(raw: any): AppData {
   }
   d.rules = d.rules.filter((r) => d.values[r.valueId])
   relinkReplaced(d)
+  migratePagePanels(d)
   return d
 }
 
@@ -684,6 +718,16 @@ function normalizeSettings(raw: any): Settings {
   s.panelViews=Array.isArray(s.panelViews)?s.panelViews.filter(v=>v&&typeof v.name==='string'&&typeof v.type==='string'&&v.config&&typeof v.config==='object'):[]
   s.repeatPatterns=Array.isArray(s.repeatPatterns)?s.repeatPatterns.flatMap(v=>{const rule=normalizeRepeat(v?.rule);return v&&typeof v.name==='string'&&typeof rule==='object'?[{name:v.name,rule}]:[]}):[]
   s.blockSnippets = Array.isArray(s.blockSnippets) ? s.blockSnippets.filter(x => x && typeof x.id === 'string' && typeof x.name === 'string' && typeof x.pageId === 'string' && Array.isArray(x.blocks)).map(x => ({ ...x, blocks: normBlocks(x.blocks) })) : []
+  if (s.timeAwareness) {
+    const time=s.timeAwareness
+    s.timeAwareness={
+      layout:time.layout==='bars'||time.layout==='rings' ? time.layout : 'marks',
+      shape:time.shape==='dots'||time.shape==='squares' ? time.shape : 'lines',
+      lifeStart:validDay(time.lifeStart)?time.lifeStart:undefined,
+      horizonYears:Number.isInteger(time.horizonYears)?Math.max(1,Math.min(150,time.horizonYears!)):85
+    }
+  }
+  if (s.focusStyle && !['ring','bar','segments','numbers'].includes(s.focusStyle)) delete s.focusStyle
   s.savedThemes=Array.isArray(s.savedThemes)?s.savedThemes.filter(t=>t&&typeof t.name==='string'&&typeof t.json==='string'):[]
   s.hiddenThemePresets = Array.isArray(s.hiddenThemePresets) ? [...new Set(s.hiddenThemePresets.filter(v => typeof v === 'string'))] : []
   s.themeDirty = s.themeDirty === true
@@ -770,10 +814,11 @@ function normalizeLauncher(config: Record<string, any>, game: boolean): void {
 function normalizeDesktopConfig(raw: unknown, type: string): Record<string, any> {
   const config = { ...obj(raw) }
   if (isDesktopLauncher(type)) normalizeLauncher(config, type === 'game-launcher')
+  if (type === 'brightness') normalizeBrightnessConfig(config)
   if (!config.deskLink) return config
   const link = obj(config.deskLink)
   if (typeof link.page === 'string' && link.page && typeof link.id === 'string' && link.id) {
-    config.deskLink = { page: link.page, id: link.id, ...(link.block === true ? { block: true } : {}) }
+    config.deskLink = { page: link.page, id: link.id, ...(link.block === true ? { block: true } : {}), ...(link.pageView === true ? { pageView: true } : {}) }
   } else delete config.deskLink
   return config
 }

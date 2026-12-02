@@ -33,7 +33,9 @@ export function AppMenu(): JSX.Element {
     View: [
       { label: 'Toggle sidebar', onClick: () => setSettings(s => { s.sidebarCollapsed = !s.sidebarCollapsed }) },
       { label: 'Appearance', onClick: () => openView('@appearance') },
-      { label: 'Desktop panels', onClick: () => openView('@desktop') }
+      { label: 'Desktop panels', onClick: () => openView('@desktop') },
+      { label: 'Habits', onClick: () => openView('@habits') },
+      { label: 'Time', onClick: () => openView('@time') }
     ],
     History: [
       { label: 'Back', disabled: !tab?.back.length, onClick: goBack },

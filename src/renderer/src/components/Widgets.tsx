@@ -1,4 +1,7 @@
 import { isDesktopLauncher } from '../../../shared/desktop-launcher'
+import { BrightnessPanel } from './BrightnessPanel'
+import { NetworkControls, VolumePanel } from './SystemControls'
+import { MoodBoardPanel } from './MoodBoard'
 import { DesktopLauncher } from './DesktopLaunchers'
 import { ModeSwitch } from './ModeSwitch'
 import { ToolBody } from '../pages/ToolBody'
@@ -15,7 +18,7 @@ import { taskQuickAddDefaults } from '../lib/quickAdd'
 import { blockTextColor } from '../lib/look'
 import { SERVICES, isService, serviceIds } from '../../../shared/services'
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
-import { getData, openPage, setOverlay, updatePage, useData } from '../store'
+import { getData, openPage, openView, setOverlay, updatePage, useData } from '../store'
 import type { AppData, Block, Page, Task, Widget, WidgetType } from '../types'
 import { formatValue, valueNow, valueSeries } from '../lib/values'
 import { habitDayTarget, habitDoneOn, habitDueToday } from '../lib/habits'
@@ -33,7 +36,8 @@ import { DaylightWidget, MonthWidget, RingClock, SectionsWidget, SystemWidget, T
 import { BatteryWidget, ClockStyles, DaylightStyles, LauncherWidget, MoonWidget, QuoteWidget, SearchWidget, StopwatchWidget, SystemStyles, TimeLeftWidget, WeatherStyles, WorldClockWidget, zoned } from './PanelKit2'
 import { focusActions, fmtClock, remainingSecs, useFocus } from '../pages/FocusPage'
 import { goalProgress } from '../pages/GoalsPage'
-import { nextDate } from './Countdowns'
+import { goalQuantitySummary } from '../lib/goalQuantity'
+import { nextDate, streakStats, timeAt } from '../lib/timeTracking'
 import { DatabaseView } from '../pages/DatabasePage'
 import { DashboardGrid } from '../pages/DashboardPage'
 import { pickImageData } from '../lib/image'
@@ -50,7 +54,7 @@ export type AnyWidget = Pick<Widget, 'id' | 'type' | 'config' | 'title'>
 export type SetConfig = (key: string, value: any) => void
 
 export const WIDGETS: { type: WidgetType; name: string; icon: string; desc: string; w: number; h: number; config?: Record<string, any>; group: 'Work' | 'Plan' | 'Track' | 'More' | 'Connections' | 'Blocks' }[] = [
-  { type: 'list', name:'Collection', icon:'list-checks', desc:'A named list with your own categories and fields', w:4,h:4,group:'Track' },
+  { type: 'list', name:'Custom list', icon:'list-checks', desc:'A named list with typed fields, categories and checklists', w:4,h:4,group:'Track' },
   {type:'reading',name:'Reading list',icon:'book-open',desc:'Books and reading progress',w:4,h:4,group:'Plan'},
   {type:'workout',name:'Workout log',icon:'activity',desc:'Exercise sessions and sets',w:4,h:4,group:'Plan'},
   { type: 'study', name:'Study deck', icon:'graduation-cap', desc:'Review flashcards from one subject', w:4,h:4,group:'Plan' },
@@ -69,6 +73,11 @@ export const WIDGETS: { type: WidgetType; name: string; icon: string; desc: stri
   { type: 'game-launcher', name: 'Game launcher', icon: 'gamepad-2', desc: 'Find installed games, star favourites and launch your library', w: 5, h: 4, group: 'More', config: { launcherView: 'grid' } },
   { type: 'app-launcher', name: 'App launcher', icon: 'app-window', desc: 'Open Windows apps and custom shortcuts from one panel', w: 5, h: 4, group: 'More', config: { launcherView: 'list' } },
   { type: 'desktop-mode', name: 'Desktop mode switch', icon: 'toggle-left', desc: 'Switch the desktop between View and Edit', w: 3, h: 1, group: 'More', config: { pinnedEverywhere: true } },
+  { type: 'brightness', name: 'Brightness', icon: 'sun', desc: 'Adjust one or several monitors', w: 4, h: 2, group: 'More', config: { look: 'slider', shape: 'rounded', mode: 'separate' } },
+  { type: 'volume', name: 'Volume', icon: 'volume-2', desc: 'Adjust and mute default speakers or microphone', w: 4, h: 2, group: 'More' },
+  { type: 'wifi', name: 'Wi-Fi', icon: 'wifi', desc: 'Connection status and Windows network settings', w: 4, h: 2, group: 'More' },
+  { type: 'accessibility', name: 'Accessibility', icon: 'settings', desc: 'Custom shortcuts for vision, hearing and input settings', w: 4, h: 3, group: 'More' },
+  { type: 'mood-board', name: 'Mood board', icon: 'layout-grid', desc: 'A linked board from a page', w: 6, h: 4, group: 'More' },
   {type:'workspaces', name:'Workspace switcher', icon:'layout', desc:'Switch desktop workspaces', w:3,h:2,group:'Work',config:{pinnedEverywhere:true,look:'cycle'}},
   { type: 'launcher', name: 'Launcher', icon: 'rocket', desc: 'Open websites, apps, files and folders with one click', w: 4, h: 2, group: 'Work', config: { items: [], look: 'grid' } },
   { type: 'search', name: 'Web search', icon: 'search', desc: 'Search the web from the desktop', w: 4, h: 1, group: 'Work', config: { engine: 'google' } },
@@ -309,9 +318,9 @@ function HabitsWidget({id}:{id?:string}): JSX.Element {
   const pages = useData((d) => d.pages)
   const t = today()
   const list = Object.values(habits).filter((h) => (!id || h.pageId===id) && !h.archived && pages[h.pageId] && !pages[h.pageId].deletedAt && habitDueToday(h, t))
-  if (!list.length) return <Missing text="No habits for today." />
   return (
     <div className="w-scroll">
+      {!list.length && <Missing text="No habits for today." />}
       {list.map((h) => {
         const v = h.log[t] ?? 0
         const done = h.kind === 'good' && v >= habitDayTarget(h)
@@ -325,6 +334,7 @@ function HabitsWidget({id}:{id?:string}): JSX.Element {
           </div>
         )
       })}
+      <Button small kind="ghost" icon="repeat" onClick={()=>openView('@habits')}>Manage habits</Button>
     </div>
   )
 }
@@ -381,12 +391,22 @@ function NoteWidget({ w, setConfig }: { w: AnyWidget; setConfig: SetConfig }): J
 
 function CountdownWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const look: string = cfg.look ?? 'number'
+  const saved = useData(d=>cfg.countdownId ? d.countdowns.find(entry=>entry.id===cfg.countdownId) : undefined)
   useTick(look === 'clock' ? 1000 : 60_000)
-  if (!cfg.date) return <Missing text="Set a date in the panel settings." />
-  const date = nextDate({ date: cfg.date, yearly: !!cfg.yearly })
+  if (cfg.countdownId && !saved) return <Missing text="Saved date unavailable." />
+  const targetDate = saved?.date || cfg.date
+  if (!targetDate) return <Missing text="Set a date in the panel settings." />
+  const date = nextDate(saved ?? { date: targetDate, yearly: !!cfg.yearly })
   const n = diffDays(date, today())
-  const target = new Date(`${date}T${/^\d\d:\d\d$/.test(cfg.time ?? '') ? cfg.time : '00:00'}`).getTime()
-  const title = cfg.title || friendlyDay(date)
+  const target = timeAt(date, saved ? saved.time : cfg.time)
+  const title = saved?.title || cfg.title || friendlyDay(date)
+  if (saved?.mode==='since') {
+    const stats = streakStats(saved)
+    return <div className="w-stat">
+      <div className="w-stat-num glass-text">{stats.amount}</div><div className="w-label ellipsis">{stats.amount===1?stats.unit.slice(0,-1):stats.unit} · {title}</div>
+      {cfg.showStart && <span className="w-label ellipsis">{longDate(saved.date)}</span>}
+    </div>
+  }
   if (look === 'clock') {
     const left = Math.max(0, target - Date.now())
     const parts: [number, string][] = [[Math.floor(left / 86400000), 'days'], [Math.floor(left / 3600000) % 24, 'hours'], [Math.floor(left / 60000) % 60, 'min'], [Math.floor(left / 1000) % 60, 'sec']]
@@ -403,14 +423,14 @@ function CountdownWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
     const done = Math.min(1, Math.max(0, diffDays(today(), from) / total))
     if (look === 'ring') return (
       <div className="w-cd look-ring">
-        <Ring value={done * 100} size={92} stroke={7}><span className="w-cd-ring-n glass-text">{n === 0 ? '!' : Math.abs(n)}</span><span className="w-cd-ring-l">{n === 0 ? 'today' : n === 1 ? 'day' : 'days'}</span></Ring>
+          <Ring value={done} size={92} stroke={7}><span className="w-cd-ring-n glass-text">{n === 0 ? '!' : Math.abs(n)}</span><span className="w-cd-ring-l">{n === 0 ? 'today' : Math.abs(n) === 1 ? 'day' : 'days'}</span></Ring>
         <div className="w-label ellipsis">{title}</div>
       </div>
     )
     return (
       <div className="w-cd look-bar">
         <div className="row between"><span className="strong ellipsis">{title}</span><span className="muted small nowrap">{n === 0 ? 'Today' : n < 0 ? `${-n} days ago` : `${n} day${n === 1 ? '' : 's'} left`}</span></div>
-        <Progress value={done * 100} height={8} />
+          <Progress value={done} height={8} />
         <div className="muted small">{longDate(date)}</div>
       </div>
     )
@@ -418,7 +438,7 @@ function CountdownWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   return (
     <div className="w-stat">
       <div className="w-stat-num glass-text">{n === 0 ? 'Today' : Math.abs(n)}</div>
-      <div className="w-label ellipsis">{n === 0 ? cfg.title : `${n < 0 ? 'days since' : n === 1 ? 'day until' : 'days until'} ${cfg.title || friendlyDay(date)}`}</div>
+      <div className="w-label ellipsis">{n === 0 ? title : `${n < 0 ? 'days since' : n === 1 ? 'day until' : 'days until'} ${title}`}</div>
     </div>
   )
 }
@@ -456,6 +476,7 @@ function GoalsWidget({id}:{id?:string}): JSX.Element {
       {list.map((g) => (
         <button key={g.id} className="today-goal" onClick={() => openPage(g.pageId)}>
           <Glyph value={g.icon} fallback="target" size={15} color={g.color} /><span className="grow ellipsis">{g.title}</span>
+          {g.progressMode === 'quantity' && g.quantity && <span className="goal-quantity-summary muted small">{goalQuantitySummary(g.quantity)}</span>}
           <Progress value={goalProgress(g, tasks)} color={g.color} className="w-80" />
         </button>
       ))}
@@ -484,7 +505,7 @@ function DesktopModePanel(): JSX.Element {
   return <div className="desktop-mode-panel"><ModeSwitch scope="Desktop" editing={editing} onChange={setDeskEditing} /></div>
 }
 
-type WidgetBodyProps = { w: AnyWidget; setConfig: SetConfig; locked?: boolean; desktop?: boolean; patchConfig?: (edit: (config: Record<string, any>) => void) => void }
+type WidgetBodyProps = { w: AnyWidget; setConfig: SetConfig; locked?: boolean; desktop?: boolean; preview?: boolean; patchConfig?: (edit: (config: Record<string, any>) => void) => void }
 
 const RenderingWidgets = createContext<string[]>([])
 
@@ -503,7 +524,7 @@ export function WidgetBody(props: WidgetBodyProps): JSX.Element {
   return <RenderingWidgets.Provider value={[...ancestors,props.w.id]}><WidgetScope.Provider value={scope}><WidgetContent {...props} /></WidgetScope.Provider>{button && props.w.type !== 'button' && <div className="widget-action"><CustomButton config={button} /></div>}</RenderingWidgets.Provider>
 }
 
-function WidgetContent({ w, setConfig, locked, desktop, patchConfig }: WidgetBodyProps): JSX.Element {
+function WidgetContent({ w, setConfig, locked, desktop, preview, patchConfig }: WidgetBodyProps): JSX.Element {
   const c = w.config
   if (isDesktopLauncher(w.type)) return desktop && patchConfig
     ? <DesktopLauncher key={w.id + ':' + w.type} kind={w.type === 'game-launcher' ? 'games' : 'apps'} config={c} patchConfig={patchConfig} />
@@ -532,6 +553,10 @@ function WidgetContent({ w, setConfig, locked, desktop, patchConfig }: WidgetBod
     case 'timeleft': return <TimeLeftWidget cfg={c} />
     case 'moon': return <MoonWidget cfg={c} />
     case 'desktop-mode': return <DesktopModePanel />
+    case 'brightness': return desktop ? <BrightnessPanel cfg={c} preview={preview} /> : <Missing text="Available on the desktop." />
+    case 'volume': return desktop ? <VolumePanel key={c.direction} cfg={c} preview={preview} /> : <Missing text="Available on the desktop." />
+    case 'wifi': case 'accessibility': return desktop ? <NetworkControls cfg={c} preview={preview} wifi={w.type==='wifi'} /> : <Missing text="Available on the desktop." />
+    case 'mood-board': return <MoodBoardPanel pageId={c.pageId} blockId={c.blockId} />
     case 'workspaces': return <WorkspaceSwitcher look={c.look}/>
     case 'launcher': return <LauncherWidget cfg={c} id={w.id} />
     case 'search': return <SearchWidget cfg={c} />
@@ -585,6 +610,7 @@ export function widgetTitle(w: AnyWidget, d: AppData): string {
     case 'deadlines': return 'Coming up'
     case 'events': return 'Events'
     case 'media': return ''
+    case 'brightness': return 'Brightness'
     case 'mail': { const cn = d.connections.find((x) => x.id === w.config.conn) ?? d.connections.find((x) => x.kind === 'mail'); return cn?.name || 'Inbox' }
     case 'todoist': return w.config.show === 'all' ? 'Todoist' : w.config.show === 'week' ? 'This week' : 'Today'
     case 'feed': { const cn = d.connections.find((x) => x.id === w.config.conn) ?? d.connections.find((x) => x.kind === 'rss'); return cn?.name || 'News' }

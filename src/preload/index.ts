@@ -1,4 +1,5 @@
 import type { LauncherKind, LauncherPickMode, LaunchRequest } from '../shared/desktop-launcher'
+import type { AudioDirection, SystemSetting } from '../shared/system-controls'
 import { contextBridge, ipcRenderer } from 'electron'
 
 const api = {
@@ -44,6 +45,15 @@ const api = {
   launch: (target: string) => ipcRenderer.invoke('app:launch', target),
   linkInfo: (url: string) => ipcRenderer.invoke('net:linkInfo', url),
   displays: () => ipcRenderer.invoke('app:displays'),
+  brightness: {
+    read: (force?: boolean) => ipcRenderer.invoke('brightness:read', force),
+    set: (ids: string[], percent: number) => ipcRenderer.invoke('brightness:set', ids, percent)
+  },
+  systemControls: {
+    open: (id:SystemSetting) => ipcRenderer.invoke('system:settings',id),
+    audio: (direction:AudioDirection, percent?: number, muted?: boolean) => ipcRenderer.invoke('system:audio',direction,percent,muted),
+    wifi: () => ipcRenderer.invoke('system:wifi')
+  },
   onOpenPage: (cb: (id: string) => void) => {
     const fn = (_e: unknown, id: string): void => cb(id)
     ipcRenderer.on('app:openPage', fn)

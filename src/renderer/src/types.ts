@@ -58,9 +58,21 @@ export type BlockType =
 export interface StudioEntry {
   id: string; title: string; notes: string; image?: string; later?: string; credit?: string
   rating?: number; color?: string; x?: number; y?: number; done?: boolean; audio?: string
+  kind?: 'note' | 'image' | 'swatch' | 'link' | 'heading'
+  width?: number; height?: number; angle?: number; tag?: string; url?: string; pinned?: boolean; fit?: 'cover' | 'contain'
+}
+export interface MoodBoardSettings {
+  layout?: 'canvas' | 'gallery'
+  surface?: 'dots' | 'grid' | 'cork' | 'plain'
+  ratio?: 'wide' | 'square' | 'tall'
+  snap?: boolean
+  shape?: 'rounded' | 'square' | 'pinned'
+  captions?: boolean
+  tint?: string
 }
 export interface Block {
   entries?: StudioEntry[]
+  moodBoard?: MoodBoardSettings
   fullWidth?: boolean
   id: string
   type: BlockType
@@ -142,6 +154,9 @@ export interface ListEntry {
   lender?:string; returnBy?:string; handover?:string; spoiler?:string
   runs?:{id:string;date:string;notes:string}[]
   fields?:Record<string,string>
+  description?: string
+  properties?: Record<string, import('./lib/listFields').ListValue>
+  blocks?: Block[]
 }
 export interface WorkoutSet { routine?:string; id:string; date:string; exercise:string; sets:number; reps:number; weight:number; unit:string }
 export interface DiagramMask { x:number; y:number; width:number; height:number }
@@ -348,7 +363,7 @@ export type WidgetType =
   | 'value' | 'chart' | 'progress' | 'tasks' | 'habits' | 'database' | 'calendar' | 'clock'
   | 'note' | 'countdown' | 'focus' | 'quickadd' | 'stat' | 'page' | 'goals'
   | 'pageview' | 'checklist' | 'dashboard' | 'image' | 'text' | 'agenda' | 'week'
-  | 'weather' | 'daylight' | 'system' | 'timer' | 'sections' | 'table'
+  | 'weather' | 'daylight' | 'system' | 'brightness' | 'volume' | 'wifi' | 'accessibility' | 'mood-board' | 'timer' | 'sections' | 'table'
   | 'game-launcher' | 'app-launcher' | 'desktop-mode' | 'worldclock' | 'stopwatch' | 'timeleft' | 'moon' | 'workspaces' | 'launcher' | 'search' | 'quote' | 'battery'
   | 'tracker' | 'wishlist' | 'button' | 'list' | 'study' | 'reading' | 'workout'
   | 'network' | 'calculator' | 'recent' | 'dbchart' | 'activity' | 'deadlines' | 'events' | 'feed' | 'github' | 'mail' | 'todoist' | 'media'
@@ -606,6 +621,8 @@ export interface Task {
 }
 
 export interface Habit {
+  reminderTime?: string
+  unit?: string
   pauses?: {from:string;until:string}[]
   restartOn?: string
   id: string
@@ -648,6 +665,23 @@ export interface JournalEntry {
 
 export interface Milestone { id: string; title: string; done: boolean }
 
+export interface GoalQuantityEntry {
+  id: string
+  date: string
+  delta: number
+  note?: string
+}
+
+export interface GoalQuantity {
+  direction: 'up' | 'down'
+  start: number
+  target: number
+  step: number
+  unit: string
+  startDate: string
+  entries: GoalQuantityEntry[]
+}
+
 export interface Goal {
   id: string
   pageId: string
@@ -656,8 +690,9 @@ export interface Goal {
   icon: string
   deadline?: string | null
   milestones: Milestone[]
-  progressMode: 'milestones' | 'manual' | 'tasks'
+  progressMode: 'milestones' | 'manual' | 'tasks' | 'quantity'
   manual: number
+  quantity?: GoalQuantity
   color: string
   done: boolean
   doneAt?: number | null
@@ -694,6 +729,7 @@ export interface FocusSession {
 /** A place for weather and daylight. */
 export interface Place { name: string; lat: number; lon: number }
 export interface Settings {
+  timeAwareness?: { layout?: 'marks' | 'bars' | 'rings'; lifeStart?: string; horizonYears?: number; shape?: 'lines' | 'squares' | 'dots' }
   submenuSide?:'left'|'right'
   panelMenus?:Partial<Record<WidgetType,{pinned:string[];hidden:string[]}>>
   blockSnippets?: { id:string; name:string; pageId:string; blocks:Block[] }[]
@@ -721,6 +757,7 @@ export interface Settings {
   startPage: string
   lastPage: string | null
   focusMinutes: number
+  focusStyle?: 'ring' | 'bar' | 'segments' | 'numbers'
   breakMinutes: number
   longBreakMinutes: number
   longBreakEvery: number
@@ -741,7 +778,26 @@ export interface Settings {
   quickAddHotkey: boolean
 }
 
-export interface Countdown { id: string; title: string; date: string; icon: string; color: string; yearly?: boolean }
+export type CountdownRepeat = 'weekly' | 'fortnightly' | 'monthly' | 'yearly'
+export type StreakUnit = 'hours' | 'days' | 'weeks' | 'months' | 'years'
+export interface StreakSpan { from: string; until: string; fromTime?: string; untilTime?: string }
+export interface Countdown {
+  id: string; title: string; date: string; icon: string; color: string; yearly?: boolean
+  mode?: 'until' | 'since'; notes?: string
+  checklist?: { id: string; text: string; checked: boolean }[]
+  repeat?: CountdownRepeat
+  time?: string
+  unit?: StreakUnit
+  goalDays?: number
+  remindAfterDays?: number
+  endDate?: string
+  endTime?: string
+  previousStarts?: StreakSpan[]
+}
+
+export interface FastingSession { id: string; start: number; end?: number; target?: number; note?: string }
+export interface FastingSchedule { days: number[]; start: string; end: string; automatic: boolean; reminders: boolean; lastStart?: number }
+export interface FastingLog { sessions: FastingSession[]; schedule?: FastingSchedule }
 
 export interface AssistantMessage {
   id: string
@@ -797,6 +853,7 @@ export interface AppData {
   tags: Record<string, string>
   assistant: { chats: AssistantChat[]; active: string | null; settings: AssistantSettings }
   countdowns: Countdown[]
+  fasting?: FastingLog
   values: Record<string, TrackedValue>
   rules: ValueRule[]
   desktop: Desktop
