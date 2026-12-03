@@ -4,6 +4,7 @@ import katex from 'katex'
 import 'katex/dist/katex.min.css'
 import { getData, toast, updatePage, useData } from '../store'
 import { api } from '../lib/api'
+import { blockAlignment, blockAlignments, blockWidth, validBlockWidth } from '../lib/blockLayout'
 import { typeInfo } from '../lib/defaults'
 import { imageToDataUrl, pickImage } from '../lib/image'
 import { backlinks, hasInline, pageByTitle, pageForLink, parseInline, plainText, scrollToBlock } from '../lib/links'
@@ -190,7 +191,33 @@ export function BookmarkBlock({ block, locked, set }: { block: Block; locked?: b
 
 // ---------- image ----------
 
-const IMG_WIDTHS = ['25', '50', '75', '100']
+const BLOCK_WIDTHS = [25, 50, 75, 100]
+
+export function BlockLayoutFields({ block, set, narrowOnAlign }: { block: Block; set: SetBlock; narrowOnAlign?: (block: Block) => boolean }): JSX.Element {
+  const width = blockWidth(block)
+  const alignment = blockAlignment(block) ?? (block.type === 'equation' ? 'center' : 'left')
+  return <div className="block-layout-fields">
+    <div className="block-layout-line">
+      <span className="small muted" id={`block-align-${block.id}`}>Alignment</span>
+      <div className="segmented segmented-sm" role="group" aria-labelledby={`block-align-${block.id}`}>
+        {blockAlignments.map(({ value, label }) => <button type="button" key={value}
+          className={alignment === value ? 'active' : ''} aria-pressed={alignment === value} onClick={() => set(b => {
+            b.layoutAlign = value
+            if (value !== 'left' && b.layoutWidth === undefined && blockWidth(b) === 100 && narrowOnAlign?.(b)) b.layoutWidth = 75
+          })}>{label}</button>)}
+      </div>
+    </div>
+    <div className="block-layout-line">
+      <span className="small muted">Width</span>
+      <Segmented small value={width} options={BLOCK_WIDTHS.map(value => ({ value, label: value + '%' }))}
+        onChange={value => set(b => { b.layoutWidth = value })} />
+    </div>
+    <label>Custom width ({width}%)<input type="range" value={width} min={10} max={100} onChange={e => {
+      const value = e.target.valueAsNumber
+      if (validBlockWidth(value)) set(b => { b.layoutWidth = value }, `block-width:${block.id}`)
+    }} /></label>
+  </div>
+}
 
 export async function imageFromFile(file: Blob): Promise<string> {
   return imageToDataUrl(file, 1800, 1800, 0.86)
@@ -219,9 +246,8 @@ export function ImageBlock({ block, locked, set }: { block: Block; locked?: bool
       </Empty>
     )
   }
-  const width = Number(block.style) >= 10 && Number(block.style) <= 100 ? String(Number(block.style)) : '100'
   return (
-    <figure className="img-block" data-align={block.imageAlign} style={{ width: width + '%' }}
+    <figure className="img-block"
       onDragOver={(e) => { if (!locked && e.dataTransfer.types.includes('Files')) e.preventDefault() }}
       onDrop={(e) => { const f = [...e.dataTransfer.files].find((x) => x.type.startsWith('image/')); if (f && !locked) { e.preventDefault(); upload(f) } }}>
       <img src={block.url} alt={block.imageAlt ?? block.text} draggable={false} />
@@ -236,16 +262,7 @@ export function ImageBlock({ block, locked, set }: { block: Block; locked?: bool
         setOptions(null)
       }}>
         <div className="image-options">
-          <span className="small muted">Width</span>
-          <Segmented small value={width} options={IMG_WIDTHS.map(value => ({ value, label: value + '%' }))} onChange={value => set(b => { b.style = value })} />
-          <label>Custom width ({width}%)<input type="range" value={width} min={10} max={100} onChange={e => {
-            const value = e.target.valueAsNumber
-            if (Number.isFinite(value) && value >= 10 && value <= 100) set(b => { b.style = String(value) }, 'img-size:' + block.id)
-          }} /></label>
-          <label>Alignment<select className="input input-sm" value={block.imageAlign ?? 'left'} onChange={e => {
-            const value = e.target.value as Block['imageAlign']
-            set(b => { b.imageAlign = value })
-          }}><option value="left">Left</option><option value="center">Centre</option><option value="right">Right</option></select></label>
+          <BlockLayoutFields block={block} set={set} narrowOnAlign={() => true} />
           <label>Alternative text<input className="input input-sm" value={block.imageAlt ?? block.text}
             placeholder="Describe the image" onChange={e => {
               const value = e.target.value
@@ -437,8 +454,10 @@ export function SyncedBlock({ block, locked }: { block: Block; locked?: boolean 
   const title = page?.title || 'Untitled'
   return (
     <div className="synced">
-      <button className="synced-from" title="Open the original" onClick={(e) => { openFromClick(srcPage, e); setTimeout(() => scrollToBlock(srcBlock), 120) }}>
-        <Icon name="refresh" size={11} /> {src ? title : 'Original deleted'}
+      <button type="button" className="synced-from linked-original" title={src ? `Open original · ${title}` : 'Original unavailable'}
+        disabled={!src} aria-label={src ? 'Open original' : undefined}
+        onClick={(e) => { openFromClick(srcPage, e); setTimeout(() => scrollToBlock(srcBlock), 120) }}>
+        <Icon name="external" size={12} /> <span>{src ? title : 'Original unavailable'}</span>
       </button>
       {src && block.style !== 'reference' ? (
         src.type === 'divider' ? <hr /> : (

@@ -16,6 +16,9 @@ export function PanelSourcePicker({ options, source, choose, initialOpen, onDism
   const select = (panel: NamedPanel): void => { choose(panel); close() }
   const entries: CatalogEntry[] = options.map(panel => ({
     id: panel.key, label: panel.name, icon: widgetDef(panel.type).icon, tags: panel.tags,
+    tagKey: panel.source.pageView ? `page:${panel.source.id}`
+      : `source:${panel.source.block ? 'block' : panel.source.page ? 'panel' : 'desktop'}:${panel.source.id}`,
+    fallbackTagKey: panel.connectionId ? `connection:${panel.connectionId}` : undefined,
     group: panel.connectionId ? 'Connections' : panel.source.pageView ? 'Pages' : panel.source.page ? 'Page blocks & panels' : 'Desktop panels',
     description: `${panel.pageName} · ${widgetDef(panel.type).name}`, chosen: panel === selected,
     choose: () => select(panel)
@@ -25,7 +28,7 @@ export function PanelSourcePicker({ options, source, choose, initialOpen, onDism
     if (!type || connection.off || options.some(panel => panel.connectionId === connection.id)) continue
     const info = CONN_INFO[connection.kind]
     const name = connection.name || info.name
-    entries.push({ id: 'connection:' + connection.id, group: 'Connections', label: name, icon: info.icon,
+    entries.push({ id: 'connection:' + connection.id, tagKey: 'connection:' + connection.id, group: 'Connections', label: name, icon: info.icon,
       description: `${info.name} · Creates a source page`, choose: () => {
         const source = createConnectionPage(connection.id, name, null, false)
         select({ source, key: panelSourceKey(source), name, pageName: name, type, connectionId: connection.id })

@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { APP_VIEWS, isView, setOverlay, useData } from '../store'
 import { typeInfo } from '../lib/defaults'
-import { closeOtherTabs, closeTab, moveTab, newTab, openFromClick, switchTab, useTabs } from '../lib/tabs'
+import { closeOtherTabs, closeTab, moveTab, newTab, openFromClick, showTabBeside, switchTab, useTabs } from '../lib/tabs'
 import { Glyph, Icon } from './Icon'
 import { Menu, Popover } from './ui'
 import type { Page } from '../types'
 
-function tabLook(page: string | null, pages: Record<string, Page>): { title: string; icon: string; color?: string } {
+export function tabLook(page: string | null, pages: Record<string, Page>): { title: string; icon: string; color?: string } {
   if (isView(page)) return APP_VIEWS[page]
   const p = page ? pages[page] : undefined
   if (!p || p.deletedAt) return { title: 'New tab', icon: 'grid' }
@@ -17,6 +17,7 @@ function tabLook(page: string | null, pages: Record<string, Page>): { title: str
 export function TabStrip({ captionSpace }: { captionSpace: boolean }): JSX.Element {
   const tabs = useTabs((s) => s.tabs)
   const active = useTabs((s) => s.active)
+  const split = useTabs(s => s.split)
   const pages = useData((d) => d.pages)
   const [drag, setDrag] = useState<string | null>(null)
   const [over, setOver] = useState<number | null>(null)
@@ -31,6 +32,7 @@ export function TabStrip({ captionSpace }: { captionSpace: boolean }): JSX.Eleme
             key={t.id}
             role="tab"
             aria-selected={t.id === active}
+            data-split={split?.includes(t.id) || undefined}
             tabIndex={0}
             title={look.title}
             className={`tab no-drag ${t.id === active ? 'active' : ''} ${over === i && drag && drag !== t.id ? 'drop-before' : ''}`}
@@ -66,6 +68,7 @@ export function TabStrip({ captionSpace }: { captionSpace: boolean }): JSX.Eleme
           <Menu onClose={() => setMenu(null)} items={[
             { label: 'New tab', icon: 'plus', hint: 'Ctrl T', onClick: () => newTab() },
             { label: 'Duplicate tab', icon: 'copy', onClick: () => newTab(tabs.find((t) => t.id === menu.id)?.page ?? null) },
+            { label: 'Open side by side', icon: 'columns', onClick: () => showTabBeside(menu.id === active ? undefined : menu.id) },
             { divider: true, label: '' },
             { label: 'Close tab', icon: 'x', hint: 'Ctrl W', onClick: () => closeTab(menu.id) },
             { label: 'Close other tabs', onClick: () => closeOtherTabs(menu.id), disabled: tabs.length < 2 }

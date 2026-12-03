@@ -7,7 +7,6 @@ import type { MoneyData, MoneyExpense, Page } from '../types'
 import { Button, Modal, Segmented } from '../components/ui'
 import { CurrencySelect } from '../components/CurrencySelect'
 import { Icon } from '../components/Icon'
-import { RecordTags } from '../components/Tags'
 import { baseExpense as base, emptyMoney, expenseCategories } from '../lib/money'
 
 const amount=(v:string)=>Number.isFinite(Number(v))?Math.max(0,Math.min(1_000_000_000,Number(v))):0
@@ -85,12 +84,11 @@ function ExpenseForm({ data, item, save, cancel }: {
       <CategoryField value={draft.category} set={v => set('category', v)} options={expenseCategories(data)} />
     </div>
     <details className="lab-section" open={foreign || undefined}>
-      <summary>Currency, notes and tags</summary>
+      <summary>Currency and notes</summary>
       <div className="money-fields money-extra">
         <label>Original currency<CurrencySelect label="Original currency" value={draft.currency} onChange={code => setDraft(d => ({ ...d, currency: code, rate: code === data.currency ? '1' : '' }))} /></label>
         {foreign && <Field label={`Exchange rate to ${data.currency}`} type="number" value={draft.rate} set={v => set('rate', v)} />}
         <label className="money-notes">Notes<textarea className="input input-sm" value={draft.notes} onChange={e => set('notes', e.target.value)} rows={2} /></label>
-        <RecordTags tags={draft.tags} set={tags => set('tags', tags)} label="Edit expense tags" />
       </div>
     </details>
     {overallocated && <small role="status" className="danger">The total must cover the existing shares.</small>}
@@ -117,7 +115,6 @@ function ExpenseRow({ item, data, change, format }: { item: MoneyExpense; data: 
       {editing ? <ExpenseForm data={data} item={item} save={next => { edit(row => Object.assign(row, next)); setEditing(false) }} cancel={() => setEditing(false)} /> : <>
         {item.currency !== data.currency && <span className="muted small">{item.amount} {item.currency} · Rate {item.rate}</span>}
         {item.notes && <p className="money-note">{item.notes}</p>}
-        <RecordTags tags={item.tags} />
         <div className="row gap-xs"><Button small icon="edit" onClick={() => setEditing(true)}>Edit expense</Button>
           <Button small kind="ghost" onClick={() => change(d => { d.expenses = d.expenses.filter(row => row.id !== item.id) })}>Remove expense</Button></div>
       </>}

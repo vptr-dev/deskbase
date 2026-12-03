@@ -1,5 +1,4 @@
 import { RenameSource } from '../components/RenameSource'
-import { TagChoices, TagList } from '../components/Tags'
 import { CatalogBrowser, type CatalogEntry } from '../components/CatalogBrowser'
 import { isDesktop } from '../lib/api'
 import { addDesktopWidget, showPageOnDesktop } from '../lib/desktop'
@@ -10,7 +9,7 @@ import { InlinePanel } from '../components/InlinePanel'
 import { InlineConnection } from '../components/InlineConnection'
 import { confirmAction } from '../lib/confirmation'
 import { creativeBlock } from '../lib/creativeProjects'
-import { creativeOptions, pageGroup } from '../lib/pageCatalog'
+import { pageCatalog } from '../lib/pageCatalog'
 import { availablePageTitle } from '../lib/pageNames'
 import { CreativeStudio } from '../components/CreativeStudio'
 import { DocumentTools, type EditorRequest } from '../components/DocumentTools'
@@ -18,38 +17,40 @@ import { splitAtHeading } from '../lib/documentTools'
 import { makeChecklistTask, openChecklistTask } from '../lib/checklistTasks'
 import { EmbeddedWidget } from '../components/EmbeddedWidget'
 import { blockTextColor } from '../lib/look'
+import { blockAlignment, blockWidth } from '../lib/blockLayout'
+import { blockDropAt, placeBeside } from '../lib/columnLayout'
+import { ResizableColumns } from '../components/ResizableColumns'
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { act, batchButtonEdits, getData, openPage, toast, updatePage, useApp, useData } from '../store'
 import { blocksToText, clearSelection, useSelection, type ColumnRef } from '../lib/selection'
 import type { Block, BlockType, Page, PageType, WidgetType } from '../types'
 import { uid } from '../lib/util'
-import { newPage, PAGE_TYPES, typeInfo } from '../lib/defaults'
+import { newPage, typeInfo } from '../lib/defaults'
 import { openFromClick } from '../lib/tabs'
-import { blockRefs as refs, focusBlock } from '../lib/links'
+import { blockRefs as refs, blockTextInput, focusBlock } from '../lib/links'
 import { AutoText, Button, Checkbox, OptionalColor, IconPickerButton, Menu, MenuButton, Modal, Popover, SourceSelect, useDropHighlight, type MenuItem } from '../components/ui'
 import { Glyph, Icon } from '../components/Icon'
 import { ToolBody } from './ToolBody'
 import { DatabaseView } from './DatabasePage'
 import {
-  BookmarkBlock, ButtonBlock, EmbedBlock, EquationBlock, ImageBlock, InlineText, LinkBlock, PagePicker, SyncedBlock, TocBlock, UrlInput,
+  BlockLayoutFields, BookmarkBlock, ButtonBlock, EmbedBlock, EquationBlock, ImageBlock, InlineText, LinkBlock, PagePicker, SyncedBlock, TocBlock, UrlInput,
   blockLink, findBlock, imageFromFile, mentionOptions, parseBlockLink, type MentionState
 } from '../components/Blocks'
 
 interface SlashItem { type: BlockType; label: string; icon: string; hint: string; cols?: number; tool?: PageType; creative?: string; category?: string; keywords?: string; panel?: WidgetType; choices?: SlashItem[] }
 
 function groupedBlockItems(items: SlashItem[], choose: (item: SlashItem) => void): MenuItem[] {
-  const categories = [...new Set(items.map(item => item.category || 'Basic blocks'))]
+  const categories = [...new Set(items.map(item => item.category || 'Essentials'))]
   return categories.flatMap(category => [
     {label:category, heading:true},
-    ...items.filter(item => (item.category || 'Basic blocks') === category)
+    ...items.filter(item => (item.category || 'Essentials') === category)
       .map(item => ({label:item.label,icon:item.icon,hint:item.hint,onClick:() => choose(item)}))
   ])
 }
 
 const SLASH: SlashItem[] = [
   { type: 'p', label: 'Text', icon: 'type', hint: '' },
-  { type:'mood-board', label:'Mood board', icon:'layout-grid', hint:'Cards, layers and strings', creative:'Mood board', keywords:'moodboard pegboard peg board reference sheet collage inspiration canvas' },
   { type:'h1', label:'Heading', icon:'heading1', hint:'Plain or collapsible', choices:[
     { type:'h1', label:'Heading 1', icon:'heading1', hint:'#' },
     { type:'h2', label:'Heading 2', icon:'heading2', hint:'##' },
@@ -73,16 +74,17 @@ const SLASH: SlashItem[] = [
     {type:'tabs',label:'Tabs',icon:'tabs',hint:''},
     ...[2,3,4,5,6,8,12].map(cols=>({type:'columns' as const,label:cols+' columns',icon:'columns',hint:'',cols}))
   ] },
-  ...PAGE_TYPES.filter(p => p.type !== 'doc' && p.type !== 'database' && p.type !== 'reading').map(p => ({
-    type: 'tool' as const, tool: p.type, icon: p.icon, label: p.type === 'calendar' ? 'Planner calendar' : p.name,
-    hint: 'Inline', category: pageGroup(p.type), keywords: p.type + (p.type === 'calendar' ? ' schedule' : '')
-  })),
+  ...pageCatalog.flatMap<SlashItem>(item => {
+    if (item.creative) return [{ type: item.name === 'Mood board' ? 'mood-board' : 'studio', creative: item.name,
+      label: item.name, icon: item.icon, hint: item.desc, category: item.group, keywords: item.keywords }]
+    if (item.type === 'doc') return []
+    return [{ type: 'tool', tool: item.type, label: item.type === 'calendar' ? 'Planner calendar' : item.name,
+      icon: item.icon, hint: item.desc, category: item.group, keywords: item.keywords }]
+  }),
   {type:'panel',label:'Workflow',icon:'workflow',hint:'Custom fields and templates',choices:Object.entries(WORKFLOW_BLOCKS).map(([type, block]) => ({
     type: 'panel' as const, panel: type as WorkflowType, label: block.name, icon: block.icon,
     hint: '', category: block.group, keywords: block.description.toLowerCase()
   }))},
-  ...creativeOptions.filter(item=>item.name!=='Mood board').map(item => ({ type: 'studio' as const, creative: item.name, label: item.name, icon:item.icon, hint:'Inline',category:item.group,
-    keywords:item.name==='Comparison'?'draft comparison sketch practice before after image text':'creative project' })),
   { type: 'tool', label: 'Existing tool', icon: 'pageLink', hint: 'Linked view', category: 'Utilities' },
   { type: 'tool', tool: 'database', label: 'Database', icon: 'database', hint: 'Create a table with custom fields', category: 'Tracking' },
   { type: 'database', label: 'Existing database', icon: 'database', hint: 'Link a database you already use', category: 'Tracking' },
@@ -92,10 +94,10 @@ const SLASH: SlashItem[] = [
     {type:'bookmark',label:'Bookmark',icon:'bookmark',hint:''},{type:'embed',label:'Embed',icon:'embed',hint:''}
   ] },
   { type: 'image', label: 'Image', icon: 'image', hint: '' },
-  { type: 'widget', label: 'Linked panel', icon: 'layout', hint: 'Show a named panel here', keywords: 'source embed widget' },
+  { type: 'widget', label: 'Linked panel', icon: 'layout', hint: 'Show a named panel here', category: 'Utilities', keywords: 'source embed widget' },
   { type: 'panel', label: 'Panel', icon: 'layout', hint: 'Tasks, lists, and more', category: 'Utilities', keywords: 'widget timer tracker' },
   { type: 'panel', panel: 'calendar', label: 'Calendar panel', icon: 'calendar', hint: 'Compact calendar', category: 'Planning', keywords: 'month widget' },
-  { type: 'connection', label: 'Connection', icon: 'plug', hint: 'Live feed', category: 'Utilities', keywords: 'calendar rss github mail trello slack youtube account' },
+  { type: 'connection', label: 'Connection', icon: 'plug', hint: 'Live feed', category: 'Connections', keywords: 'calendar rss github mail trello slack youtube account' },
   { type: 'equation', label: 'Equation', icon: 'sigma', hint: '$$' },
   { type: 'button', label: 'Button', icon: 'pointer', hint: '' }
 ]
@@ -224,22 +226,32 @@ function deleteBlocks(pageId: string, ids: string[], column?: ColumnRef): void {
 }
 
 let movingBlocks: { pageId: string; ids: string[]; source?: ColumnRef } | null = null
+const blockDropPrefix = { above: '<', below: '>', left: 'l', right: 'r' }
+const blockDropClass: Record<string, string> = { '<': 'drop-above', '>': 'drop-below', l: 'drop-left', r: 'drop-right' }
 
-function moveBlocks(pageId: string, targetId: string | undefined, targetCol: ColumnRef | undefined, before: boolean): void {
+function moveBlocks(pageId: string, targetId: string | undefined, targetCol: ColumnRef | undefined, before: boolean, side?: 'left' | 'right'): void {
   const drag = movingBlocks
   movingBlocks = null
   document.documentElement.classList.remove('moving-document-block')
   if (!drag || drag.pageId !== pageId || (targetId && drag.ids.includes(targetId))) return
-  updatePage(pageId, page => {
+  act(data => {
+    const page = data.pages[pageId]
+    if (!page || page.locked || page.deletedAt) return
     const from = listOf(page, drag.source)
     const to = listOf(page, targetCol)
     if (!from || !to || (targetId && !to.some(b => b.id === targetId))) return
     const chosen = from.filter(b => drag.ids.includes(b.id))
     if (!chosen.length || (targetCol && findBlock(chosen, targetCol.block))) return
-    for (const b of chosen) from.splice(from.indexOf(b), 1)
-    const at = targetId ? to.findIndex(b => b.id === targetId) + (before ? 0 : 1) : to.length
-    to.splice(at, 0, ...chosen)
+    if (side) {
+      const target = to.find(b => b.id === targetId)
+      if (!target || !placeBeside(from, to, chosen, target, side, uid(), blocks => !!targetCol && !!findBlock(blocks, targetCol.block))) return
+    } else {
+      for (const b of chosen) from.splice(from.indexOf(b), 1)
+      const at = targetId ? to.findIndex(b => b.id === targetId) + (before ? 0 : 1) : to.length
+      to.splice(at, 0, ...chosen)
+    }
     if (!from.length) from.push({ id: uid(), type: 'p', text: '' })
+    page.updatedAt = Date.now()
   })
   clearSelection()
 }
@@ -252,7 +264,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
   const catalog = compatibleOnly ? SLASH.filter(item => TEXT_TYPES.has(item.type) || ['table','divider','image','bookmark','link','columns','mood-board'].includes(item.type)) : SLASH
   const blocks = useData((d) => listOf(d.pages[pageId], col) ?? EMPTY)
   const spell = useData((d) => d.settings.spellcheck)
-  const [move, setMove] = useState<{ids:string[]; index:number; before:boolean} | null>(null)
+  const [move, setMove] = useState<{ids:string[]; index:number; before:boolean; side?: 'left' | 'right'} | null>(null)
   const moveControl = useRef<HTMLDivElement>(null)
   const editor = useRef<HTMLDivElement>(null)
   const caret = useRef<{el:HTMLTextAreaElement;start:number;end:number} | null>(null)
@@ -263,9 +275,10 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
   useEffect(()=>{
     if(!move || !destination)return
     moveControl.current?.focus({preventScroll:true})
-    destination.classList.add(move.before?'drop-above':'drop-below')
+    const indicator = `drop-${move.side ?? (move.before ? 'above' : 'below')}`
+    destination.classList.add(indicator)
     destination.scrollIntoView({block:'nearest'})
-    return ()=>destination.classList.remove('drop-above','drop-below')
+    return ()=>destination.classList.remove(indicator)
   },[move,destination])
   const [request, setRequest] = useState<EditorRequest | null>(null)
   const [variants,setVariants]=useState<{id:string;item:SlashItem}|null>(null)
@@ -273,8 +286,16 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
   const [slash, setSlash] = useState<{ id: string; el: HTMLElement; q: string } | null>(null)
   const [mention, setMention] = useState<MentionState | null>(null)
   const [handleMenu, setHandleMenu] = useState<{ id: string; el: HTMLElement | { x: number; y: number } } | null>(null)
-  const [tagEditor, setTagEditor] = useState('')
   const [addressEditor, setAddressEditor] = useState('')
+  const [layoutEditor, setLayoutEditor] = useState<{ id: string; ids: string[] } | null>(null)
+  const layoutBlock = layoutEditor ? blocks.find(block => block.id === layoutEditor.id) : undefined
+  const closeBlockLayout = (): void => {
+    const id = layoutEditor?.id
+    setLayoutEditor(null)
+    if (id) requestAnimationFrame(() => editor.current?.querySelector<HTMLElement>(
+      `[data-block="${CSS.escape(id)}"] > .block-gutter .block-handle`
+    )?.focus({ preventScroll: true }))
+  }
   const [dragOver, setDragOver] = useDropHighlight<string>()
   useEffect(() => {
     const cancel = (): void => {
@@ -296,8 +317,8 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
     setMention(null)
     setFmt(null)
     setMove(null)
-    setTagEditor('')
     setAddressEditor('')
+    setLayoutEditor(null)
     setDragOver(null)
   }, [locked, setDragOver])
   const columnBlock = col?.block
@@ -336,7 +357,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
 
   /** Wraps the selected text in marks (or takes them off when they are already there). */
   const wrapSel = (id: string, open: string, close: string, select?: [number, number]): void => {
-    const el = refs.get(id)
+    const el = blockTextInput(id)
     const b = current().find((x) => x.id === id)
     if (!el || !b) return
     const s = el.selectionStart
@@ -354,11 +375,11 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
       if (select) { ns = e + open.length + select[0]; ne = e + open.length + select[1] }
     }
     setBlock(id, (x) => { x.text = next })
-    requestAnimationFrame(() => { const el2 = refs.get(id); if (el2) { el2.focus(); el2.setSelectionRange(ns, ne) } })
+    requestAnimationFrame(() => { const el2 = blockTextInput(id); if (el2) { el2.focus(); el2.setSelectionRange(ns, ne) } })
   }
   /** Colors the selected text, or takes its color off. */
   const paintSel = (id: string, color: string | null, bg = false): void => {
-    const el = refs.get(id)
+    const el = blockTextInput(id)
     const b = current().find((x) => x.id === id)
     if (!el || !b) return
     const s = el.selectionStart
@@ -372,7 +393,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
       text = t.slice(0, s - tag[0].length) + t.slice(s, e) + t.slice(e + 1); start = s - tag[0].length; end = e - tag[0].length
       if (!color || tag[1] === color + (bg ? '-bg' : '')) {
         setBlock(id, (x) => { x.text = text })
-        requestAnimationFrame(() => { const el2 = refs.get(id); if (el2) { el2.focus(); el2.setSelectionRange(start, end) } })
+        requestAnimationFrame(() => { const el2 = blockTextInput(id); if (el2) { el2.focus(); el2.setSelectionRange(start, end) } })
         return
       }
     }
@@ -380,7 +401,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
     const open = `{${color}${bg ? '-bg' : ''}|`
     const out = text.slice(0, start) + open + text.slice(start, end) + '}' + text.slice(end)
     setBlock(id, (x) => { x.text = out })
-    requestAnimationFrame(() => { const el2 = refs.get(id); if (el2) { el2.focus(); el2.setSelectionRange(start + open.length, end + open.length) } })
+    requestAnimationFrame(() => { const el2 = blockTextInput(id); if (el2) { el2.focus(); el2.setSelectionRange(start + open.length, end + open.length) } })
   }
   const linkSel = (id: string): void => wrapSel(id, '[', '](https://)', [2, 10])
 
@@ -440,13 +461,22 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
         const at = list?.findIndex(b => b.id === id) ?? -1
         if (!page || !list || at < 0) return
         const line = list[at]
-        const before = line.text.replace(/\/[^/]*$/, '')
+        const before = line.type === 'panel' ? '' : line.text.replace(/\/[^/]*$/, '')
         const block: Block = creative?.block ?? (workflow
           ? {id:uid(),type:'panel',text:workflow==='custom-tracker'?'Workflow':s.label,panelType:'custom-tracker',panelConfig:{fields:workflowFields(workflow)}}
           : { id: uid(), type: s.tool === 'database' ? 'database' : 'tool', text: '', ref: tool?.id })
         const index = before ? at + 1 : at
         if (before) line.text = before
-        else if (line.tags?.length) block.tags = [...line.tags]
+        else {
+          block.id = line.id
+          block.indent = line.indent
+          block.bg = line.bg
+          block.color = line.color
+          block.fullWidth = line.fullWidth
+          block.layoutAlign = line.layoutAlign
+          block.layoutWidth = line.layoutWidth
+          if (line.tags?.length) block.tags = [...line.tags]
+        }
         list.splice(index, before ? 0 : 1, block)
         if (tool) { tool.inlineTool = true; tool.title = availablePageTitle(d.pages, tool); d.pages[tool.id] = tool; page.children.push(tool.id) }
         let next = list[index + 1]
@@ -482,7 +512,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
     if (!mention) return
     const b = current().find((x) => x.id === mention.id)
     if (!b) return setMention(null)
-    const el = refs.get(b.id)
+    const el = blockTextInput(b.id)
     const caret = el?.selectionStart ?? b.text.length
     const before = b.text.slice(0, caret)
     let after = b.text.slice(caret)
@@ -673,10 +703,10 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
     const items: MenuItem[] = [
       ...(targetsOf(id).length > 1 ? [{ label: `${targetsOf(id).length} blocks`, disabled: true }] : []),
       { label: 'Delete', icon: 'trash', danger: true, hint: 'Del', onClick: () => deleteBlocks(pageId, targetsOf(id), col) },
-      { label: 'Edit tags', icon: 'tag', onClick: () => setTagEditor(id) },
       { label: 'Duplicate', icon: 'copy', hint: 'Ctrl D', onClick: () => { const ts = targetsOf(id); edit((bs) => { const picked = bs.filter((x) => ts.includes(x.id)); const last = Math.max(...picked.map((x) => bs.indexOf(x))); bs.splice(last + 1, 0, ...picked.map(cloneBlock)) }) } },
       { label: 'Insert above', icon: 'plus', onClick: () => addNear(id, true) },
-      { label: 'Insert below', icon: 'plus', onClick: () => addNear(id, false) }
+      { label: 'Insert below', icon: 'plus', onClick: () => addNear(id, false) },
+      { label: 'Block layout', icon: 'layout', onClick: () => setLayoutEditor({ id, ids: targetsOf(id) }) }
     ]
     if (TEXT_TYPES.has(b.type) || b.type === 'divider') {
       items.push({ label: 'Copy as synced block', icon: 'refresh', onClick: () => { navigator.clipboard.writeText(blockLink(pageId, id)).then(() => toast('Synced block copied. Paste it on an empty line.', { icon: 'refresh' })).catch(() => {}) } })
@@ -771,14 +801,18 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
         if(e.key==='Escape'){e.preventDefault();setMove(null);return}
         if(!destination)return
         if(['ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();setMove({...move,index:(move.index+(e.key==='ArrowDown'?1:-1)+destinations.length)%destinations.length})}
-        if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();setMove({...move,before:e.key==='ArrowLeft'})}
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          e.preventDefault()
+          const left = e.key === 'ArrowLeft'
+          setMove({ ...move, before: left, side: e.shiftKey ? (left ? 'left' : 'right') : undefined })
+        }
         if(e.key==='Enter'){e.preventDefault();const list=destination.parentElement?.dataset
           movingBlocks={pageId,ids:move.ids,source:col}
-          moveBlocks(pageId,destination.dataset.block!,list?.columnOwner?{block:list.columnOwner,index:Number(list.columnIndex)}:undefined,move.before)
+          moveBlocks(pageId,destination.dataset.block!,list?.columnOwner?{block:list.columnOwner,index:Number(list.columnIndex)}:undefined,move.before,move.side)
           setMove(null);focusBlock(move.ids[0])
         }
-      }}><span aria-live="polite">{destination ? (destination.parentElement?.dataset.columnIndex ? 'Column '+(Number(destination.parentElement.dataset.columnIndex)+1) : 'Page')+' · '+(move.before?'Before':'After')+' '+(destination.textContent?.trim().slice(0,40)||'empty block') : 'No other destination'}</span>
-        <small>↑ ↓ destination · ← → position · Enter to move</small><button onClick={()=>setMove(null)}>Cancel</button></div>}
+      }}><span aria-live="polite">{destination ? (destination.parentElement?.dataset.columnIndex ? 'Column '+(Number(destination.parentElement.dataset.columnIndex)+1) : 'Page')+' · '+(move.side === 'left' ? 'Left of' : move.side === 'right' ? 'Right of' : move.before ? 'Before' : 'After')+' '+(destination.textContent?.trim().slice(0,40)||'empty block') : 'No other destination'}</span>
+        <small>↑ ↓ destination · ← → before or after · Shift ← → beside · Enter to move</small><button onClick={()=>setMove(null)}>Cancel</button></div>}
       {request && <DocumentTools request={request} pageId={pageId} close={()=>{
         setRequest(null)
         const position=caret.current
@@ -821,12 +855,13 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
         const set = (fn: (x: Block) => void, key?: string): void => setBlock(b.id, fn, key)
         const isToggle = TOGGLES.has(b.type)
         const headLevel = b.type.startsWith('toggle-h') ? b.type.slice(-2) : null
+        const width = blockWidth(b)
         const common = {
           value: b.text,
           spellCheck: spell,
           inputRef: (el: HTMLTextAreaElement | null) => { if (el) refs.set(b.id, el); else refs.delete(b.id) },
           onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>) => live.current.onKey(e, b, idx),
-          onChange: (v: string) => live.current.onChange(b, v, refs.get(b.id) ?? null),
+          onChange: (v: string) => live.current.onChange(b, v, blockTextInput(b.id) ?? null),
           onPaste: (e: React.ClipboardEvent<HTMLTextAreaElement>) => live.current.onPaste(e, b),
           placeholder: idx === 0 && blocks.length === 1 && b.type === 'p' ? 'Type / for blocks' : b.type.startsWith('h') || headLevel ? 'Heading' : b.type === 'p' ? '' : isToggle ? 'Toggle' : 'List item'
         }
@@ -839,7 +874,10 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
           case 'image': content = <ImageBlock block={b} locked={locked} set={set} />; break
           case 'studio': case 'mood-board': content = <CreativeStudio block={b} locked={locked} set={set}/>; break
           case 'connection': content = <InlineConnection block={b} locked={locked} patch={set} />; break
-          case 'panel': content = <InlinePanel block={b} pageId={pageId} locked={locked} patch={set} />; break
+          case 'panel': content = <InlinePanel block={b} pageId={pageId} locked={locked} patch={set} createBlock={item => {
+            const choice = SLASH.find(entry => item.creative ? entry.creative === item.name : entry.tool === item.type)
+            if (choice) applySlash(b.id, choice)
+          }} />; break
           case 'widget': content = <EmbeddedWidget block={b} pageId={pageId} locked={locked} select={source => set(x => { x.widgetSource = source })} />; break
           case 'embed': content = <EmbedBlock block={b} locked={locked} set={set} />; break
           case 'equation': content = <EquationBlock block={b} locked={locked} set={set} />; break
@@ -850,11 +888,9 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
           case 'tool': content = <InlineTool block={b} pageId={pageId} locked={locked} onPick={ref => set(x => { x.ref = ref })} />; break
           case 'database': content = <InlineDatabase block={b} pageId={pageId} locked={locked} set={set} />; break
           case 'columns':
-            content = (
-              <div className="cols" style={{ gridTemplateColumns: b.widths && b.widths.length === b.cols?.length ? b.widths.map((w) => `minmax(130px, ${w}fr)`).join(' ') : `repeat(${b.cols?.length ?? 2}, minmax(130px, 1fr))` }}>
-                {(b.cols ?? []).map((_, ci) => <div key={ci} className="col"><BlockEditor pageId={pageId} locked={locked} compatibleOnly={compatibleOnly} col={{ block: b.id, index: ci }} /></div>)}
-              </div>
-            )
+            content = <ResizableColumns count={b.cols?.length ?? 0} widths={b.widths} locked={locked}
+              onResize={widths => set(block => { block.widths = widths }, `column-width:${b.id}`)}
+              renderColumn={ci => <BlockEditor pageId={pageId} locked={locked} compatibleOnly={compatibleOnly} col={{ block: b.id, index: ci }} />} />
             break
           default:
             content = (
@@ -893,7 +929,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
               e.stopPropagation()
               setHandleMenu({ id: b.id, el: { x: e.clientX, y: e.clientY } })
             }}
-            className={`block ${b.fullWidth && !col ? 'block-wide' : ''} block-${b.type} ${headLevel ? 'block-' + headLevel : ''} ${dragOver?.slice(1) === b.id ? (dragOver[0] === '<' ? 'drop-above' : 'drop-below') : ''} ${selIds.includes(b.id) ? 'selected' : ''} ${b.bg ? 'has-bg' : ''}`}
+            className={`block ${b.fullWidth && !col ? 'block-wide' : ''} block-${b.type} ${headLevel ? 'block-' + headLevel : ''} ${dragOver?.slice(1) === b.id ? blockDropClass[dragOver[0]] : ''} ${selIds.includes(b.id) ? 'selected' : ''} ${b.bg ? 'has-bg' : ''}`}
             style={{ paddingLeft: 28 + (b.indent ?? 0) * 24, color: blockTextColor(b.color), ['--ind' as string]: (b.indent ?? 0) * 24 + 'px', ['--bgc' as string]: bgColor(b.bg) }}
             onDragOver={e => {
               if (locked || movingBlocks?.pageId !== pageId) return
@@ -903,15 +939,15 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
               }
               e.preventDefault(); e.stopPropagation()
               e.dataTransfer.dropEffect = 'move'
-              const box = e.currentTarget.getBoundingClientRect()
-              setDragOver((e.clientY < box.top + box.height / 2 ? '<' : '>') + b.id)
+              const direction = blockDropAt(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY)
+              setDragOver(blockDropPrefix[direction] + b.id)
             }}
             onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(null) }}
             onDrop={e => {
               if (locked || movingBlocks?.pageId !== pageId) return
               e.preventDefault(); e.stopPropagation()
-              const box = e.currentTarget.getBoundingClientRect()
-              moveBlocks(pageId, b.id, col, e.clientY < box.top + box.height / 2)
+              const direction = blockDropAt(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY)
+              moveBlocks(pageId, b.id, col, direction === 'above', direction === 'left' || direction === 'right' ? direction : undefined)
               setDragOver(null)
             }}
           >
@@ -948,7 +984,9 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
                 </button>
               </div>
             )}
-            <div className="block-main">{content}{!!b.tags?.length && <TagList tags={b.tags} />}</div>
+            <div className="block-main" data-layout-align={blockAlignment(b)} style={width < 100 ? { width: `${width}%` } : undefined}>
+              {content}
+            </div>
           </div>
         )
         }} />
@@ -977,8 +1015,14 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
           </div>
         </Popover>
       )}
-      {!locked && tagEditor && blocks.some(b => b.id === tagEditor) && <Modal title="Block tags" width={360} onClose={() => setTagEditor('')}>
-        <TagChoices tags={blocks.find(b => b.id === tagEditor)?.tags ?? []} set={tags => setBlock(tagEditor, block => { block.tags = tags })} />
+      {!locked && layoutEditor && layoutBlock && <Modal title="Block layout" width={360} onClose={closeBlockLayout}>
+        <div className="modal-body">
+          <BlockLayoutFields block={layoutBlock} narrowOnAlign={b => !TEXT_TYPES.has(b.type) && b.type !== 'button' && b.type !== 'equation'}
+            set={(recipe, key) => edit(list => {
+              for (const block of list) if (layoutEditor.ids.includes(block.id)) recipe(block)
+            }, key)} />
+        </div>
+        <div className="modal-foot block-layout-footer"><Button small onClick={closeBlockLayout}>Done</Button></div>
       </Modal>}
       {!locked && addressEditor && (() => {
         const block = blocks.find(b => b.id === addressEditor)
@@ -1073,7 +1117,7 @@ function InlineTool({ block, pageId, locked, onPick }: { block: Block; pageId: s
       {!locked && <MenuButton title="Tool options" icon="ellipsis" items={[
         { label: 'Rename source', icon: 'edit', disabled: target.locked, onClick: () => setRenaming(true) },
         { label: 'Switch source', icon: 'layers', onClick: () => setPicking(value => !value) },
-        ...(!target.inlineTool ? [{ label: 'Open source page', icon: 'pageLink', onClick: () => openPage(target.id) }] : []),
+        ...(!target.inlineTool ? [{ label: 'Open original', icon: 'external', onClick: () => openPage(target.id) }] : []),
         ...(isDesktop && pagePanel(target) ? [{ label: 'Show on desktop', icon: 'monitor', onClick: () => showPageOnDesktop(target.id) }] : [])
       ]} />}
     </header>
@@ -1379,7 +1423,7 @@ function useBlockSelection(pageId: string, root: React.RefObject<HTMLDivElement>
     const click = (e: MouseEvent): void => { if (eatClick) { eatClick = false; e.stopPropagation(); e.preventDefault() } }
     const key = (e: KeyboardEvent): void => {
       const target = e.target as HTMLElement | null
-      if (e.defaultPrevented || useApp.getState().overlay || document.querySelector('[aria-modal="true"]') ||
+      if (e.defaultPrevented || doc.closest('[data-tab-active="false"]') || useApp.getState().overlay || document.querySelector('[aria-modal="true"]') ||
           target?.closest?.('.inline-tool, .inline-connection, .inline-panel, .popover, .modal') ||
           (target && target !== document.body && !doc.contains(target))) return
       const typing = !!(e.target as HTMLElement)?.closest?.('input, textarea, select, [contenteditable]')
@@ -1490,8 +1534,8 @@ export function DocPage({ pageId }: { pageId: string }): JSX.Element {
   useEffect(() => {
     // Focus the first block of a fresh empty page.
     const page = (window as any).__lastCreated
-    if (page === pageId) {
-      const first = document.querySelector<HTMLTextAreaElement>('.blocks textarea')
+    if (page === pageId && root.current?.closest('[data-tab-active="true"]')) {
+      const first = root.current.querySelector<HTMLTextAreaElement>('.blocks textarea')
       first?.focus()
     }
   }, [pageId])

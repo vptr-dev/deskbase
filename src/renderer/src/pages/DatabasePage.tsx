@@ -17,6 +17,7 @@ import { SourceSelect, Button, ColorDots, Empty, Menu, type MenuItem, Popover, P
 import { Glyph, Icon } from '../components/Icon'
 import { selectRoutineItem, useRoutineSelection } from '../lib/routines'
 import { api } from '../lib/api'
+import { openPageTab } from '../lib/tabs'
 
 // ---------- option chips & picker ----------
 export function Chip({ name, color }: { name: string; color: string }): JSX.Element {
@@ -129,7 +130,7 @@ export function PropCell({ row, prop, dbId, inline }: { row: Page; prop: DbProp;
       const linked = linkedRows(getData(), row, prop)
       return (
         <div className="db-cell db-cell-btn" onClick={(e) => { e.stopPropagation(); setEl(e.currentTarget) }}>
-          {linked.map((r) => <span key={r.id} className="db-rel-chip link" onClick={(e) => { e.stopPropagation(); openPage(r.id) }}><Glyph value={r.icon} fallback="file-text" size={12} />{r.title || 'Untitled'}</span>)}
+          {linked.map((r) => <span key={r.id} className="db-rel-chip link" onClick={(e) => { e.stopPropagation(); openPageTab(r.id, e.altKey) }}><Glyph value={r.icon} fallback="file-text" size={12} />{r.title || 'Untitled'}</span>)}
           {!linked.length && inline && <span className="db-empty">Empty</span>}
           {el && <RelationPicker prop={prop} value={v} anchor={el} onChange={(x) => set(x)} onClose={() => setEl(null)} />}
         </div>
@@ -355,7 +356,7 @@ function TableView({ dbId, db, view, rows, viewing }: { dbId: string; db: DbSche
               }} />
               {r.icon && <Glyph value={r.icon} size={14} />}
               <input className="db-input strong" value={r.title} placeholder="Untitled" onChange={(e) => setRowProp(r.id, TITLE, e.target.value, 'title:' + r.id)} />
-              <button className="db-open" onClick={() => openPage(r.id)} title="Open as page"><Icon name="expand" size={12} /> Open</button>
+              <button className="db-open" onClick={e => openPageTab(r.id, e.altKey)} title="Open in a tab (Alt-click to open beside)"><Icon name="expand" size={12} /> Open</button>
             </div>
             {props.map((p) => <div key={p.id} className="db-td" style={{ width: view.widths?.[p.id] ?? 170 }}><PropCell row={r} prop={p} dbId={dbId} /></div>)}
           </div>
@@ -365,7 +366,8 @@ function TableView({ dbId, db, view, rows, viewing }: { dbId: string; db: DbSche
         <Menu autoFocus onClose={() => { if (addingProp) setMenu(null) }} items={addingProp && !viewing ?
           PROP_TYPES.map(t => ({ label: t.name, icon: t.icon, onClick: () => addProp(dbId, t.type) })) : [
             ...(menu.row ? [
-              { label: 'Open row', icon: 'expand', onClick: () => { openPage(menu.row!.id); setMenu(null) } },
+              { label: 'Open row in a tab', icon: 'expand', onClick: () => { openPageTab(menu.row!.id); setMenu(null) } },
+              { label: 'Open beside current tab', icon: 'columns', onClick: () => { openPageTab(menu.row!.id, true); setMenu(null) } },
               { label: 'Delete row', icon: 'trash', danger: true, onClick: () => { deleteRows([menu.row!.id]); setMenu(null) } }
             ] : []),
             { label: 'Add row', icon: 'plus', onClick: () => { addRow(dbId, defaultsFromFilters(view)); setMenu(null) } },
@@ -401,7 +403,7 @@ function defaultsFromFilters(view: DbView): Record<string, any> {
 function Card({ row, db, view, dbId, draggable }: { row: Page; db: DbSchema; view: DbView; dbId: string; draggable?: boolean }): JSX.Element {
   const shown = db.props.filter((p) => (view.cardProps ?? db.props.map((x) => x.id)).includes(p.id) && p.id !== view.groupBy)
   return (
-    <div className="db-card glass" draggable={draggable} onDragStart={(e) => e.dataTransfer.setData('text/row', row.id)} onClick={() => openPage(row.id)}>
+    <div className="db-card glass" draggable={draggable} onDragStart={(e) => e.dataTransfer.setData('text/row', row.id)} onClick={e => openPageTab(row.id, e.altKey)}>
       {coverStyle(row.cover) && <div className="db-card-cover" style={coverStyle(row.cover)!} />}
       <div className="db-card-title">{row.icon && <><Glyph value={row.icon} size={14} /> </>}{row.title || <span className="muted">Untitled</span>}</div>
       {shown.map((p) => <PropView key={p.id} prop={p} v={cellValue(getData(), row, p)} />)}
@@ -448,7 +450,7 @@ function ListView({ dbId, db, view, rows }: { dbId: string; db: DbSchema; view: 
   return (
     <div className="db-list glass">
       {rows.map((r) => (
-        <button key={r.id} className="db-list-row" onClick={() => openPage(r.id)}>
+        <button key={r.id} className="db-list-row" onClick={e => openPageTab(r.id, e.altKey)}>
           <span className="db-list-title">{r.icon || <Icon name="note" size={14} />} <span className="ellipsis">{r.title || 'Untitled'}</span></span>
           <span className="spacer" />
           {shown.map((p) => <PropView key={p.id} prop={p} v={cellValue(getData(), r, p)} />)}
@@ -485,7 +487,7 @@ function TimelineView({ dbId, db, view, rows }: { dbId: string; db: DbSchema; vi
       window.removeEventListener('pointerup', up)
       setDrag(null)
       const n = Math.round(moved / dw)
-      if (Math.abs(moved) < 4) { if (mode === 'move') openPage(r.id); return }
+      if (Math.abs(moved) < 4) { if (mode === 'move') openPageTab(r.id, e.altKey); return }
       if (!n) return
       const s0 = r.props?.[startP.id] as string
       const e0 = (endP && (r.props?.[endP.id] as string)) || s0
@@ -538,7 +540,7 @@ function TimelineView({ dbId, db, view, rows }: { dbId: string; db: DbSchema; vi
             b = Math.min(span - 1, b)
             return (
               <div key={r.id} className="tl-row">
-                <button className="tl-name-col ellipsis" onClick={() => openPage(r.id)}>{r.icon && <Glyph value={r.icon} size={13} />} {r.title || 'Untitled'}</button>
+                <button className="tl-name-col ellipsis" onClick={e => openPageTab(r.id, e.altKey)}>{r.icon && <Glyph value={r.icon} size={13} />} {r.title || 'Untitled'}</button>
                 <div className="tl-track" style={{ width: span * dw }}>
                   {days.map((d) => <span key={d} className={`tl-cell ${d === t ? 'today' : ''}`} style={{ width: dw }} />)}
                   {visible && (
@@ -624,7 +626,7 @@ function CalendarView({ dbId, db, view, rows }: { dbId: string; db: DbSchema; vi
             onDoubleClick={() => addRow(dbId, { ...defaultsFromFilters(view), [dateProp.id]: k })}>
             <span className="db-cal-num">{parseDay(k).getDate()}</span>
             {rows.filter((r) => r.props?.[dateProp.id] === k).map((r) => (
-              <button key={r.id} className="db-cal-item" draggable onDragStart={(e) => e.dataTransfer.setData('text/row', r.id)} onClick={() => openPage(r.id)}>{r.title || 'Untitled'}</button>
+              <button key={r.id} className="db-cal-item" draggable onDragStart={(e) => e.dataTransfer.setData('text/row', r.id)} onClick={e => openPageTab(r.id, e.altKey)}>{r.title || 'Untitled'}</button>
             ))}
           </div>
         ))}

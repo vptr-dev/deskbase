@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.6.0 - 2026-12-03
+
+- Added side-by-side tabs with independent scrolling and navigation. Database rows open in tabs and can open beside the current tab.
+- Added drag-to-create columns and resizable dividers, plus left, centre and right block placement and custom widths.
+- Added shared, colour-free catalog tags with right-click assignment, filters and visible labels. Connections start collapsed, and Mood board appears under Creative.
+- Standardised page headers with compact breadcrumbs and optional icons, covers and row properties. Linked blocks and panels have an Open original action.
+
 ## 1.5.0 — 2026-12-02
 
 - Added a searchable block browser with pinning, direct variants, and new or existing databases.

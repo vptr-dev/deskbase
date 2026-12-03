@@ -464,7 +464,7 @@ function TagManager(): JSX.Element {
   const [selected, setSelected] = useState('')
   const [name, setName] = useState('')
   const [color, setColor] = useState(TAG_COLOR)
-  return <details><summary>Manage tags</summary><form className="row gap-sm wrap" onSubmit={e => {
+  return <details><summary>Task and journal tags</summary><form className="row gap-sm wrap" onSubmit={e => {
     e.preventDefault()
     const next = cleanTag(name)
     if (!next) return

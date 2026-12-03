@@ -12,8 +12,7 @@ import { exportAll } from '../lib/exporters'
 import { createFromPageLayout, type TemplateMode } from '../lib/layoutTemplates'
 import { uid } from '../lib/util'
 import { Button, Empty, Modal, SourceSelect } from './ui'
-import { CatalogBrowser, type CatalogEntry } from './CatalogBrowser'
-import { RecordTags } from './Tags'
+import { CatalogBrowser, connectionCatalog, pageCatalogEntry } from './CatalogBrowser'
 import { Glyph, Icon } from './Icon'
 import { toggleAssistant } from './Assistant'
 import { QuickAdd } from './TaskItems'
@@ -51,7 +50,6 @@ export function QuickAddDialog(): JSX.Element {
 export function NewPageDialog(): JSX.Element {
   const arg = useApp((s) => s.overlayArg) as { parentId: string | null; folder?: boolean } | null
   const [title, setTitle] = useState('')
-  const [tags, setTags] = useState<string[]>([])
   const [mode, setMode] = useState<TemplateMode>('linked')
   const [nameError, setNameError] = useState('')
   const rejectDuplicate = (type: (typeof PAGE_TYPES)[number]['type']): boolean => {
@@ -63,17 +61,17 @@ export function NewPageDialog(): JSX.Element {
   const connections = useData(d => d.connections)
   const make = (type: (typeof PAGE_TYPES)[number]['type']): void => {
     if (rejectDuplicate(type)) return
-    const id = createToolDocument(type, arg?.parentId ?? null, title.trim() || undefined, tags)
+    const id = createToolDocument(type, arg?.parentId ?? null, title.trim() || undefined)
     ;(window as any).__lastCreated = id
     setOverlay(null)
   }
   const fromTemplate = (tplId: string): void => {
-    const id = createFromPageLayout(tplId, arg?.parentId ?? null, title.trim() || undefined, mode, tags)
+    const id = createFromPageLayout(tplId, arg?.parentId ?? null, title.trim() || undefined, mode)
     openPage(id)
     setOverlay(null)
   }
   const makeFolder = (): void => {
-    createFolder(arg?.parentId ?? null, title, tags)
+    createFolder(arg?.parentId ?? null, title)
     setOverlay(null)
   }
   if (arg?.folder) return <Modal title="New folder" width={400} onClose={() => setOverlay(null)}>
@@ -84,26 +82,18 @@ export function NewPageDialog(): JSX.Element {
     </form>
   </Modal>
   const withConnection = (id?: string, name = 'Connection'): void => {
-    createConnectionPage(id, title.trim() || name, arg?.parentId ?? null, true, tags)
+    createConnectionPage(id, title.trim() || name, arg?.parentId ?? null)
     setOverlay(null)
   }
-  const items: CatalogEntry[] = pageCatalog.map(item => ({
-    id: item.name, label: item.name, icon: item.icon, description: item.desc, group: item.group,
-    choose: () => {
-      if (!item.creative) { make(item.type); return }
-      createCreativePage(item.name, arg?.parentId ?? null, title, tags)
-      setOverlay(null)
-    }
+  const items = pageCatalog.map(item => pageCatalogEntry(item, () => {
+    if (!item.creative) { make(item.type); return }
+    createCreativePage(item.name, arg?.parentId ?? null, title)
+    setOverlay(null)
   }))
-  items.push({ id: 'connection', group: 'Connections', icon: 'plug', label: 'Connection page',
-    description: 'Choose a connection after opening the page', choose: () => withConnection() })
-  for (const connection of connections) {
-    const info = CONN_INFO[connection.kind]
-    items.push({ id: 'connection:' + connection.id, group: 'Connections', icon: info.icon,
-      label: connection.name || info.name, description: `${info.name}${connection.off ? ' · Paused' : ''}`,
-      choose: () => withConnection(connection.id, connection.name || info.name) })
-  }
-  items.push(...templates.map(t => ({ id: t.id, group: 'Templates', icon: t.icon || typeInfo(t.type).icon,
+  items.push({ id: 'folder', tagKey: 'page-type:folder', group: 'Writing', icon: 'folder', label: 'Folder',
+    description: 'Group related pages', choose: makeFolder })
+  items.push(...connectionCatalog(connections, withConnection))
+  items.push(...templates.map(t => ({ id: t.id, tagKey: 'page:' + t.id, group: 'Templates', icon: t.icon || typeInfo(t.type).icon,
     label: t.title || 'Untitled', description: typeInfo(t.type).name, tags: t.tags, choose: () => fromTemplate(t.id) })))
   return (
     <Modal onClose={() => setOverlay(null)} width={820} title="Add a page" className="creation-dialog">
@@ -115,7 +105,6 @@ export function NewPageDialog(): JSX.Element {
           <Button small kind="primary" icon="plus" onClick={() => make('doc')}>Blank page</Button>
           <Button small icon="folder" onClick={makeFolder}>Folder</Button>
         </div>
-        <RecordTags tags={tags} set={setTags} label="Add page tags" />
         {nameError && <p className="source-error" role="alert">{nameError}</p>}
       </div>
       <CatalogBrowser items={items} groups={[...pageGroups, 'Connections', ...(templates.length ? ['Templates'] : [])]}
@@ -133,7 +122,7 @@ interface Result { id: string; icon: string; title: string; sub?: string; run: (
 
 function matchingContent(blocks: Block[], terms: string[]): Block | undefined {
   for (const block of blocks) {
-    const text = [block.text, ...block.tags ?? []].join(' ').toLowerCase()
+    const text = block.text.toLowerCase()
     if (terms.every(term => text.includes(term))) return block
     for (const column of block.cols ?? []) {
       const match = matchingContent(column, terms)
@@ -173,7 +162,7 @@ export function CommandPalette(): JSX.Element {
     } else {
       const hits = pages.flatMap(page => {
         const title = (page.title || 'Untitled').toLowerCase()
-        const rank = title === ql ? 0 : title.startsWith(ql) ? 1 : matches([title, ...page.tags ?? []].join(' ')) ? 2 : 3
+        const rank = title === ql ? 0 : title.startsWith(ql) ? 1 : matches(title) ? 2 : 3
         const block = rank === 3 ? matchingContent(page.blocks, terms) : undefined
         return rank < 3 || block ? [{ page, rank, block }] : []
       }).sort((a, b) => a.rank - b.rank || Number(!!b.page.favorite) - Number(!!a.page.favorite) ||
@@ -182,7 +171,7 @@ export function CommandPalette(): JSX.Element {
         pageResults('Pages', [page])
         if (block) {
           const result = out.at(-1)!
-          const text = plainText(block.text) || block.tags?.join(' · ') || ''
+          const text = plainText(block.text)
           const at = text.toLowerCase().indexOf(terms[0])
           const start = Math.max(0, at - 28)
           result.sub = (start ? '…' : '') + text.slice(start, start + 108)

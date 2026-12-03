@@ -70,7 +70,7 @@ export const panelSourceKey = (source: WidgetSource): string => JSON.stringify([
 
 type NamedPanelView = Pick<Widget,'id'|'type'|'config'|'title'>
 
-function pagePath(pages: AppData['pages'], pageId: string): string {
+export function pagePath(pages: AppData['pages'], pageId: string): string {
   const labels: string[] = []
   const seen = new Set<string>()
   let page: AppData['pages'][string] | undefined = pages[pageId]
@@ -124,7 +124,8 @@ export function openPanelSource(source: WidgetSource, fromDesktop = false): void
   if (source.pageView) return
   let remaining=12
   const reveal = (): void => {
-    const node=document.querySelector<HTMLElement>(`[data-${source.block?'block':'panel-id'}="${CSS.escape(source.id)}"]`)
+    const selector = `[data-${source.block ? 'block' : 'panel-id'}="${CSS.escape(source.id)}"]`
+    const node = document.querySelector<HTMLElement>(`[data-tab-active="true"] ${selector}`) ?? document.querySelector<HTMLElement>(selector)
     if (node) {
       for (let parent = node.parentElement; parent; parent = parent.parentElement) {
         if (parent instanceof HTMLDetailsElement) parent.open = true

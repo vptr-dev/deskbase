@@ -35,6 +35,11 @@ async function test() {
       "export { expenseCategories, baseExpense } from './src/renderer/src/lib/money'",
       "export { projectTools } from './src/renderer/src/lib/projectTools'",
       "export { renameTag } from './src/renderer/src/lib/tags'",
+      "export * from './src/renderer/src/lib/catalogTags'",
+      "export { blockAlignment, blockWidth } from './src/renderer/src/lib/blockLayout'",
+      "export { blockDropAt, placeBeside, resizeColumns } from './src/renderer/src/lib/columnLayout'",
+      "export { showPageHeaderPart, setPageHeaderPart } from './src/renderer/src/lib/pageHeader'",
+      "export { pageCatalog } from './src/renderer/src/lib/pageCatalog'",
       "export { CatalogBrowser } from './src/renderer/src/components/CatalogBrowser'",
       "export { MoneyPage } from './src/renderer/src/pages/MoneyPage'",
       "export { VolumePanel, NetworkControls } from './src/renderer/src/components/SystemControls'"
@@ -204,6 +209,7 @@ async function test() {
   testWorkspaces(entry.exports)
   testDesktopGrid(entry.exports)
   testPageTools(entry.exports)
+  testColumnLayout(entry.exports)
   console.log('System controls and named mood-board mirrors passed.')
 }
 
@@ -221,7 +227,7 @@ function testWorkspaces({ migrate, normalize, addSpace, switchAppWorkspace, swit
       { ...panel, id: 'pinned', config: { pinnedEverywhere: true } }
     ] } }
   const { data: migrated } = migrate(prior)
-  assert.equal(migrated.schema, 51)
+  assert.equal(migrated.schema, 54)
   assert.equal(migrated.desktop.workspaces[0].lastDesktop, 'second')
   const original = normalize(migrated)
   useApp.setState({ data: original })
@@ -305,7 +311,8 @@ function testDesktopGrid({ migrate, normalize, gridOrigin, snapGridPoint, gridIn
 }
 
 function testPageTools({ migrate, normalize, newPage, expenseCategories, baseExpense, renameTag, namedPagePanels, linkedPanel,
-  editLinkedPanel, projectTools, CatalogBrowser, MoneyPage, useApp }) {
+  editLinkedPanel, projectTools, CatalogBrowser, MoneyPage, useApp, addCatalogTag, assignCatalogTag, cardTags,
+  catalogTagNames, deleteCatalogTag, blockAlignment, blockWidth, pageCatalog, showPageHeaderPart, setPageHeaderPart }) {
   const ledger = newPage('money', 'Travel ledger')
   const doc = newPage('doc', 'Feeds')
   ledger.tags = ['#Home', 'Home', null]
@@ -318,19 +325,34 @@ function testPageTools({ migrate, normalize, newPage, expenseCategories, baseExp
   doc.blocks = [{ id: 'columns', type: 'columns', text: '', cols: [
     [{ id: 'source', type: 'connection', text: 'Team feed', connectionId: 'rss', tags: ['#Productivity'], panelConfig: { count: 6 } }], []
   ] }, { id: 'image', type: 'image', text: 'Photo caption', imageAlt: 'A map', imageAlign: 'center', style: '35' },
-  { id: 'embed', type: 'embed', text: '', embedHeight: 240 }]
+  { id: 'embed', type: 'embed', text: '', embedHeight: 240, layoutAlign: 'right', layoutWidth: 75 },
+  { id: 'invalid', type: 'p', text: '', layoutAlign: 'top', layoutWidth: 200 }]
   const raw = { schema: 49, settings: { defaultCurrency: 'cad', blockPins: ['h2', 'h2', false, 'table'] }, pages: { [ledger.id]: ledger, [doc.id]: doc },
     connections: [{ id: 'rss', kind: 'rss', name: 'Updates' }], tags: { Work: '#5279c5' } }
   const data = normalize(migrate(raw).data)
   const savedLedger = data.pages[ledger.id]
+  setPageHeaderPart(savedLedger, 'cover', false)
+  setPageHeaderPart(savedLedger, 'icon', false)
+  const reloadedHeader = normalize(JSON.parse(JSON.stringify(data))).pages[ledger.id]
+  assert.equal(showPageHeaderPart(reloadedHeader, 'cover'), false)
+  assert.equal(showPageHeaderPart(reloadedHeader, 'icon'), false)
+  setPageHeaderPart(reloadedHeader, 'cover', true)
+  assert.equal(showPageHeaderPart(reloadedHeader, 'cover'), true)
   const expense = savedLedger.money.expenses[0]
   assert.equal(data.settings.defaultCurrency, 'CAD')
   assert.deepEqual(data.settings.blockPins, ['h2', 'table'])
-  const [image, embed] = data.pages[doc.id].blocks.slice(1)
+  const [image, embed, invalid] = data.pages[doc.id].blocks.slice(1)
   assert.equal(image.imageAlt, 'A map')
   assert.equal(image.imageAlign, 'center')
   assert.equal(image.style, '35')
   assert.equal(embed.embedHeight, 240)
+  assert.equal(blockAlignment(image), 'center')
+  assert.equal(blockWidth(image), 35)
+  assert.equal(blockAlignment(embed), 'right')
+  assert.equal(blockWidth(embed), 75)
+  assert.equal(blockAlignment(invalid), undefined)
+  assert.equal(blockWidth(invalid), 100)
+  assert.equal(pageCatalog.find(item => item.name === 'Mood board').group, 'Creative')
   assert.equal(newPage('money', 'New ledger', null, data.settings.defaultCurrency).money.currency, 'CAD')
   assert.equal(savedLedger.money.currency, 'GBP')
   assert.deepEqual(savedLedger.tags, ['Home'])
@@ -360,12 +382,54 @@ function testPageTools({ migrate, normalize, newPage, expenseCategories, baseExp
     searchLabel: 'Search sources', empty: 'No sources match.', filterTags: true
   }))
   assert.match(catalog, /Filter by tag/)
+  assert.match(catalog, /Manage tags/)
   assert.match(catalog, /Team feed/)
-  assert.match(catalog, /Client · Planning/)
+  assert.match(catalog, /<details class="creation-group catalog-collapsible">/)
+  assert.match(catalog, /class="catalog-card-tags".*class="catalog-tag-label">Client<\/span>.*class="catalog-tag-label">Planning<\/span>/)
   const money = renderToStaticMarkup(React.createElement(MoneyPage, { page: savedLedger }))
   assert.match(money, /Money tracker settings/)
   assert.match(money, /Keep this note/)
   assert.doesNotMatch(money, /Spent this month/)
-  console.log('Default currency, legacy amounts, tag renames, connection sources, shared catalog and project tools passed.')
+  assert.doesNotMatch(money, /Edit expense tags|record-tag/)
+
+  const settings = normalize().settings
+  assert.equal(addCatalogTag(settings, '#Research'), 'Research')
+  assert.equal(addCatalogTag(settings, 'research'), 'Research')
+  assert.equal(catalogTagNames(settings.catalogTags, ['research']).filter(name => /research/i.test(name)).length, 1)
+  assignCatalogTag(settings, 'connection:rss', 'Research', true)
+  const key = 'source:block:feed'
+  const fallback = 'connection:rss'
+  assert.deepEqual(cardTags(settings.catalogTags, key, source.tags, fallback), ['Research', 'Client', 'Planning'])
+  assignCatalogTag(settings, key, 'research', false, source.tags, fallback)
+  assert.deepEqual(cardTags(settings.catalogTags, key, source.tags, fallback), ['Client', 'Planning'])
+  assert.deepEqual(cardTags(settings.catalogTags, fallback), ['Research'])
+  deleteCatalogTag(settings, 'CLIENT')
+  deleteCatalogTag(settings, 'Research')
+  addCatalogTag(settings, 'Client')
+  const reloaded = normalize(JSON.parse(JSON.stringify({ pages: {}, settings }))).settings.catalogTags
+  assert.deepEqual(cardTags(reloaded, fallback), [])
+  assert.deepEqual(cardTags(reloaded, key, source.tags, fallback), ['Planning'])
+  assert.deepEqual(cardTags(reloaded, 'other', source.tags, fallback), ['Planning'])
+  assert.deepEqual(source.tags, ['Client', 'Planning'])
+  console.log('Default currency, legacy amounts, picker tag assignments and reload, connection sources, shared catalog and project tools passed.')
+}
+function testColumnLayout({ blockDropAt, placeBeside, resizeColumns }) {
+  const box = { left: 0, right: 400, top: 0, bottom: 40, width: 400, height: 40 }
+  assert.equal(blockDropAt(box, 25, 20), 'left')
+  assert.equal(blockDropAt(box, 370, 20), 'right')
+  assert.equal(blockDropAt(box, 25, 2), 'above')
+  assert.equal(blockDropAt(box, 200, 38), 'below')
+  const target = { id: 'toggle', type: 'toggle', text: 'Section', indent: 1 }
+  const child = { id: 'child', type: 'p', text: 'Nested', indent: 2 }
+  const moving = { id: 'moving', type: 'p', text: 'Move me' }
+  const list = [moving, target, child]
+  assert.equal(placeBeside(list, list, [child], target, 'left', 'blocked', () => false), false)
+  assert.equal(placeBeside(list, list, [moving], target, 'right', 'columns', () => false), true)
+  assert.deepEqual(list[0].cols.map(col => col.map(block => block.id)), [['toggle', 'child'], ['moving']])
+  assert.equal(list[0].indent, 1)
+  assert.equal(list[0].cols[0][1].indent, 1)
+  assert.deepEqual(resizeColumns([230, 230, 200], 0, 150), [330, 130, 200])
+  assert.deepEqual(resizeColumns([200, 200], 0, -35), [165, 235])
+  console.log('Column drop directions, nested toggle moves and resize bounds passed.')
 }
 test().catch(error=>{console.error(error);process.exitCode=1})

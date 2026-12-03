@@ -17,9 +17,12 @@ import { uid } from './util'
 import { gridMode, gridOrigin } from '../../../shared/desktop-grid'
 import { currencyCode, DEFAULT_CURRENCY, emptyMoney } from './money'
 import { cleanTags } from './tags'
+import { normalizeCatalogTags } from './catalogTags'
+import { normalizePageHeader } from './pageHeader'
+import { blockAlignments, validBlockWidth } from './blockLayout'
 
 /** Matches CURRENT_SCHEMA in src/main/migrations.ts (saving stamps that value anyway). */
-export const SCHEMA = 51
+export const SCHEMA = 54
 
 export const PAGE_TYPES: { type: PageType; name: string; icon: string; desc: string }[] = [
   { type: 'doc', name: 'Page', icon: 'file-text', desc: 'Notes and documents' },
@@ -271,6 +274,8 @@ function normBlocks(list: any[]): Block[] {
     const out: Block = { ...b, id: typeof b.id === 'string' && b.id ? b.id : uid(), type: typeof b.type === 'string' ? b.type : 'p', text: typeof b.text === 'string' ? b.text : '' }
     if (b.tags !== undefined) out.tags = cleanTags(b.tags)
     if (out.imageAlign !== undefined && !['left', 'center', 'right'].includes(out.imageAlign)) delete out.imageAlign
+    if (!blockAlignments.some(option => option.value === out.layoutAlign)) delete out.layoutAlign
+    if (!validBlockWidth(out.layoutWidth)) delete out.layoutWidth
     if (out.imageAlt !== undefined && typeof out.imageAlt !== 'string') delete out.imageAlt
     if (out.embedHeight !== undefined && (!Number.isFinite(out.embedHeight) || out.embedHeight < 180 || out.embedHeight > 1000)) delete out.embedHeight
     if (out.iconColor !== undefined && !optionalColor(out.iconColor)) delete out.iconColor
@@ -545,6 +550,7 @@ export function normalize(raw: any): AppData {
     p.blocks = Array.isArray(p.blocks) ? normBlocks(p.blocks) : []
     if (!p.blocks.length) p.blocks = [{ id: uid(), type: 'p', text: '' }]
     p.view = p.view ?? {}
+    normalizePageHeader(p)
     if (p.type === 'dashboard' && ![6, 12, 20].includes(p.view.dashboardGap)) delete p.view.dashboardGap
     if (p.type === 'database') {
       const db = obj(p.db)
@@ -732,6 +738,7 @@ function normalizeSettings(raw: any): Settings {
   const s = { ...DEFAULT_SETTINGS, ...obj(raw) } as Settings & { widget?: unknown }
   delete s.widget
   s.defaultCurrency = currencyCode(s.defaultCurrency)
+  s.catalogTags = normalizeCatalogTags(s.catalogTags)
   s.blockPins = Array.isArray(s.blockPins) ? [...new Set(s.blockPins.filter(id => typeof id === 'string'))] : undefined
   if (s.accent !== 'windows' && (typeof s.accent !== 'string' || !/^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i.test(s.accent))) s.accent = DEFAULT_SETTINGS.accent
   s.submenuSide=s.submenuSide==='left'?'left':'right'

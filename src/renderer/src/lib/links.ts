@@ -5,9 +5,20 @@ import { addDays, today } from './util'
 /** Text editors of the blocks on screen, by block id (for focus, caret and scrolling). */
 export const blockRefs = new Map<string, HTMLTextAreaElement>()
 
+export function visibleBlock(id: string): HTMLElement | null {
+  const selector = `[data-block="${CSS.escape(id)}"]`
+  return document.querySelector<HTMLElement>(`[data-tab-active="true"] ${selector}`) ?? document.querySelector<HTMLElement>(selector)
+}
+
+export function blockTextInput(id: string): HTMLTextAreaElement | undefined {
+  const saved = blockRefs.get(id)
+  if (saved?.isConnected && !saved.closest('[data-tab-active="false"]')) return saved
+  return visibleBlock(id)?.querySelector<HTMLTextAreaElement>(':scope > .block-main textarea.bt') ?? saved
+}
+
 export function focusBlock(id: string, at: 'start' | 'end' | number = 'end'): void {
   const tryFocus = (): boolean => {
-    const el = blockRefs.get(id)
+    const el = blockTextInput(id)
     if (!el?.isConnected) return false
     el.focus()
     const pos = at === 'start' ? 0 : at === 'end' ? el.value.length : at
@@ -24,7 +35,7 @@ export function focusBlock(id: string, at: 'start' | 'end' | number = 'end'): vo
 }
 
 export function scrollToBlock(id: string): void {
-  const el = blockRefs.get(id) ?? document.querySelector(`[data-block="${id}"]`)
+  const el = visibleBlock(id) ?? blockRefs.get(id)
   el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   el?.closest('.block')?.animate([{ background: 'color-mix(in srgb, var(--accent) 16%, transparent)' }, { background: 'transparent' }], { duration: 1200 })
 }

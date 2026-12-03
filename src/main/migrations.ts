@@ -11,7 +11,7 @@ import { emojiToIcon, isEmoji } from '../shared/emoji-icons'
 import { migratePagePanels } from '../shared/page-panel-sources'
 import type { AppData } from '../renderer/src/types'
 
-export const CURRENT_SCHEMA = 51
+export const CURRENT_SCHEMA = 54
 
 type Raw = Record<string, any>
 
@@ -352,6 +352,15 @@ migrations[49] = d => d
 
 // Block picker pins and image options have the same defaults as existing pages.
 migrations[50] = d => d
+
+// Picker tag settings are optional. Older page and block tags remain available as picker labels.
+migrations[51] = d => d
+
+// Optional block placement keeps the alignment and width of existing images as defaults.
+migrations[52] = d => d
+
+// Page headers use optional visibility preferences. Existing artwork and properties are retained.
+migrations[53] = d => d
 
 export function migrate(input: Raw): { data: Raw; from: number; changed: boolean } {
   let data: Raw = input && typeof input === 'object' ? input : {}

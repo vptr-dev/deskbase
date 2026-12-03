@@ -159,10 +159,10 @@ export function WidgetActionHost({ widget, source, namedSource, name, globalActi
     const sourcePage = pages[direct || ownerPage || source?.page || '']
     const owner = sourcePage?.inlineTool && sourcePage.parentId ? pages[sourcePage.parentId] : sourcePage
     if (namedSource?.page && !pages[namedSource.page]?.deletedAt) actions.push({
-      label:'Open panel in app',icon:'pageLink',onClick:()=>openPanelSource(namedSource,desktop)
+      label:'Open original',icon:'external',onClick:()=>openPanelSource(namedSource,desktop)
     })
     else if (owner && !owner.deletedAt) actions.push({
-      label: 'Open source page', icon: 'pageLink', onClick: () => {
+      label: 'Open original', icon: 'external', onClick: () => {
         openPage(owner.id)
         if (desktopId) void api.showMain()
       }

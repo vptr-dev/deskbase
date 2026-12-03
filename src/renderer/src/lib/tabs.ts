@@ -6,11 +6,12 @@ import { currentAppWorkspace } from './workspaces'
 /** One open tab: the page it shows and its own back and forward history. */
 export interface Tab { id: string; page: string | null; back: string[]; fwd: string[] }
 
-interface TabState { tabs: Tab[]; active: string }
+type SplitTabs = [string, string]
+interface TabState { tabs: Tab[]; active: string; split: SplitTabs | null }
 
 const KEY = 'deskbase:tabs'
 const first: Tab = { id: uid(), page: null, back: [], fwd: [] }
-export const useTabs = create<TabState>(() => ({ tabs: [first], active: first.id }))
+export const useTabs = create<TabState>(() => ({ tabs: [first], active: first.id, split: null }))
 
 let switching = false
 /** Pages of recently closed tabs, for Ctrl+Shift+T. */
@@ -36,6 +37,9 @@ function show(id: string | null): void {
   if (!id || !exists(id)) useApp.setState({ current: null, overlay: null })
   else if (isView(id)) openView(id as View)
   else openPage(id)
+  const current = useApp.getState().current
+  const tab = activeTab()
+  if (tab.page !== current) patch(tab.id, item => ({ ...item, page: current }))
   switching = false
 }
 
@@ -57,7 +61,7 @@ let saveTimer = 0
 useTabs.subscribe((s) => {
   clearTimeout(saveTimer)
   saveTimer = window.setTimeout(() => {
-    try { localStorage.setItem(KEY, JSON.stringify({ active: s.active, tabs: s.tabs.map((t) => ({ id: t.id, page: t.page })) })) } catch { /* storage unavailable */ }
+    try { localStorage.setItem(KEY, JSON.stringify({ active: s.active, split: s.split, tabs: s.tabs.map((t) => ({ id: t.id, page: t.page })) })) } catch { /* storage unavailable */ }
   }, 300)
 })
 
@@ -65,13 +69,19 @@ useTabs.subscribe((s) => {
 export function restoreTabs(): void {
   const current = useApp.getState().current
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) || 'null') as { active: string; tabs: { id: string; page: string | null }[] } | null
+    const raw = JSON.parse(localStorage.getItem(KEY) || 'null') as { active: string; tabs: { id: string; page: string | null }[]; split?: SplitTabs } | null
     if (raw && Array.isArray(raw.tabs) && raw.tabs.length) {
       const tabs: Tab[] = raw.tabs.filter((t) => t && typeof t.id === 'string').slice(0, 30)
         .map((t) => ({ id: t.id, page: exists(t.page) ? t.page : null, back: [], fwd: [] }))
       const active = tabs.find((t) => t.id === raw.active) ?? tabs[0]
-      if (active && current) active.page = current
-      if (tabs.length) { useTabs.setState({ tabs, active: active.id }); return }
+      if (active) {
+        const split = Array.isArray(raw.split) && raw.split.length === 2 && raw.split[0] !== raw.split[1] &&
+          raw.split.includes(active.id) && raw.split.every(id => tabs.some(tab => tab.id === id)) ? raw.split : null
+        if (!split && current) active.page = current
+        useTabs.setState({ tabs, active: active.id, split })
+        if (split) show(active.page)
+        return
+      }
     }
   } catch { /* ignore broken saved tabs */ }
   patch(activeTab().id, (t) => ({ ...t, page: current }))
@@ -99,9 +109,34 @@ export function switchTab(id: string): void {
   const s = useTabs.getState()
   const tab = s.tabs.find((t) => t.id === id)
   if (!tab || id === s.active) return
-  useTabs.setState({ active: id })
+  const split: SplitTabs | null = !s.split || s.split.includes(id) ? s.split
+    : s.split[0] === s.active ? [id, s.split[1]] : [s.split[0], id]
+  useTabs.setState({ active: id, split })
   show(tab.page)
 }
+
+/** Place another tab beside the active tab without changing either tab's history. */
+export function showTabBeside(id?: string): void {
+  const { tabs, active, split } = useTabs.getState()
+  const at = tabs.findIndex(tab => tab.id === active)
+  const other = id ?? tabs[at + 1]?.id ?? tabs[at - 1]?.id ?? newTab(null, false)
+  if (other === active || !useTabs.getState().tabs.some(tab => tab.id === other)) return
+  useTabs.setState({ split: split?.[1] === active ? [other, active] : [active, other] })
+}
+
+export function closeTabSplit(): void {
+  useTabs.setState({ split: null })
+}
+
+export function openPageTab(page: string, beside = false): void {
+  if (!exists(page)) return
+  const tab = useTabs.getState().tabs.find(item => item.page === page)?.id ?? newTab(page, false)
+  if (beside) showTabBeside(tab)
+  switchTab(tab)
+}
+
+const activeScroll = (): HTMLElement | null => document.querySelector('[data-tab-active="true"] .scroll, .scroll[data-tab-active="true"]')
+  ?? document.querySelector('.scroll')
 
 type WorkspaceNavigation = Pick<Tab, 'page' | 'back' | 'fwd'> & { scroll: number; visitedAt: number }
 const workspaceNavigation = new Map<string, WorkspaceNavigation>()
@@ -110,7 +145,7 @@ let restoreScroll = 0
 export function rememberWorkspaceNavigation(space: string): void {
   const {page, back, fwd} = activeTab()
   if (!page || isView(page)) return
-  const scroll = document.querySelector('.scroll')?.scrollTop ?? 0
+  const scroll = activeScroll()?.scrollTop ?? 0
   workspaceNavigation.set(space, {page, back, fwd, scroll, visitedAt: Date.now()})
   if (getData().desktop.spaces.find(s=>s.id===getData().desktop.active)?.landingPage===page) {
     try { localStorage.setItem('deskbase:landing:'+space+':'+page,String(scroll)) } catch { /* storage unavailable */ }
@@ -125,7 +160,7 @@ export function showWorkspaceNavigation(space: string, landing?: string): void {
     show(saved.page)
     restoreScroll = requestAnimationFrame(() => {
       if (currentAppWorkspace(getData().desktop).id === space && useApp.getState().current === saved.page) {
-        document.querySelector('.scroll')?.scrollTo({top:saved.scroll, behavior:'instant'})
+        activeScroll()?.scrollTo({top:saved.scroll, behavior:'instant'})
       }
     })
   } else if (landing && exists(landing)) {
@@ -134,20 +169,21 @@ export function showWorkspaceNavigation(space: string, landing?: string): void {
       if (currentAppWorkspace(getData().desktop).id === space && useApp.getState().current === landing) {
         let scroll = 0
         try { scroll = Number(localStorage.getItem('deskbase:landing:'+space+':'+landing)) || 0 } catch { /* storage unavailable */ }
-        document.querySelector('.scroll')?.scrollTo({top:scroll, behavior:'instant'})
+        activeScroll()?.scrollTo({top:scroll, behavior:'instant'})
       }
     })
   }
 }
 
 /** Opens a page (or nothing, for a start tab) in a new tab next to the active one. */
-export function newTab(page: string | null = null, focus = true): void {
+export function newTab(page: string | null = null, focus = true): string {
   const s = useTabs.getState()
   const tab: Tab = { id: uid(), page, back: [], fwd: [] }
   const at = s.tabs.findIndex((t) => t.id === s.active) + 1
   const tabs = [...s.tabs.slice(0, at), tab, ...s.tabs.slice(at)]
   useTabs.setState({ tabs })
-  if (focus) { useTabs.setState({ active: tab.id }); show(page) }
+  if (focus) switchTab(tab.id)
+  return tab.id
 }
 
 export function closeTab(id = useTabs.getState().active): void {
@@ -158,9 +194,11 @@ export function closeTab(id = useTabs.getState().active): void {
   const tabs = s.tabs.filter((t) => t.id !== id)
   closed.push(s.tabs[i].page)
   if (closed.length > 20) closed.shift()
-  if (id !== s.active) { useTabs.setState({ tabs }); return }
-  const next = tabs[Math.min(i, tabs.length - 1)]
-  useTabs.setState({ tabs, active: next.id })
+  const beside = s.split?.find(tabId => tabId !== id)
+  const split = s.split?.includes(id) ? null : s.split
+  if (id !== s.active) { useTabs.setState({ tabs, split }); return }
+  const next = (s.split?.includes(id) ? tabs.find(tab => tab.id === beside) : undefined) ?? tabs[Math.min(i, tabs.length - 1)]
+  useTabs.setState({ tabs, active: next.id, split })
   show(next.page)
 }
 
@@ -175,7 +213,7 @@ export function closeOtherTabs(id: string): void {
   const s = useTabs.getState()
   const keep = s.tabs.find((t) => t.id === id)
   if (!keep) return
-  useTabs.setState({ tabs: [keep], active: keep.id })
+  useTabs.setState({ tabs: [keep], active: keep.id, split: null })
   if (s.active !== id) show(keep.page)
 }
 
@@ -197,8 +235,11 @@ export function moveTab(id: string, to: number): void {
 }
 
 /** Ctrl or middle click opens in a new tab; a plain click opens here. */
-export function openFromClick(id: string, e?: { ctrlKey?: boolean; metaKey?: boolean; button?: number; shiftKey?: boolean }): void {
-  if (e && (e.ctrlKey || e.metaKey || e.button === 1)) newTab(id, !!e.shiftKey || e.button !== 1)
+export function openFromClick(id: string, e?: { ctrlKey?: boolean; metaKey?: boolean; button?: number; shiftKey?: boolean; altKey?: boolean }): void {
+  if (e?.altKey && exists(id) && id !== activeTab().page) {
+    openPageTab(id, true)
+  }
+  else if (e && (e.ctrlKey || e.metaKey || e.button === 1)) newTab(id, !!e.shiftKey || e.button !== 1)
   else if (isView(id)) openView(id as View)
   else openPage(id)
 }

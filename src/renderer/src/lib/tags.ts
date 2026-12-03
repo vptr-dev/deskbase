@@ -1,6 +1,5 @@
 import type { AppData, Block } from '../types'
 
-export const TAG_SUGGESTIONS = ['Work', 'Home', 'Productivity', 'Already have', 'Doesn’t have']
 export const TAG_COLOR = '#5279c5'
 
 export function cleanTag(raw: string): string {
@@ -15,7 +14,7 @@ export function cleanTags(value: unknown): string[] {
 
 export function tagChoices(data: AppData): string[] {
   return [...new Set([...Object.keys(data.tags), ...Object.values(data.tasks).flatMap(t => t.tags ?? []),
-    ...Object.values(data.journal).flatMap(j => j.tags ?? []), ...TAG_SUGGESTIONS])].sort((a, b) => a.localeCompare(b))
+    ...Object.values(data.journal).flatMap(j => j.tags ?? [])])].sort((a, b) => a.localeCompare(b))
 }
 
 export function renameTag(data: AppData, before: string, after: string): void {

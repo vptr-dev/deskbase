@@ -1,5 +1,12 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { cardTags, catalogTagNames } from '../lib/catalogTags'
+import { CONN_INFO } from '../lib/connections'
+import type { PageCatalogItem } from '../lib/pageCatalog'
+import { useData } from '../store'
+import type { Connection } from '../types'
+import { CatalogTagEditor, CatalogTagLabels, type CatalogTagCard } from './CatalogTagEditor'
 import { Icon } from './Icon'
+import { Button } from './ui'
 
 export interface CatalogEntry {
   id: string
@@ -9,10 +16,31 @@ export interface CatalogEntry {
   description?: string
   keywords?: string
   tags?: string[]
+  tagKey?: string
+  fallbackTagKey?: string
   chosen?: boolean
   choose: () => void
   pinned?: boolean
   togglePin?: () => void
+}
+
+const collapsedGroups = new Set(['Connections', 'Panel views', 'Panel tools'])
+
+export function pageCatalogEntry(item: PageCatalogItem, choose: () => void): CatalogEntry {
+  return { id: item.tagKey, tagKey: item.tagKey, label: item.name, icon: item.icon, description: item.desc,
+    group: item.group, keywords: item.keywords, choose }
+}
+
+export function connectionCatalog(connections: Connection[], choose: (id?: string, name?: string) => void): CatalogEntry[] {
+  const group = 'Connections'
+  return [{ id: 'connection', group, icon: 'plug', label: 'Connection', tagKey: 'page-type:connection',
+    description: 'Choose a connection after adding it', choose: () => choose() }, ...connections.map(connection => {
+    const info = CONN_INFO[connection.kind]
+    const name = connection.name || info.name
+    const id = `connection:${connection.id}`
+    return { id, tagKey: id, group, icon: info.icon, label: name, description: `${info.name}${connection.off ? ' · Paused' : ''}`,
+      choose: () => choose(connection.id, name) }
+  })]
 }
 
 export function CatalogBrowser({ items, groups, searchLabel, empty, filterTags, focusSearch, groupContent }: {
@@ -22,14 +50,20 @@ export function CatalogBrowser({ items, groups, searchLabel, empty, filterTags, 
   const [category, setCategory] = useState('')
   const [query, setQuery] = useState('')
   const [tag, setTag] = useState('')
+  const [tagEditor, setTagEditor] = useState<{ card?: CatalogTagCard } | null>(null)
+  const tagSettings = useData(data => filterTags ? data.settings.catalogTags : undefined)
   const results = useRef<HTMLDivElement>(null)
   const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
-  const tags = [...new Set(items.flatMap(item => item.tags ?? []))].sort()
-  const selectedTag = tags.includes(tag) ? tag : ''
+  const choices = items.map(item => ({ item, tags: filterTags ? cardTags(tagSettings, item.tagKey ?? item.id, item.tags, item.fallbackTagKey) : item.tags ?? [] }))
+  const tags = filterTags ? catalogTagNames(tagSettings, choices.flatMap(choice => choice.tags)) : []
+  const tagValue = (name: string): string => `tag:${name.toLowerCase()}`
+  const selectedTag = tag === 'untagged' || tags.some(name => tagValue(name) === tag) ? tag : ''
+  useEffect(() => { if (tag !== selectedTag) setTag(selectedTag) }, [tag, selectedTag])
   const currentCategory = groups.includes(category) ? category : ''
-  const visible = items.filter(item => {
-    const text = [item.label, item.description, item.group, item.keywords, ...item.tags ?? []].join(' ').toLowerCase()
-    return (!currentCategory || item.group === currentCategory) && (!selectedTag || item.tags?.includes(selectedTag)) && terms.every(term => text.includes(term))
+  const visible = choices.filter(({ item, tags }) => {
+    const text = [item.label, item.description, item.group, item.keywords, ...tags].join(' ').toLowerCase()
+    const matchesTag = !selectedTag || (selectedTag === 'untagged' ? !tags.length : tags.some(name => tagValue(name) === selectedTag))
+    return (!currentCategory || item.group === currentCategory) && matchesTag && terms.every(term => text.includes(term))
   })
   return <div className="modal-body creation-browser">
     <nav className="creation-categories" aria-label="Categories">
@@ -42,32 +76,50 @@ export function CatalogBrowser({ items, groups, searchLabel, empty, filterTags, 
           <input autoFocus={focusSearch} type="search" className="input" aria-label={searchLabel} placeholder={searchLabel} value={query} onChange={e => setQuery(e.target.value)}
             onKeyDown={e => {
               if (e.key !== 'ArrowDown' && (e.key !== 'Enter' || !terms.length)) return
-              const first = results.current?.querySelector<HTMLButtonElement>('.type-card')
+              const first = Array.from(results.current?.querySelectorAll<HTMLButtonElement>('.type-card') ?? [])
+                .find(card => !card.closest('details:not([open])'))
               if (!first) return
               e.preventDefault()
               if (e.key === 'Enter') first.click()
               else first.focus()
             }} />
         </div>
-        {filterTags && tags.length > 0 && <select className="input input-sm" value={selectedTag} aria-label="Filter by tag" onChange={e => setTag(e.target.value)}>
-          <option value="">All tags</option>{tags.map(name => <option key={name}>{name}</option>)}
-        </select>}
+        {filterTags && <>
+          <select className="input input-sm" value={selectedTag} aria-label="Filter by tag" onChange={e => setTag(e.target.value)}>
+            <option value="">All tags</option>
+            <option value="untagged">Untagged</option>
+            {tags.map(name => <option key={name} value={tagValue(name)}>{name}</option>)}
+          </select>
+          <Button small kind="ghost" icon="tag" onClick={() => setTagEditor({})}>Manage tags</Button>
+        </>}
       </div>
       {groups.map(group => {
-        const choices = visible.filter(item => item.group === group)
+        const choices = visible.filter(({ item }) => item.group === group)
         if (!choices.length) return null
-        return <section key={group} className="creation-group">
-          <h4>{group}</h4>
+        const content = <>
           {groupContent?.(group)}
-          <div className="type-grid">{choices.map(item => {
-            const card = <button type="button" className="type-card" aria-current={item.chosen || undefined} onClick={item.choose}>
-              <span className="type-icon"><Icon name={item.icon} size={17} /></span>
-              <span className="creation-card-text">
-                <strong>{item.label}</strong>
-                {item.description && <small className="muted">{item.description}</small>}
-                {!!item.tags?.length && <small className="catalog-tag-text">{item.tags.join(' · ')}</small>}
+          <div className="type-grid">{choices.map(({ item, tags }) => {
+            const edit = (): void => setTagEditor({ card: {
+              key: item.tagKey ?? item.id, label: item.label, inherited: item.tags, fallbackKey: item.fallbackTagKey
+            } })
+            const card = <button type="button" className="type-card" aria-current={item.chosen || undefined} onClick={item.choose}
+              aria-keyshortcuts={filterTags ? 'Shift+F10 ContextMenu' : undefined}
+              title={filterTags ? 'Right-click to assign tags' : undefined}
+              onContextMenu={filterTags ? event => { event.preventDefault(); event.stopPropagation(); event.currentTarget.focus(); edit() } : undefined}
+              onKeyDown={filterTags ? event => {
+                if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+                event.preventDefault()
+                edit()
+              } : undefined}>
+              <span className="creation-card-info">
+                <span className="type-icon"><Icon name={item.icon} size={17} /></span>
+                <span className="creation-card-text">
+                  <strong>{item.label}</strong>
+                  {item.description && <small className="muted">{item.description}</small>}
+                </span>
+                {item.chosen && <Icon name="check" size={15} />}
               </span>
-              {item.chosen && <Icon name="check" size={15} />}
+              {!!tags.length && <span className="catalog-card-tags"><CatalogTagLabels tags={tags} /></span>}
             </button>
             return item.togglePin ? <div key={item.id} className="catalog-pinnable">
               {card}
@@ -77,9 +129,16 @@ export function CatalogBrowser({ items, groups, searchLabel, empty, filterTags, 
               </button>
             </div> : <div className="catalog-card" key={item.id}>{card}</div>
           })}</div>
-        </section>
+        </>
+        if (collapsedGroups.has(group)) return <details key={group} className="creation-group catalog-collapsible"
+          open={currentCategory === group || terms.length > 0 || !!selectedTag}>
+          <summary><Icon name="chevron-right" size={14} />{group}</summary>
+          {content}
+        </details>
+        return <section key={group} className="creation-group"><h4>{group}</h4>{content}</section>
       })}
       {!visible.length && <div className="catalog-empty muted small"><Icon name="search" size={17} />{empty}</div>}
     </div>
+    {tagEditor && <CatalogTagEditor names={tags} card={tagEditor.card} close={() => setTagEditor(null)} />}
   </div>
 }

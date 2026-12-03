@@ -2,9 +2,8 @@ import { LayoutViewContext, ModeSwitch } from './components/ModeSwitch'
 import { TrashPage } from './pages/TrashPage'
 import { applyActions } from './lib/assistant'
 import { RoutinePromptDialog, useTimerRoutines } from './components/ButtonActions'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ConfirmationDialog } from './components/ConfirmationDialog'
-import { RecordTags } from './components/Tags'
 import { APP_VIEWS, act, boot, createPage, duplicatePage, flushSave, toast, getData, isView, onConfetti, openPage, openView, openSettings, redo, renamePageTitle, reopenOverlay, setOverlay, setSettings, setAppearance, trashPage, undo, updatePage, useApp, useData } from './store'
 import { api } from './lib/api'
 import { COVERS, coverStyle, typeInfo } from './lib/defaults'
@@ -49,8 +48,9 @@ import { WindowControls } from './components/WindowControls'
 import { titledSource } from './lib/pageNames'
 import { renameLinks } from './lib/links'
 import { PagePicker, Backlinks } from './components/Blocks'
-import { TabStrip, StartView } from './components/Tabs'
-import { closeTab, cycleTab, goBack, goForward, newTab, openFromClick, reopenTab, restoreTabs, useTabs } from './lib/tabs'
+import { TabStrip, StartView, tabLook } from './components/Tabs'
+import { closeTab, closeTabSplit, cycleTab, goBack, goForward, newTab, openFromClick, reopenTab, restoreTabs, showTabBeside, switchTab, useTabs } from './lib/tabs'
+import { setPageHeaderPart, showPageHeaderPart, type PageHeaderPart } from './lib/pageHeader'
 
 // Browser preview only: lets an import result be applied from the dev console for testing.
 if (!isDesktop) (window as any).__deskApplyImport = applyImport
@@ -58,17 +58,26 @@ if (!isDesktop) (window as any).__deskApplyImport = applyImport
 function Breadcrumbs({ page }: { page: Page }): JSX.Element {
   const pages = useData((d) => d.pages)
   const trail: Page[] = []
+  const visited = new Set<string>()
   let p: Page | undefined = page
-  while (p) { trail.unshift(p); p = p.parentId ? pages[p.parentId] : p.rowOf ? pages[p.rowOf] : undefined }
+  while (p && !visited.has(p.id) && !p.deletedAt) {
+    visited.add(p.id)
+    trail.unshift(p)
+    p = p.parentId ? pages[p.parentId] : p.rowOf ? pages[p.rowOf] : undefined
+  }
   return (
-    <div className="crumbs">
-      {trail.map((c, i) => (
+    <nav className="crumbs" aria-label="Page path">
+      {trail.length > 3 && <span className="crumb-more" title={trail.map(item => item.title || 'Untitled').join(' / ')}>… /</span>}
+      {trail.slice(-3).map((c, i) => (
         <span key={c.id} className="crumb-wrap">
           {i > 0 && <span className="crumb-sep">/</span>}
-          <button className="crumb" onClick={(e) => openFromClick(c.id, e)} onAuxClick={(e) => { if (e.button === 1) openFromClick(c.id, e) }}><Glyph value={c.icon || typeInfo(c.type).icon} size={14} color={c.iconColor || undefined} /> {c.title || 'Untitled'}</button>
+          <button className="crumb" aria-current={c.id === page.id ? 'page' : undefined} title={c.title || 'Untitled'}
+            onClick={(e) => openFromClick(c.id, e)} onAuxClick={(e) => { if (e.button === 1) openFromClick(c.id, e) }}>
+            <Glyph value={c.icon || typeInfo(c.type).icon} size={14} color={c.iconColor || undefined} /><span>{c.title || 'Untitled'}</span>
+          </button>
         </span>
       ))}
-    </div>
+    </nav>
   )
 }
 
@@ -147,7 +156,7 @@ function PageCover({ page }: { page: Page }): JSX.Element | null {
   )
 }
 
-function PageView({ id }: { id: string }): JSX.Element | null {
+function PageView({ id, active }: { id: string; active: boolean }): JSX.Element | null {
   const page = useData((d) => d.pages[id])
   const named = useData(d => !!d.pages[id] && !!titledSource(d.pages, d.pages[id]))
   const [draftTitle, setDraftTitle] = useState<string | null>(null)
@@ -159,24 +168,28 @@ function PageView({ id }: { id: string }): JSX.Element | null {
     return () => observer.disconnect()
   }, [])
   const titleRef = useRef<HTMLInputElement>(null)
+  const titleId = useId()
+  const pageRef = useRef<HTMLDivElement>(null)
   const titleWas = useRef<string | null>(null)
   useEffect(() => {
-    if ((window as any).__lastCreated === id && page && !page.title) titleRef.current?.focus()
+    if ((window as any).__lastCreated === id && page && !page.title && pageRef.current?.closest('[data-tab-active="true"]')) titleRef.current?.focus()
   }, [id])
   if (!page) return null
   const info = typeInfo(page.type)
   const showNotes = page.type !== 'doc' && page.type !== 'project' && page.view?.notes
   const listPage = page.type === 'list' || page.type === 'reading'
+  const hasCover = !!page.cover && showPageHeaderPart(page, 'cover')
   return (
     <LayoutViewContext.Provider value={!!page.locked}>
-    <div style={page.accent ? { "--accent":page.accent, "--accent-ink":accentInk(page.accent, dark), "--on-accent":readableOn(page.accent), "--on-accent-ink":readableOn(accentInk(page.accent, dark)) } as React.CSSProperties : undefined} className={`page ${page.fullWidth || ['calendar', 'board', 'project', 'database', 'dashboard'].includes(page.type) ? 'full' : ''} page-${page.type} ${page.cover ? 'page-has-cover' : ''}`}>
-      <PageCover page={page} />
+    <div ref={pageRef} style={page.accent ? { "--accent":page.accent, "--accent-ink":accentInk(page.accent, dark), "--on-accent":readableOn(page.accent), "--on-accent-ink":readableOn(accentInk(page.accent, dark)) } as React.CSSProperties : undefined} className={`page page-content ${page.fullWidth || ['calendar', 'board', 'project', 'database', 'dashboard'].includes(page.type) ? 'full' : ''} page-${page.type} ${hasCover ? 'page-has-cover' : ''}`}>
+      {hasCover && <PageCover page={page} />}
       <div className="page-top">
       <div className="page-header">
-        {page.icon && (page.locked ? <Glyph value={page.icon} size={42} color={page.iconColor} /> : <IconPickerButton size="lg" value={page.icon} placeholder={info.icon} color={page.iconColor} onColor={(c) => updatePage(id, (p) => { p.iconColor = c || undefined })} onChange={(icon) => updatePage(id, (p) => { p.icon = icon })} />)}
+        {page.icon && showPageHeaderPart(page, 'icon') && (page.locked ? <Glyph value={page.icon} size={42} color={page.iconColor} /> : <IconPickerButton size="lg" value={page.icon} placeholder={info.icon} color={page.iconColor} onColor={(c) => updatePage(id, (p) => { p.iconColor = c || undefined })} onChange={(icon) => updatePage(id, (p) => { p.icon = icon })} />)}
         <input
           ref={titleRef}
-          id={`title-${id}`}
+          id={active ? `title-${id}` : titleId}
+          aria-label="Page title"
           className="page-title"
           placeholder="Untitled"
           value={draftTitle ?? page.title}
@@ -193,14 +206,13 @@ function PageView({ id }: { id: string }): JSX.Element | null {
             if (!page.locked && e.key === 'Enter' && (named || page.type === 'doc')) {
               e.preventDefault()
               e.currentTarget.blur()
-              if (page.type === 'doc') document.querySelector<HTMLTextAreaElement>('.blocks textarea')?.focus()
+              if (page.type === 'doc') pageRef.current?.querySelector<HTMLTextAreaElement>('.blocks textarea')?.focus()
             }
           }}
         />
       </div>
-      <RecordTags tags={page.tags} label="Edit page tags" set={page.locked ? undefined : tags => updatePage(id, p => { p.tags = tags })} />
       </div>
-      {page.rowOf && <RowProps rowId={page.id} />}
+      {page.rowOf && showPageHeaderPart(page, 'properties') && <RowProps rowId={page.id} />}
       <SubpageList page={page} />
       {showNotes && !listPage && <div className="page-notes glass">
         <BlockEditor pageId={id} locked={page.locked} />
@@ -356,10 +368,10 @@ function useShortcuts(): void {
       if(e.key==='F6' && !useApp.getState().overlay && !document.querySelector('[role=dialog]')){
         const focused=document.activeElement
         const sidebar=document.querySelector<HTMLElement>('.sidebar:not([aria-hidden=true])')
-        const doc=document.querySelector<HTMLElement>('.main > .scroll')
+        const panes=Array.from(document.querySelectorAll<HTMLElement>('.tab-pane > .scroll'))
         const hosts=Array.from(document.querySelectorAll<HTMLElement>('.main [data-widget-host]')).filter(el=>el.getClientRects().length)
         const panel=hosts.find(el=>el.contains(focused)) || hosts[0]
-        const regions=[sidebar,doc,panel].filter((el):el is HTMLElement=>!!el)
+        const regions=[sidebar,...panes,panel].filter((el):el is HTMLElement=>!!el)
         if(!regions.length)return
         const index=panel?.contains(focused)?regions.indexOf(panel):regions.findIndex(el=>el.contains(focused))
         const next=regions[index<0?(e.shiftKey?regions.length-1:0):(index+(e.shiftKey?regions.length-1:1))%regions.length]
@@ -447,18 +459,46 @@ export function App(): JSX.Element {
   return <MainApp />
 }
 
+function TabPane({ tab, current, active, split, positions }: {
+  tab: string; current: string | null; active: boolean; split: boolean; positions: Map<string, number>
+}): JSX.Element {
+  const view = isView(current) ? current : null
+  const page = useData(data => current ? data.pages[current] : undefined)
+  const scroll = useRef<HTMLDivElement>(null)
+  const location = tab + ':' + (current ?? 'home')
+  useLayoutEffect(() => {
+    if (scroll.current && view !== '@settings') scroll.current.scrollTop = positions.get(location) ?? 0
+  }, [location, positions, view])
+  const look = tabLook(current, page ? { [page.id]: page } : {})
+  const activate = (): void => { if (!active) switchTab(tab) }
+  return <section className="tab-pane" data-tab-active={active} aria-label={split ? look.title : undefined}
+    onPointerDownCapture={split ? activate : undefined} onFocusCapture={split ? activate : undefined}>
+    {split && <button type="button" className="tab-pane-title" title={look.title} onClick={activate}>
+      <Glyph value={look.icon} size={14} color={look.color} /><span>{look.title}</span>
+    </button>}
+    <div className="scroll" ref={scroll} tabIndex={view === '@settings' ? 0 : undefined} key={location}
+      onScroll={event => {
+        positions.delete(location)
+        positions.set(location, event.currentTarget.scrollTop)
+        if (positions.size > 80) positions.delete(positions.keys().next().value!)
+      }}>
+      {view === '@settings' ? <SettingsPage /> : view === '@desktop' ? <DesktopPage key="desktop" /> :
+        view === '@habits' || view === '@since' ? <SincePage /> : view === '@time' ? <TimePage /> :
+        view === '@appearance' ? <AppearancePage key="appearance" /> : view === '@assistant' ? <AssistantPage key="assistant" /> :
+        view === '@connections' ? <ConnectionsPage key="connections" /> : view === '@trash' ? <TrashPage /> :
+        page && !page.deletedAt ? <PageView key={page.id} id={page.id} active={active} /> : <StartView />}
+    </div>
+  </section>
+}
 
 function MainApp(): JSX.Element {
   const [pageArt, setPageArt] = useState<{ id: string; kind: 'cover' | 'icon' } | null>(null)
   const ready = useApp((s) => s.ready)
   const current = useApp((s) => s.current)
   const activeTab = useTabs(s => s.active)
-  const location = activeTab + ':' + (current ?? 'home')
-  const scrollRef = useRef<HTMLDivElement>(null)
+  const tabs = useTabs(s => s.tabs)
+  const split = useTabs(s => s.split)
   const scrollPositions = useRef(new Map<string, number>())
-  useLayoutEffect(() => {
-    if (scrollRef.current && current !== '@settings') scrollRef.current.scrollTop = scrollPositions.current.get(location) ?? 0
-  }, [ready, location, current])
   const overlay = useApp((s) => s.overlay)
   const [embedId, setEmbedId] = useState<string | null>(null)
   const embedIn = (id: string): void => {
@@ -481,7 +521,7 @@ function MainApp(): JSX.Element {
   const load=():void=>{setBootError('');api.vaultStatus().then(async v=>{setLocked(v.locked);if(!v.locked)await boot()}).catch(e=>setBootError(e.message))}
   useEffect(load, [])
   useEffect(() => { if (ready) restoreTabs() }, [ready])
-  const tabCount = useTabs((s) => s.tabs.length)
+  const tabCount = tabs.length
   useAppearance()
   useShortcuts()
   useTimerRoutines(ready)
@@ -503,6 +543,10 @@ function MainApp(): JSX.Element {
                 { label: page.cover ? 'Change cover' : 'Add cover', icon: 'image', disabled: page.locked, onClick: () => setPageArt({ id: page.id, kind: 'cover' }) },
                 ...(page.cover ? [{ label: 'Remove cover', icon: 'x', disabled: page.locked, onClick: () => updatePage(page.id, p => { p.cover = null }) }] : []),
                 { label: page.icon ? 'Change icon' : 'Add icon', icon: 'smile', disabled: page.locked, onClick: () => setPageArt({ id: page.id, kind: 'icon' }) },
+                ...(['icon', 'cover', ...(page.rowOf ? ['properties'] : [])] as PageHeaderPart[]).map(part => ({
+                  label: `Show ${part}`, checked: showPageHeaderPart(page, part),
+                  onClick: () => updatePage(page.id, p => setPageHeaderPart(p, part, !showPageHeaderPart(p, part)))
+                })),
                 ...(page.type === 'doc' ? [{ label: 'Show word count', checked: page.view?.wordCount !== false, onClick: () => updatePage(page.id, p => { (p.view ??= {}).wordCount = p.view?.wordCount === false }) }] : []),
                 { label: 'Full width', checked: !!page.fullWidth, onClick: () => updatePage(page.id, (p) => { p.fullWidth = !p.fullWidth }) },
                 { label: page.rowOf ? 'Template for new rows' : 'Use as a template', checked: !!page.template, onClick: () => updatePage(page.id, (p) => { p.template = !p.template || undefined }) },
@@ -536,6 +580,9 @@ function MainApp(): JSX.Element {
           <button className="icon-btn no-drag" title="Forward (Ctrl+])" onClick={goForward}><Icon name="right" size={15} stroke={2} /></button>
           {view ? <div className="crumbs"><span className="crumb"><Icon name={APP_VIEWS[view].icon} size={14} /> {APP_VIEWS[view].title}</span></div> : page && <Breadcrumbs page={page} />}
           <div className="spacer" />
+          <button type="button" className="icon-btn no-drag" aria-label={split ? 'Close split view' : 'Split tabs side by side'}
+            title={split ? 'Close split view' : 'Split tabs side by side'} aria-pressed={!!split}
+            onClick={() => split ? closeTabSplit() : showTabBeside()}><Icon name="columns" size={15} /></button>
           <FocusMini />
           <SaveIndicator />
           {page && !view && <ModeSwitch scope="Page" editing={!page.locked} onChange={editing => {
@@ -550,16 +597,9 @@ function MainApp(): JSX.Element {
           <button className={`icon-btn no-drag ${assistantOpen ? 'accent' : ''}`} title="Assistant (Ctrl+J)" onClick={toggleAssistant}><Icon name="sparkle" size={15} /></button>
           {!assistantVisible && tabCount < 2 && <div className="caption-space" />}
         </header>
-        <div className="scroll" ref={scrollRef} tabIndex={view === '@settings' ? 0 : undefined} key={location}
-          onScroll={e => {
-            const positions = scrollPositions.current
-            positions.delete(location)
-            positions.set(location, e.currentTarget.scrollTop)
-            if (positions.size > 80) positions.delete(positions.keys().next().value!)
-          }}>
-          {view === '@settings' ? <SettingsPage /> : view === '@desktop' ? <DesktopPage key="desktop" /> : view === '@habits' || view === '@since' ? <SincePage /> : view === '@time' ? <TimePage/> : view === '@appearance' ? <AppearancePage key="appearance" /> : view === '@assistant' ? <AssistantPage key="assistant" /> : view === '@connections' ? <ConnectionsPage key="connections" /> : view === '@trash' ? <TrashPage /> : page && !page.deletedAt ? <PageView key={page.id} id={page.id} /> : (
-            <StartView />
-          )}
+        <div className="tab-panes" data-split={!!split}>
+          {(split ?? [activeTab]).map(id => <TabPane key={id} tab={id} active={id === activeTab} split={!!split}
+            current={id === activeTab ? current : tabs.find(tab => tab.id === id)?.page ?? null} positions={scrollPositions.current} />)}
         </div>
       </main>
       <AssistantPanel />
@@ -577,8 +617,8 @@ function MainApp(): JSX.Element {
       {overlay === 'history' && <HistoryDialog />}
       {pageArt && page && page.id === pageArt.id && <Modal title={pageArt.kind === 'icon' ? 'Page icon' : 'Page cover'} width={380} onClose={() => setPageArt(null)}>
         <div className="modal-body">{pageArt.kind === 'icon' ?
-          <IconPicker color={page.iconColor} onColor={color => updatePage(page.id, p => { p.iconColor = color || undefined })} onPick={icon => { updatePage(page.id, p => { p.icon = icon }); setPageArt(null) }} /> :
-          <CoverPicker value={page.cover} onPick={cover => { updatePage(page.id, p => { p.cover = cover }); setPageArt(null) }} />}
+          <IconPicker color={page.iconColor} onColor={color => updatePage(page.id, p => { p.iconColor = color || undefined })} onPick={icon => { updatePage(page.id, p => { p.icon = icon; setPageHeaderPart(p, 'icon', true) }); setPageArt(null) }} /> :
+          <CoverPicker value={page.cover} onPick={cover => { updatePage(page.id, p => { p.cover = cover; setPageHeaderPart(p, 'cover', true) }); setPageArt(null) }} />}
         </div>
       </Modal>}
       <ConfirmationDialog />

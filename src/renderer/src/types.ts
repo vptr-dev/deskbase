@@ -76,6 +76,9 @@ export interface MoodBoardSettings {
 }
 export interface Block {
   tags?: string[]
+  layoutAlign?: 'left' | 'center' | 'right'
+  /** Width as a percentage of the current page or column. */
+  layoutWidth?: number
   imageAlign?: 'left' | 'center' | 'right'
   imageAlt?: string
   embedHeight?: number
@@ -750,6 +753,7 @@ export interface FocusSession {
 /** A place for weather and daylight. */
 export interface Place { name: string; lat: number; lon: number }
 export interface Settings {
+  catalogTags?: import('./lib/catalogTags').CatalogTags
   blockPins?: string[]
   timeAwareness?: { layout?: 'marks' | 'bars' | 'rings'; lifeStart?: string; horizonYears?: number; shape?: 'lines' | 'squares' | 'dots' }
   submenuSide?:'left'|'right'

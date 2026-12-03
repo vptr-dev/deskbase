@@ -2,7 +2,7 @@ import { isDesktopOnlyPanel } from '../../../shared/page-panel-sources'
 import { useState } from 'react'
 import type { AppData, Block } from '../types'
 import { act, openView, useData } from '../store'
-import { editLinkedPanel, linkedPanel, namedPagePanels, panelSourceKey, sourceWidget, type WidgetSource } from '../lib/widgetSources'
+import { editLinkedPanel, linkedPanel, namedPagePanels, openPanelSource, pagePath, panelSourceKey, sourceWidget, type WidgetSource } from '../lib/widgetSources'
 import { PanelSourcePicker } from './PanelSourcePicker'
 import { fullStyle, widgetClass, widgetVars } from '../lib/widgetStyle'
 import { PanelBody } from './PanelBody'
@@ -48,6 +48,10 @@ export function EmbeddedWidget({ block, pageId, locked, select }: { block: Block
     style={widgetVars(st)} widget={w} source={link} namedSource={link.page ? link : undefined} name={name}
     patchConfig={link.pageView ? undefined : patch}>
     <div className="widget-head"><Icon name={widgetDef(w.type).icon} size={14} /><strong className="grow">{name}</strong>
+      {link.page && <button type="button" className="linked-original" aria-label="Open original"
+        title={`Open original · ${pagePath(data.pages, link.page)}`} onClick={() => openPanelSource(link)}>
+        <Icon name="external" size={12} /> <span>Open original</span>
+      </button>}
       {!locked && <button className="icon-btn" title="Choose a different source" onClick={() => setChoosing(true)}><Icon name="link" size={13} /></button>}</div>
     <PanelBody><WidgetBody w={w} patchConfig={patch} setConfig={(k,v) => patch(c => { c[k] = v })} /></PanelBody>
     {choosing && !locked && <PanelSourcePicker options={embeddablePanels(data, pageId)} source={link}

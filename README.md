@@ -6,11 +6,13 @@
 
 ## Install
 
-Download **`Deskbase-Setup-1.5.0.exe`** from the [latest release](https://github.com/vptr-dev/deskbase/releases/latest), then run the installer and follow the prompts. If Deskbase is already installed, check for the update from Settings and choose **Restart to install** when it is ready.
+Download **`Deskbase-Setup-1.6.0.exe`** from the [latest release](https://github.com/vptr-dev/deskbase/releases/latest), then run the installer and follow the prompts. If Deskbase is already installed, check for the update from Settings and choose **Restart to install** when it is ready.
 
 ## Pages and panels
 
 Use **Panel view** to switch between related views. Use **Linked panel** to show a named source in another page or on the desktop.
+
+Right-click a tab and choose **Open side by side**, or Alt-click a database row to open it beside your current tab. Drag a block beside another to create columns.
 
 Press **Ctrl+K** to search pinned pages, recent pages, tasks, and text inside page blocks. The sidebar supports arrow keys and Enter. In databases with many views, use the compact view picker.
 
