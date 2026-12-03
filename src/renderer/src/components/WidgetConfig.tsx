@@ -146,7 +146,7 @@ function PanelConfigFields({ w, set, patch, selfPageId, section }: ConfigProps):
     })
     setViewName('')
   }
-  const live = Object.values(d.pages).filter((p) => !p.deletedAt && !p.rowOf)
+  const live = Object.values(d.pages).filter((p) => !p.deletedAt && !p.rowOf && !p.view?.desktopPanelSources)
   const values = Object.values(d.values).sort((a, b) => a.order - b.order)
   const dbs = live.filter((p) => p.type === 'database')
   const lists = live.filter((p) => p.type === 'tasks' || p.type === 'board' || p.type === 'project')
@@ -470,6 +470,7 @@ function PanelConfigFields({ w, set, patch, selfPageId, section }: ConfigProps):
         <Field label="Your words" sub="One per line in Word | Definition format."><textarea className="input input-area grow" rows={5} value={c.words ?? ''} onChange={e => set('words', e.target.value)} placeholder="Leave empty for the built-in vocabulary" /></Field>
       </>}
       {w.type === 'screen-time' && <>
+        <Field label="Start automatically" sub="Track when Deskbase starts on Windows."><Toggle checked={c.screenAuto === true} onChange={v => set('screenAuto', v)} /></Field>
         <Field label="Period"><Segmented small value={c.screenPeriod ?? 'day'} onChange={v => set('screenPeriod', v)} options={[{value:'day',label:'Today'}, {value:'week',label:'Last 7 days'}]} /></Field>
         <Field label="Layout"><Segmented small value={c.screenLook ?? 'apps'} onChange={v => set('screenLook', v)} options={[{value:'apps',label:'App breakdown'}, {value:'total',label:'Total only'}]} /></Field>
       </>}
@@ -789,7 +790,7 @@ export function StyleFields({ style, set, desktop, inherit, part, hideMaterial }
         </div>}
       </Field>
       {style.material !== 'clear' && <>
-        <Field label="Tint"><ColorField value={style.tint} onChange={(v) => set({ tint: v })} auto="Theme" /></Field>
+        {!desktop && <Field label="Tint"><ColorField value={style.tint} onChange={(v) => set({ tint: v })} auto="Theme" /></Field>}
         <Field label="Tint strength"><input type="range" min={0} max={100} value={style.opacity} onChange={(e) => set({ opacity: Number(e.target.value) })} /><span className="muted small w-40">{style.opacity}%</span></Field>
       </>}
       {desktop && frost && <Field label="Blur amount"><input type="range" min={0} max={80} value={style.blur} onChange={(e) => set({ blur: Number(e.target.value) })} /><span className="muted small w-40">{style.blur}px</span></Field>}

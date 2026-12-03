@@ -500,6 +500,7 @@ export interface Desktop {
   showGrid?: boolean
   screenGrid?: import('../../shared/desktop-grid').DesktopGridMode
   gridOrigin?: import('../../shared/desktop-grid').GridOrigin
+  gridAppearance?: import('../../shared/desktop-grid').GridAppearance
 }
 
 // ---------- appearance ----------
@@ -611,6 +612,7 @@ export type StatKey = 'str' | 'int' | 'wis' | 'cha' | 'vit' | 'cre'
 export interface Subtask { id: string; title: string; done: boolean; minutes?: number; startedAt?: number; elapsedMs?: number }
 
 export interface Task {
+  agendaId?: string
   scheduledTime?: string | null
   scheduledFor?: string
   assignee?: string

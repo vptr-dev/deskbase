@@ -14,12 +14,12 @@ import { uid } from '../lib/util'
 import { WidgetScope, scopedData, useWidgetData } from '../lib/widgetScope'
 import { NamedToolWidget, usesAggregateSources } from './NamedSources'
 import { activePanelMode, editPanelMode, panelModeConfig } from '../../../shared/panel-families'
-import { ensureTaskPlanner } from '../lib/widgetSources'
+import { editLinkedPanel, ensureTaskPlanner, linkedPanel, openPanelSource } from '../lib/widgetSources'
 import { taskQuickAddDefaults } from '../lib/quickAdd'
 import { blockTextColor } from '../lib/look'
 import { SERVICES, isService, serviceIds } from '../../../shared/services'
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
-import { getData, openPage, openView, setOverlay, updatePage, useData } from '../store'
+import { act, addTask, getData, openPage, openView, setOverlay, updatePage, useData } from '../store'
 import type { AppData, Block, Page, Task, Widget, WidgetType } from '../types'
 import { formatValue, valueNow, valueSeries } from '../lib/values'
 import { habitDayTarget, habitDoneOn, habitDueToday } from '../lib/habits'
@@ -116,7 +116,7 @@ export const WIDGETS: { type: WidgetType; name: string; icon: string; desc: stri
   { type: 'moon', name: 'Moon', icon: 'moonStar', desc: "Tonight's moon phase and the next full moon", w: 3, h: 2, group: 'More', config: {} },
   { type: 'quote', name: 'Quotes', icon: 'quote', desc: 'Rotate through built-in quotes or your own collection', w: 4, h: 2, group: 'More', config: { every: 'day', look: 'plain' } },
   { type: 'word-definition', name: 'Words & definitions', icon: 'book-open', desc: 'Learn a new word with an offline definition or use your own word list', w: 4, h: 2, group: 'More', config: { wordEvery: 'day' } },
-  { type: 'screen-time', name: 'Screen time', icon: 'clock', desc: 'Time spent in active Windows apps today or over the last seven days', w: 4, h: 3, group: 'More', config: { screenPeriod: 'day' } },
+  { type: 'screen-time', name: 'Screen time', icon: 'clock', desc: 'Time spent in active Windows apps today or over the last seven days', w: 4, h: 3, group: 'More', config: { screenPeriod: 'day', screenAuto: false } },
   { type: 'weather', name: 'Weather', icon: 'cloudSun', desc: 'Now and the next days where you are', w: 5, h: 3, group: 'More', config: { days: 4 } },
   { type: 'daylight', name: 'Daylight', icon: 'sunrise', desc: "The sun's path today, with sunrise and sunset", w: 3, h: 2, group: 'More', config: {} },
   { type: 'calculator', name: 'Calculator', icon: 'calculator', desc: 'Sums as you type, with keys and your last answers', w: 3, h: 4, group: 'More', config: { keys: true } },
@@ -610,7 +610,7 @@ function WidgetContent({ w, setConfig, locked, desktop, preview, databaseDisplay
     case 'dashboard': return <DashboardWidget cfg={c} />
     case 'image': return photoFoldersOf(c).length ? <PhotoSlideshow config={c} /> : <ImageWidget cfg={c} setConfig={setConfig} />
     case 'text': return <TextWidget cfg={c} />
-    case 'agenda': return <AgendaWidget cfg={c} />
+    case 'agenda': return <AgendaWidget cfg={{ ...c, agendaId: c.agendaId ?? w.id }} />
     case 'week': return <WeekWidget />
     default: return <Missing text="This panel is not available." />
   }
@@ -760,7 +760,12 @@ function TablePanel({ cfg }: { cfg: Record<string, any> }): JSX.Element {
 
 function MiniBlock({ b, pageId, n }: { b: Block; pageId: string; n: number }): JSX.Element | null {
   const ind = { paddingLeft: (b.indent ?? 0) * 16 }
+  const desktop = useDoc() !== document
   switch (b.type) {
+    case 'panel': case 'connection': case 'studio': case 'tool': case 'widget':
+      return <PageViewPanelBlock pageId={pageId} block={b} />
+    case 'columns': case 'tabs':
+      return <PageViewBlockGroup pageId={pageId} block={b} />
     case 'button': return <button className={b.style === 'plain' ? 'btn' : 'btn btn-primary'} onClick={e => runButtonAction(b.action ?? defaultAction, e, lines => {
       updatePage(pageId, p => {
         const insert = (blocks: Block[]): boolean => {
@@ -795,7 +800,8 @@ function MiniBlock({ b, pageId, n }: { b: Block; pageId: string; n: number }): J
     case 'equation': return <div className="mb-code" style={ind}>{b.text}</div>
     case 'image': return b.url ? <img className="mb-img" style={ind} src={b.url} alt={b.text || ''} /> : null
     case 'bookmark': case 'embed': return b.url ? <button className="mb-p mb-link" style={ind} onClick={() => api.launch(b.url!)}>{b.meta?.title || plainText(b.text) || b.url.replace(/^https?:\/\/(www\.)?/, '')}</button> : null
-    case 'link': case 'database': return b.ref ? <button className="mb-p mb-link" style={ind} onClick={() => openPage(b.ref!)}>{b.text || 'Open page'}</button> : null
+    case 'database': return <PageViewPanelBlock pageId={pageId} block={b} />
+    case 'link': return b.ref ? <button className="mb-p mb-link" style={ind} onClick={() => openPanelSource({ page: b.ref!, id: b.ref!, pageView: true }, desktop)}>{b.text || 'Open page'}</button> : null
     case 'toc': return null
     case 'code': return <pre className="mb-code" style={ind}>{b.text}</pre>
     case 'divider': return <hr className="mb-hr" />
@@ -811,6 +817,31 @@ function MiniBlock({ b, pageId, n }: { b: Block; pageId: string; n: number }): J
     )
     default: return b.text ? <div className="mb-p" style={ind}><Marks text={b.text} /></div> : <div className="mb-gap" />
   }
+}
+
+function PageViewPanelBlock({ pageId, block }: { pageId: string; block: Block }): JSX.Element | null {
+  const data = useData(d => d)
+  const doc = useDoc()
+  const link = { page: pageId, id: block.id, block: true }
+  const panel = linkedPanel(data, link)
+  if (!panel) return block.text ? <div className="mb-p"><Marks text={block.text} /></div> : null
+  const patch = (edit: (config: Record<string, any>) => void): void => act(d => editLinkedPanel(d, link, edit))
+  return <section className="pageview-panel">
+    <div className="mb-h3">{widgetTitle(panel, data) || widgetDef(panel.type).name}</div>
+    <WidgetBody w={panel} desktop={doc !== document} patchConfig={patch} setConfig={(key, value) => patch(config => { config[key] = value })} />
+  </section>
+}
+
+function PageViewBlockGroup({ pageId, block }: { pageId: string; block: Block }): JSX.Element {
+  const [active, setActive] = useState(0)
+  const columns = block.cols ?? []
+  const index = Math.min(active, columns.length - 1)
+  return <div className="pageview-panel">
+    {block.type === 'tabs' && <div className="row wrap gap-xs" role="tablist">{columns.map((_, i) => <button type="button" role="tab" aria-selected={i === index}
+      className={i === index ? 'chip-btn active' : 'chip-btn'} key={i} onClick={() => setActive(i)}>{block.labels?.[i] || `Tab ${i + 1}`}</button>)}</div>}
+    {(block.type === 'tabs' ? [columns[index] ?? []] : columns).map((column, i) =>
+      <div key={i}>{visibleBlocks(column).map((child, n) => <MiniBlock key={child.id} b={child} pageId={pageId} n={n + 1} />)}</div>)}
+  </div>
 }
 
 /** Hides blocks inside closed toggles (deeper indent right after the toggle). */
@@ -924,53 +955,87 @@ function RowTask({ r }: { r: DatedRow }): JSX.Element {
 }
 
 function AgendaWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
-  const tasks = useWidgetData((d) => d.tasks)
-  const pages = useWidgetData((d) => d.pages)
-  const use24h = useWidgetData((d) => d.settings.use24h)
+  const tasks = useWidgetData(d => d.tasks)
+  const allTasks = useData(d => d.tasks)
+  const scopedPages = useWidgetData(d => d.pages)
+  const allPages = useData(d => d.pages)
+  const use24h = useWidgetData(d => d.settings.use24h)
+  const desktop = useDoc() !== document
   const t = today()
+  const [adding, setAdding] = useState(false)
+  const [title, setTitle] = useState('')
+  const [date, setDate] = useState(t)
+  const [time, setTime] = useState('')
+  const [planner, setPlanner] = useState('')
+  const planners = Object.values(scopedPages).filter(p => !p.deletedAt && !p.template && ['tasks','board','project'].includes(p.type))
+  const chosen = planners.some(p => p.id === planner) ? planner : planners[0]?.id
+  const localEntries = Object.values(allTasks).filter(task => task.agendaId === cfg.agendaId && !!cfg.agendaId)
   const days = Math.max(1, Math.min(14, Number(cfg.days) || 5))
-  const live = (x: Task): boolean => !x.archived && !x.done && !!pages[x.pageId] && !pages[x.pageId].deletedAt
-  const overdue = Object.values(tasks).filter((x) => live(x) && x.due && x.due < t)
-  const dated = useMemo(() => datedRows(pages).filter((r) => !r.done), [pages])
-  const lateRows = dated.filter((r) => r.doable && r.due < t)
   const keys = Array.from({ length: days }, (_, i) => addDays(t, i))
   const events = useCalendarEvents()
-  const evBy = useMemo(() => (cfg.events === false ? {} : eventsByDay(events)), [events, cfg.events])
-  const fmtTime = (s?: string | null): string => {
-    if (!s) return ''
-    if (use24h) return s
-    const [h, m] = s.split(':').map(Number)
+  const evBy = useMemo(() => cfg.events === false ? {} : eventsByDay(events), [events, cfg.events])
+  const fmtTime = (value?: string | null): string => {
+    if (!value) return ''
+    if (use24h) return value
+    const [h, m] = value.split(':').map(Number)
     return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
   }
-  const rowItem = (r: DatedRow): JSX.Element => (
-    <button key={r.id} className="ag-row" onClick={() => openPage(r.id)}>
-      <span className="ag-time" />
-      <span className="ellipsis">{r.title}</span>
-    </button>
+  const openAt = (id: string): void => {
+    openPage(id)
+    if (desktop) void api.showMain()
+  }
+  const entries = [...new Map([...Object.values(tasks), ...localEntries].map(task => [task.id, task])).values()]
+    .filter(task => task.due && !task.archived && !task.done && allPages[task.pageId] && !allPages[task.pageId].deletedAt)
+    .map(task => ({ id: task.id, title: task.title, due: task.due!, time: task.time || '', overdue: true, open: () => openAt(task.pageId) }))
+  for (const row of datedRows(scopedPages)) {
+    if (!row.done) entries.push({ id: row.id, title: row.title, due: row.due, time: '', overdue: row.doable, open: () => openAt(row.id) })
+  }
+  for (const page of Object.values(scopedPages)) {
+    if (page.deletedAt || page.template) continue
+    for (const block of flatBlocks(page.blocks)) {
+      if (block.type !== 'todo' || block.checked || (block.linkedTaskId && allTasks[block.linkedTaskId])) continue
+      const mention = block.text.match(/@(\d{4}-\d{2}-\d{2})(?: ((?:[01]?\d|2[0-3]):[0-5]\d))?(?![\w:-])/)
+      if (!mention || dayKey(parseDay(mention[1])) !== mention[1]) continue
+      entries.push({ id: page.id + '/' + block.id, title: plainText(block.text.replace(mention[0], '')).trim() || 'Checklist item',
+        due: mention[1], time: mention[2]?.padStart(5, '0') ?? '', overdue: true,
+        open: () => openPanelSource({ page: page.id, id: block.id, block: true }, desktop) })
+    }
+  }
+  const order = (a: typeof entries[number], b: typeof entries[number]): number => a.due.localeCompare(b.due) || (a.time || '99').localeCompare(b.time || '99')
+  const overdue = entries.filter(entry => entry.overdue && entry.due < t).sort(order)
+  const row = (entry: typeof entries[number]): JSX.Element => (
+    <button key={entry.id} className="ag-row" onClick={entry.open}><span className="ag-time">{fmtTime(entry.time)}</span><span className="ellipsis">{entry.title}</span></button>
   )
-  const row = (x: Task): JSX.Element => (
-    <button key={x.id} className="ag-row" onClick={() => openPage(x.pageId)}>
-      <span className="ag-time">{fmtTime(x.time)}</span>
-      <span className="ellipsis">{x.title}</span>
-    </button>
-  )
-  return (
-    <div className="w-scroll w-agenda">
-      {overdue.length + lateRows.length > 0 && <div className="ag-day"><div className="ag-head danger">Overdue · {overdue.length + lateRows.length}</div>{overdue.slice(0, 5).map(row)}{lateRows.slice(0, Math.max(0, 5 - overdue.length)).map(rowItem)}</div>}
-      {keys.map((k) => {
-        const list = Object.values(tasks).filter((x) => live(x) && x.due === k).sort((a, b) => (a.time ?? '99').localeCompare(b.time ?? '99'))
-        const rs = dated.filter((r) => r.due === k)
+  return <div className="w-agenda">
+    <div className="agenda-actions">
+      <Button small kind="ghost" icon={adding ? 'x' : 'plus'} onClick={() => setAdding(open => !open)}>{adding ? 'Close' : 'Add entry'}</Button>
+    </div>
+    <div className="w-scroll">
+      {adding && <form className="agenda-entry-form" onSubmit={e => {
+        e.preventDefault()
+        if (!title.trim() || !date) return
+        addTask(ensureTaskPlanner(chosen), { title: title.trim(), due: date, time: time || null, agendaId: cfg.agendaId })
+        setTitle(''); setTime(''); setAdding(false)
+      }}>
+        <input className="input input-sm" autoFocus placeholder="What’s planned?" aria-label="Entry name" value={title} onChange={e => setTitle(e.target.value)} required />
+        <div className="agenda-entry-time"><input className="input input-sm" type="date" aria-label="Date" value={date} onChange={e => setDate(e.target.value)} required />
+          <input className="input input-sm" type="time" aria-label="Time (optional)" value={time} onChange={e => setTime(e.target.value)} /></div>
+        {planners.length > 1 && <select className="input input-sm" aria-label="Task planner" value={chosen} onChange={e => setPlanner(e.target.value)}>{planners.map(page => <option key={page.id} value={page.id}>{page.title}</option>)}</select>}
+        <Button small kind="primary" type="submit">Add entry</Button>
+      </form>}
+      {overdue.length > 0 && <div className="ag-day"><div className="ag-head danger">Overdue <span className="muted">{overdue.length}</span></div>{overdue.slice(0, 5).map(row)}</div>}
+      {keys.map(k => {
+        const list = entries.filter(entry => entry.due === k).sort(order)
         const es = evBy[k] ?? []
-        return (
-          <div key={k} className="ag-day">
-            <div className={`ag-head ${k === t ? 'today' : ''}`}>{k === t ? 'Today' : friendlyDay(k)}</div>
-            {es.map((e) => <button key={e.id + e.conn} className="ag-row ag-event" onClick={() => { if (e.url) void api.openExternal(e.url) }} title={e.location ?? e.title}><span className="ag-time">{e.allDay || e.start !== k ? '' : fmtTime(e.time)}</span><span className="ellipsis"><i className="ag-dot" style={{ background: e.color }} />{e.title}</span></button>)}
-            {list.length || rs.length ? <>{list.map(row)}{rs.map(rowItem)}</> : !es.length && <div className="ag-empty">Nothing planned</div>}
-          </div>
-        )
+        return <div key={k} className="ag-day">
+          <div className={`ag-head ${k === t ? 'today' : ''}`}>{k === t ? 'Today' : friendlyDay(k)}</div>
+          {es.map(e => <button key={e.id + e.conn} className="ag-row ag-event" onClick={() => { if (e.url) void api.openExternal(e.url) }} title={e.location ?? e.title}><span className="ag-time">{e.allDay || e.start !== k ? '' : fmtTime(e.time)}</span><span className="ellipsis"><i className="ag-dot" style={{ background: e.color }} />{e.title}</span></button>)}
+          {list.map(row)}
+          {!list.length && !es.length && <div className="ag-empty">Nothing planned</div>}
+        </div>
       })}
     </div>
-  )
+  </div>
 }
 
 function WeekWidget(): JSX.Element {

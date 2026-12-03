@@ -64,7 +64,7 @@ export function rowsOf(d: AppData, dbId: string): Page[] {
   return Object.values(d.pages).filter((p) => p.rowOf === dbId && !p.deletedAt && !p.template).sort((a, b) => (a.rowOrder ?? a.createdAt) - (b.rowOrder ?? b.createdAt))
 }
 
-export function addRow(dbId: string, props: Record<string, any> = {}, title = ''): string {
+export function addRow(dbId: string, props: Record<string, any> = {}, title = '', relative?: { id: string; after: boolean }): string {
   const id = uid()
   act((d) => {
     const now = Date.now()
@@ -73,6 +73,14 @@ export function addRow(dbId: string, props: Record<string, any> = {}, title = ''
       id, title, icon: '', type: 'doc', parentId: null, children: [], createdAt: now, updatedAt: now, deletedAt: null,
       blocks: [{ id: uid(), type: 'p', text: '' }], expanded: false, view: {}, rowOf: dbId, props: { ...props },
       rowOrder: orders.length ? Math.max(...orders) + 1 : 0
+    }
+    if (relative) {
+      const rows = rowsOf(d, dbId).filter(row => row.id !== id)
+      const at = rows.findIndex(row => row.id === relative.id)
+      if (at >= 0) {
+        rows.splice(at + (relative.after ? 1 : 0), 0, d.pages[id])
+        rows.forEach((row, index) => { row.rowOrder = index })
+      }
     }
   })
   return id
@@ -179,7 +187,7 @@ export function setRowProp(rowId: string, propId: string, value: any, key?: stri
   }, { key })
 }
 
-export function addProp(dbId: string, type: PropType, name?: string): string {
+export function addProp(dbId: string, type: PropType, name?: string, relative?: { id: string; after: boolean }): string {
   const id = uid()
   updateDb(dbId, (db) => {
     const n = name ?? propTypeInfo(type).name
@@ -191,7 +199,9 @@ export function addProp(dbId: string, type: PropType, name?: string): string {
       : []
     if (type === 'progress') p.max = 100
     setupProp(getData(), dbId, db, p)
-    db.props.push(p)
+    const at = relative?.id === TITLE ? 0 : db.props.findIndex(prop => prop.id === relative?.id)
+    if (relative && at >= 0) db.props.splice(at + (relative.after && relative.id !== TITLE ? 1 : 0), 0, p)
+    else db.props.push(p)
   })
   return id
 }

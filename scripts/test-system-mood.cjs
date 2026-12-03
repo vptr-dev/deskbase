@@ -319,13 +319,13 @@ function testWorkspaces({ migrate, normalize, addSpace, switchAppWorkspace, swit
   console.log('Workspace migration, layout copies, shared sources, switching and reload passed.')
 }
 
-function testDesktopGrid({ migrate, normalize, gridOrigin, snapGridPoint, gridInterval, dotOffset }) {
+function testDesktopGrid({ migrate, normalize, gridOrigin, snapGridPoint, gridInterval, dotOffset, gridPattern, snapPanel }) {
   const before = { schema: 48, pages: {}, desktop: { snap: false, showGrid: true, grid: 8 } }
   const legacy = normalize(migrate(before).data).desktop
   assert.equal(legacy.screenGrid, 'off')
   assert.equal(legacy.showGrid, true)
   assert.equal(legacy.snap, false)
-  const saved = normalize({ schema: 49, pages: {}, desktop: { screenGrid: 'always', gridOrigin: { x: 5, y: -3 } } }).desktop
+  const saved = normalize({ schema: 49, pages: {}, desktop: { screenGrid: 'always', gridOrigin: { x: 5, y: -3 }, gridAppearance: { color: 'black', opacity: 30, lines: true } } }).desktop
   assert.equal(saved.screenGrid, 'always')
   assert.deepEqual(saved.gridOrigin, { x: 5, y: -3 })
   assert.deepEqual(gridOrigin({ x: NaN, y: -9999 }), { x: 0, y: -4096 })
@@ -333,6 +333,19 @@ function testDesktopGrid({ migrate, normalize, gridOrigin, snapGridPoint, gridIn
   assert.equal(snapGridPoint(-1900, -1920 + saved.gridOrigin.x, 1), -1900)
   assert.equal(gridInterval(8, 12), 16)
   assert.equal(dotOffset(-3, 16), 5)
+  assert.deepEqual(saved.gridAppearance, { color: 'black', opacity: 30, lines: true })
+  const paint = gridPattern(saved.gridAppearance, 16, -2, 5)
+  assert.match(paint.backgroundImage, /linear-gradient.*rgba\(0,0,0,/)
+  assert.equal(paint.backgroundPosition, '-2px 5px')
+  const area = { x: -800, y: 0, width: 800, height: 600 }
+  const panel = { x: -496, y: 50, width: 100, height: 80 }
+  const nearby = { x: -400, y: 50, width: 100, height: 80 }
+  const distant = { ...nearby, x: -395, y: 400 }
+  const origin = { x: 0, y: 0 }
+  assert.equal(snapPanel(panel, area, [nearby], origin, 16, 'move').x, -500)
+  assert.equal(snapPanel(panel, area, [nearby], origin, 16, 'resize').width, 96)
+  assert.equal(snapPanel(panel, area, [distant], origin, 16, 'move').x, -496)
+  assert.deepEqual(snapPanel(panel, area, [nearby], origin, 1, 'move'), panel)
   console.log('Windows grid settings, migration, phase and negative-coordinate snapping passed.')
 }
 

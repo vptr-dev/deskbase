@@ -1,3 +1,5 @@
+import { linkedPanel } from '../lib/widgetSources'
+import { askAboutBlocks, BLOCK_SKILLS } from '../lib/assistant'
 import { RenameSource } from '../components/RenameSource'
 import { CatalogBrowser, type CatalogEntry } from '../components/CatalogBrowser'
 import { isDesktop } from '../lib/api'
@@ -780,10 +782,23 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
     if (TOGGLES.has(b.type) && !b.open) hideBelow = ind
   }
 
+  const [blockActionSearch, setBlockActionSearch] = useState('')
+  const [showSkills, setShowSkills] = useState(false)
+  const skills = useData(d => d.assistant.settings.presets)
+  useEffect(() => { setBlockActionSearch(''); setShowSkills(false) }, [handleMenu?.id])
+  const ask = (id: string, prompt?: string, preset?: string): void => {
+    const ids = targetsOf(id)
+    const text = blocksToText(blocks.filter(block => ids.includes(block.id)))
+    askAboutBlocks(getData().pages[pageId]?.title || 'Untitled page', text, prompt, preset)
+  }
+
   const menuFor = (id: string): MenuItem[] => {
     const b = blocks.find((x) => x.id === id)
     if (!b) return []
     const items: MenuItem[] = [
+      { label: 'Ask AI', icon: 'sparkles', onClick: () => ask(id) },
+      { label: 'Skills', icon: 'wand', onClick: () => { setShowSkills(true); setBlockActionSearch('') } },
+      { label: '', divider: true },
       ...(targetsOf(id).length > 1 ? [{ label: `${targetsOf(id).length} blocks`, disabled: true }] : []),
       { label: 'Delete', icon: 'trash', danger: true, hint: 'Del', onClick: () => deleteBlocks(pageId, targetsOf(id), col) },
       { label: 'Duplicate', icon: 'copy', hint: 'Ctrl D', onClick: () => { const ts = targetsOf(id); edit((bs) => { const picked = bs.filter((x) => ts.includes(x.id)); const last = Math.max(...picked.map((x) => bs.indexOf(x))); bs.splice(last + 1, 0, ...picked.map(cloneBlock)) }) } },
@@ -817,8 +832,12 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
       })
     }
     if (b.type==='link' && b.ref) items.push({label:'Preview linked page',onClick:()=>setRequest({action:'read',id})})
-    if (isDesktop&&isMoodBoard(b)) items.push({label:'Link board to desktop',icon:'monitor',
-      onClick:()=>void addDesktopWidget('mood-board',{config:{deskLink:{page:pageId,id:b.id,block:true}}})})
+    if (isDesktop) {
+      const source = { page: pageId, id: b.id, block: true }
+      const panel = linkedPanel(getData(), source)
+      if (panel) items.push({ label: isMoodBoard(b) ? 'Link board to desktop' : 'Add to desktop', icon: 'monitor',
+        onClick: () => void addDesktopWidget(panel.type, { config: { deskLink: source } }) })
+    }
     if (b.type==='columns'||b.type==='tabs') {
       const next=b.type==='columns'?'tabs':'columns'
       items.push({label:next==='tabs'?'Show as tabs':'Show as columns',disabled:next==='columns'&&(b.cols?.length??0)>12,
@@ -1159,8 +1178,20 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
       )}
       {handleMenu && (
         <Popover anchor={handleMenu.el} onClose={() => setHandleMenu(null)} width={230}>
-          <Menu autoFocus onClose={() => setHandleMenu(null)} items={menuFor(handleMenu.id)} />
-          {(() => {
+          <div className="block-action-search">
+            <Icon name="search" size={14} />
+            <input className="input-bare grow" autoFocus placeholder={showSkills ? 'Search skills' : 'Search actions'} aria-label={showSkills ? 'Search skills' : 'Search block actions'} value={blockActionSearch} onChange={e => setBlockActionSearch(e.target.value)}
+              onKeyDown={e => { if (e.key === 'ArrowDown') { e.preventDefault(); e.currentTarget.parentElement?.nextElementSibling?.querySelector<HTMLButtonElement>('button')?.focus() } }} />
+          </div>
+          <Menu onClose={() => { if (showSkills) return; setShowSkills(false) }} items={(showSkills ? [
+            { label: 'Back to actions', icon: 'left', onClick: () => { setShowSkills(false); setBlockActionSearch('') } },
+            ...BLOCK_SKILLS.map(skill => ({ ...skill, onClick: () => { ask(handleMenu.id, skill.prompt); setHandleMenu(null) } })),
+            ...skills.map(skill => ({ label: skill.name, icon: skill.icon, onClick: () => {
+              ask(handleMenu.id, 'Apply this skill to the selected content.', skill.id); setHandleMenu(null)
+            } }))
+          ] : menuFor(handleMenu.id).map(item => item.label === 'Skills' ? item : { ...item, onClick: item.onClick ? () => { setHandleMenu(null); item.onClick?.() } : undefined }))
+            .filter(item => !blockActionSearch.trim() || item.label.toLowerCase().includes(blockActionSearch.trim().toLowerCase()))} />
+          {!showSkills && !blockActionSearch && (() => {
             const b = blocks.find((x) => x.id === handleMenu.id)
             if (!b) return null
             const ts = new Set(targetsOf(b.id))

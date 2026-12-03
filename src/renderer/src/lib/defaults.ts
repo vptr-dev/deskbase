@@ -14,7 +14,7 @@ import { normalizePanelModes } from '../../../shared/panel-families'
 import { boardOptions, boardStrings, isMoodBoard } from '../../../shared/mood-board'
 import { normalizeFasting, spanDuration, streakUnits, validTime } from './timeTracking'
 import { uid } from './util'
-import { gridMode, gridOrigin } from '../../../shared/desktop-grid'
+import { gridAppearance, gridMode, gridOrigin } from '../../../shared/desktop-grid'
 import { currencyCode, DEFAULT_CURRENCY, emptyMoney } from './money'
 import { cleanTags } from './tags'
 import { normalizeCatalogTags } from './catalogTags'
@@ -615,13 +615,13 @@ export function normalize(raw: any): AppData {
     if (p.rowOf && d.pages[p.rowOf]?.type !== 'database') { p.rowOf = null; p.parentId = null }
   }
   // Repair the tree: drop missing ids and rows, re-attach orphans at the root.
-  const inTree = (id: string): boolean => Boolean(d.pages[id]) && !d.pages[id].rowOf
+  const inTree = (id: string): boolean => Boolean(d.pages[id]) && !d.pages[id].rowOf && !d.pages[id].view?.desktopPanelSources
   d.rootOrder = [...new Set(d.rootOrder.filter(inTree))]
   const sidebarSections = new Set(d.settings.sidebarSections?.map(section => section.id))
   for (const p of Object.values(d.pages)) {
     p.children = p.children.filter(inTree)
     if (p.parentId || p.rowOf || p.inlineTool || !p.sidebarSection || !sidebarSections.has(p.sidebarSection)) delete p.sidebarSection
-    if (p.rowOf) continue
+    if (p.rowOf || p.view?.desktopPanelSources) continue
     if (p.parentId && !inTree(p.parentId)) p.parentId = null
     if (!p.parentId && !d.rootOrder.includes(p.id)) d.rootOrder.push(p.id)
   }
@@ -888,7 +888,7 @@ function normalizeDesktopConfig(raw: unknown, type: string): Record<string, any>
   if (!config.deskLink) return config
   const link = obj(config.deskLink)
   if (typeof link.page === 'string' && link.page && typeof link.id === 'string' && link.id) {
-    config.deskLink = { page: link.page, id: link.id, ...(link.block === true ? { block: true } : {}), ...(link.pageView === true ? { pageView: true } : {}) }
+    config.deskLink = { page: link.page, id: link.id, ...(link.block === true ? { block: true } : {}), ...(link.pageView === true ? { pageView: true } : {}), ...(link.whole === true ? { whole: true } : {}) }
   } else delete config.deskLink
   return config
 }
@@ -962,6 +962,7 @@ function normalizeDesktop(raw: any): Desktop {
     grid: num(r.grid, 1, 64, 8),
     showGrid: r.showGrid === true,
     screenGrid: gridMode(r.screenGrid),
+    gridAppearance: gridAppearance(r.gridAppearance),
     gridOrigin: gridOrigin(r.gridOrigin),
     style: normalizeStyle(r.style),
     widgets: (Array.isArray(r.widgets) ? r.widgets : [])

@@ -296,10 +296,13 @@ if (!process.versions.electron) {
     const blockBrowser = '[role="dialog"][aria-label="Insert a block"]'
     const blockSearch = blockBrowser + ' input[type="search"]'
     const blockNames = `[...document.querySelectorAll(${JSON.stringify(blockBrowser + ' .type-card strong')})].map(label => label.textContent)`
-    await waitFor('block picker search', () => evaluate(main, `document.activeElement === document.querySelector(${JSON.stringify(blockSearch)})`))
+    await waitFor('block picker search', () => evaluate(main, `(() => {
+      const search = document.querySelector(${JSON.stringify(blockSearch)})
+      return !!search && document.activeElement === search
+    })()`))
     await waitFor('essential blocks and panels are separate from custom panels', () => evaluate(main, `(() => {
       const picker = document.querySelector(${JSON.stringify(blockBrowser)})
-      return !!picker.querySelector('.creation-group[aria-label="Essential blocks"]') &&
+      return !!picker?.querySelector('.creation-group[aria-label="Essential blocks"]') &&
         !!picker.querySelector('.creation-group[aria-label="Essential panels"]') &&
         picker.querySelector('.catalog-secondary-heading')?.textContent === 'Custom panels'
     })()`))
@@ -473,6 +476,7 @@ if (!process.versions.electron) {
     await setSelect(main, '[aria-label="Desktop mode"]', 'edit')
     const gridPicker = '.desktop-grid-toolbar select'
     await waitFor('Windows grid settings', () => evaluate(main, `!!document.querySelector('${gridPicker}')`))
+    await evaluate(main, 'document.querySelector(".desktop-grid-toolbar:not([open]) > summary")?.click()')
     await setSelect(main, gridPicker, 'edit')
     const overlays = await waitFor('Windows grid on every monitor', () => {
       const windows = desktopGrids()
@@ -483,10 +487,10 @@ if (!process.versions.electron) {
       assert.equal(grid.isAlwaysOnTop(), false)
       assert.equal(grid.isFocusable(), false)
     }
-    const beforeOffset = await evaluate(overlays[0], 'document.body.style.getPropertyValue("--minor-x")')
+    const beforeOffset = await evaluate(overlays[0], 'document.body.style.backgroundPosition')
     await evaluate(main, '[...document.querySelectorAll(".desktop-grid-toolbar button")].find(b => b.innerText.trim() === "Move grid").click()')
     await evaluate(main, 'document.querySelector(".map-grid-drag").dispatchEvent(new KeyboardEvent("keydown", {key:"ArrowRight",bubbles:true,cancelable:true}))')
-    await waitFor('real grid moved with map control', async () => (await evaluate(overlays[0], 'document.body.style.getPropertyValue("--minor-x")')) !== beforeOffset)
+    await waitFor('real grid moved with map control', async () => (await evaluate(overlays[0], 'document.body.style.backgroundPosition')) !== beforeOffset)
     await setSelect(main, '[aria-label="Desktop mode"]', 'view')
     await waitFor('edit-only grid hidden in View', () => desktopGrids().length === 0)
     await setSelect(main, '[aria-label="Desktop mode"]', 'edit')

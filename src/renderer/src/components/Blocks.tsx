@@ -528,7 +528,7 @@ export function mentionOptions(m: MentionState): { label: string; icon: string; 
       out.push({ label: 'Remind tomorrow at 09:00', icon: 'bell', insert: at(addDays(today(), 1), 9, 0), hint: 'Reminder' })
     }
   }
-  const pages = Object.values(d.pages).filter((p) => !p.deletedAt && (!ql || (p.title || 'untitled').toLowerCase().includes(ql)))
+  const pages = Object.values(d.pages).filter((p) => !p.deletedAt && !p.view?.desktopPanelSources && (!ql || (p.title || 'untitled').toLowerCase().includes(ql)))
   const order = new Map(d.recent.map((id, i) => [id, i]))
   pages.sort((a, b) => (order.get(a.id) ?? 99) - (order.get(b.id) ?? 99) || (a.title || '').localeCompare(b.title || ''))
   for (const p of pages.slice(0, 7)) out.push({ label: p.title || 'Untitled', icon: p.icon || typeInfo(p.type).icon, insert: `[[${p.title || 'Untitled'}]]`, hint: 'Page' })

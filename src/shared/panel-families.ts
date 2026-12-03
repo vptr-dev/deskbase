@@ -8,7 +8,7 @@ const families: readonly Family[] = [
   { name:'Time tools', description:'Timer, stopwatch and focus sessions', modes:['timer','stopwatch','focus'] },
   { name:'Clocks', description:'Local time and time zones', modes:['clock','worldclock'] },
   { name:'Metrics', description:'Numbers, progress and charts', modes:['stat','progress','chart','dbchart'] },
-  { name:'Launcher library', description:'Games, apps and custom shortcuts', modes:['game-launcher','app-launcher','launcher'], desktopOnly:true },
+  { name:'Launchers', description:'Games, apps and custom shortcuts', modes:['game-launcher','app-launcher','launcher'], desktopOnly:true },
   { name:'Network', description:'Connection status, shortcuts and traffic', modes:['wifi','network'], desktopOnly:true }
 ]
 

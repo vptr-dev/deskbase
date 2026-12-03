@@ -41,7 +41,7 @@ export const FONT_CHOICES = [
 const MOTION_SPEED: Record<Look['motion'], number> = { off: 0, subtle: 0.65, normal: 1, lively: 1.25 }
 
 function luminance(hex: string): number | null {
-  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})/i.exec(hex || '')
+  const m = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i.exec(hex || '')
   if (!m) return null
   const h = m[1].length === 3 ? m[1].split('').map((c) => c + c).join('') : m[1]
   const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
@@ -52,15 +52,24 @@ function luminance(hex: string): number | null {
 export function accentInk(hex: string, dark: boolean): string {
   const l = luminance(hex)
   if (l === null) return hex
-  if (!dark && l > 0.4) return `color-mix(in oklab, ${hex} ${Math.round(100 - (l - 0.4) * 110)}%, #10213f)`
-  if (dark && l < 0.06) return `color-mix(in oklab, ${hex} 60%, #ffffff)`
+  const mix = (target: string, share: number): string => {
+    const raw = hex.replace('#', '')
+    const full = raw.length === 3 ? raw.replace(/./g, digit => digit + digit) : raw
+    return '#' + [0, 2, 4].map(i => {
+      const source = parseInt(full.slice(i, i + 2), 16)
+      const end = parseInt(target.slice(i, i + 2), 16)
+      return Math.round(source * (1 - share) + end * share).toString(16).padStart(2, '0')
+    }).join('')
+  }
+  if (!dark && l > 0.4) return mix('10213f', (l - 0.4) * 1.1)
+  if (dark && l < 0.06) return mix('ffffff', 0.4)
   return hex
 }
 
 /** Black or white, whichever reads better on a color. */
 export function readableOn(hex: string): string {
   const l = luminance(hex)
-  return l !== null && l > 0.42 ? '#14161c' : '#ffffff'
+  return l !== null && l > 0.179 ? '#000000' : '#ffffff'
 }
 
 const quote = (f: string): string => (/^[\w-]+$/.test(f) ? f : `"${f.replace(/"/g, '')}"`)

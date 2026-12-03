@@ -1,5 +1,5 @@
 import { BrowserWindow, Menu, type MenuItemConstructorOptions, screen, shell, type WebContents } from 'electron'
-import { dotOffset, gridInterval, gridMode, gridOrigin, snapGridPoint, type DesktopGrid } from '../shared/desktop-grid'
+import { gridAppearance, gridInterval, gridMode, gridOrigin, gridPattern, snapPanel, type DesktopGrid } from '../shared/desktop-grid'
 
 /**
  * Desktop widgets: each widget is its own small frameless window. The windows are opened by the
@@ -216,13 +216,6 @@ const GRID_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype
   <meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
   <title>Desktop grid</title><style>
   html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
-  body {
-    background-image:
-      radial-gradient(circle, rgba(252,253,255,.48) .65px, rgba(18,20,28,.33) 1.35px, transparent 2px),
-      radial-gradient(circle, rgba(252,253,255,.25) .40px, rgba(18,20,28,.22) .9px, transparent 1.5px);
-    background-size: var(--major) var(--major), var(--minor) var(--minor);
-    background-position: var(--major-x) var(--major-y), var(--minor-x) var(--minor-y);
-  }
   </style></head><body></body></html>`)
 
 function closeGridWindow(id: number): void {
@@ -275,17 +268,13 @@ function syncDesktopGrid(): void {
     if (bounds.x !== workArea.x || bounds.y !== workArea.y || bounds.width !== workArea.width || bounds.height !== workArea.height) {
       placeWindow(win, workArea)
     }
-    const minor = gridInterval(desktopGrid.step, 12)
-    const major = minor * 4
     const { x, y } = desktopGrid.origin
-    const paint = JSON.stringify({
-      '--major': major, '--major-x': dotOffset(x, major), '--major-y': dotOffset(y, major),
-      '--minor': minor, '--minor-x': dotOffset(x, minor), '--minor-y': dotOffset(y, minor)
-    })
+    const spacing = gridInterval(desktopGrid.step, 12)
+    const paint = JSON.stringify(gridPattern(gridAppearance(desktopGrid.appearance), spacing, x, y))
     if (entry.painted === paint) continue
     entry.painted = paint
     void win.webContents.executeJavaScript(`Object.entries(${paint}).forEach(([key,value]) =>
-      document.body.style.setProperty(key, value + 'px'))`).then(() => {
+      document.body.style[key] = value)`).then(() => {
       if (win.isDestroyed() || win.isVisible()) return
       const area = screen.getAllDisplays().find(screen => screen.id === id)?.workArea
       if (!area) { closeGridWindow(id); return }
@@ -300,7 +289,8 @@ export function deskGrid(config: DesktopGrid): void {
   desktopGrid = {
     mode: gridMode(config?.mode),
     step: Number.isFinite(config?.step) ? Math.max(1, Math.min(64, Math.round(config.step))) : 8,
-    origin: gridOrigin(config?.origin)
+    origin: gridOrigin(config?.origin),
+    appearance: gridAppearance(config?.appearance)
   }
   watchDisplays()
   syncDesktopGrid()
@@ -349,44 +339,12 @@ function visibleBounds(spec: DeskSpec): Electron.Rectangle {
   return { ...r, x: Math.round(area.x + (area.width - r.width) / 2), y: Math.round(area.y + (area.height - r.height) / 2) }
 }
 
-const SNAP = 10
-const GAP = 12
-
-/** Snap a rectangle to screen edges, other widgets and the grid. */
+/** Apply the same edge and grid snapping on screen and in the monitor map. */
 function snap(id: string, r: Electron.Rectangle, mode: 'move' | 'resize', grid: number, skip: string[] = []): Electron.Rectangle {
   const area = screen.getDisplayMatching(r).workArea
-  const others = [...wins.values()].filter((e) => e.spec.id !== id && !skip.includes(e.spec.id) && !e.win.isDestroyed() && e.win.isVisible()).map((e) => e.win.getBounds())
-  const xs: number[] = [area.x + GAP, area.x + area.width - GAP]
-  const ys: number[] = [area.y + GAP, area.y + area.height - GAP]
-  for (const o of others) {
-    xs.push(o.x, o.x + o.width, o.x - GAP, o.x + o.width + GAP)
-    ys.push(o.y, o.y + o.height, o.y - GAP, o.y + o.height + GAP)
-  }
-  const best = (vals: number[], targets: number[]): { d: number; v: number } | null => {
-    let out: { d: number; v: number } | null = null
-    for (const v of vals) for (const t of targets) {
-      const d = t - v
-      if (Math.abs(d) <= SNAP && (!out || Math.abs(d) < Math.abs(out.d))) out = { d, v }
-    }
-    return out
-  }
-  const x = area.x + desktopGrid.origin.x
-  const y = area.y + desktopGrid.origin.y
-  const out = { ...r }
-  if (mode === 'move') {
-    const bx = best([r.x, r.x + r.width], xs)
-    const by = best([r.y, r.y + r.height], ys)
-    out.x = bx ? r.x + bx.d : snapGridPoint(r.x, x, grid)
-    out.y = by ? r.y + by.d : snapGridPoint(r.y, y, grid)
-  } else {
-    const bx = best([r.x + r.width], xs)
-    const by = best([r.y + r.height], ys)
-    out.width = bx ? r.width + bx.d : snapGridPoint(r.x + r.width, x, grid) - r.x
-    out.height = by ? r.height + by.d : snapGridPoint(r.y + r.height, y, grid) - r.y
-    out.width = Math.max(MIN_W, out.width)
-    out.height = Math.max(MIN_H, out.height)
-  }
-  return out
+  const others = [...wins.values()].filter(e => e.spec.id !== id && !skip.includes(e.spec.id) && !e.win.isDestroyed() && e.win.isVisible()).map(e => e.win.getBounds())
+  const result = snapPanel(r, area, others, desktopGrid.origin, grid, mode)
+  return { ...result, width: Math.max(MIN_W, result.width), height: Math.max(MIN_H, result.height) }
 }
 
 function watchDisplays(): void {

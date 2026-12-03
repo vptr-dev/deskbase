@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Pick page panels and whole pages directly from Desktop. Customize each panel’s layout and appearance and stack panels to share space.
+- Give the Windows desktop grid independent visibility, colour, transparency, size and line settings. Panel edges and the monitor map use the same snapping rules.
+- Add Agenda entries from a page or the desktop and see dated tasks, checklist items and database rows together.
+- Screen time can start tracking automatically on Windows. Database menus can insert rows and columns in place.
+- Use Ask AI and reusable skills from the document block menu.
+
+
 ## 1.8.0 - 2026-12-03
 
 - Aligned the sidebar action buttons, added a keyboard-accessible resize handle, and made workspace icon size and colours independent of the app accent.

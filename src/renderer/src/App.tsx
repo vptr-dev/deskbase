@@ -41,7 +41,7 @@ import { dueFastingWindow } from './lib/timeTracking'
 import { ConnectionsPage } from './pages/ConnectionsPage'
 import { isDesktop } from './lib/api'
 import { accentInk, applyCustomCss, applyLook, readableOn } from './lib/look'
-import { addDeskSet, addDesktopWidget, addSpace, runCommand, showPageOnDesktop, startDesktop, switchSpace } from './lib/desktop'
+import { addDesktopWidget, addSpace, runCommand, showPageOnDesktop, startDesktop, switchSpace } from './lib/desktop'
 import { pagePanel } from '../../shared/page-panel-sources'
 import { watchHistory } from './lib/history'
 import { WindowControls } from './components/WindowControls'
@@ -354,7 +354,7 @@ function useDesktopWidgets(): void {
   useEffect(() => (ready ? watchHistory() : undefined), [ready])
   // Unpackaged runs and the browser preview only: lets automated checks drive the app.
   useEffect(() => {
-    api.info().then((i) => { if (!i.packaged) (window as any).__desk = { act, getData, addDesktopWidget, addDeskSet, runCommand, addSpace, switchSpace, applyImport, api, openView, setOverlay, openPage, useFeeds, useMedia, loadFeed, applyActions, undo, redo } }).catch(() => {})
+    api.info().then((i) => { if (!i.packaged) (window as any).__desk = { act, getData, addDesktopWidget, runCommand, addSpace, switchSpace, applyImport, api, openView, setOverlay, openPage, useFeeds, useMedia, loadFeed, applyActions, undo, redo } }).catch(() => {})
   }, [])
 }
 

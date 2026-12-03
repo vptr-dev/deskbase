@@ -151,7 +151,7 @@ export function CommandPalette(): JSX.Element {
   const results = useMemo<Result[]>(() => {
     const ql = q.trim().toLowerCase()
     const out: Result[] = []
-    const pages = Object.values(data.pages).filter(p => !p.deletedAt && !p.inlineTool)
+    const pages = Object.values(data.pages).filter(p => !p.deletedAt && !p.inlineTool && !p.view?.desktopPanelSources)
     const terms = ql.split(/\s+/).map(term => term.replace(/^#(?=\w)/, '')).filter(Boolean)
     const matches = (text: string): boolean => terms.every(term => text.toLowerCase().includes(term))
     const pageResults = (group: string, items: typeof pages): void => {

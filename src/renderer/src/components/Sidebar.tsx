@@ -230,8 +230,8 @@ function UpdatePill(): JSX.Element | null {
 }
 
 export function Sidebar({ pageActions }: { pageActions?: ReactNode }): JSX.Element {
-  const rootIds = useData((d) => d.rootOrder.filter((id) => d.pages[id] && !d.pages[id].deletedAt && !d.pages[id].inlineTool).join(','))
-  const favIds = useData((d) => Object.values(d.pages).filter((p) => p.favorite && !p.deletedAt && !p.inlineTool).map((p) => p.id).join(','))
+  const rootIds = useData((d) => d.rootOrder.filter((id) => d.pages[id] && !d.pages[id].deletedAt && !d.pages[id].inlineTool && !d.pages[id].view?.desktopPanelSources).join(','))
+  const favIds = useData((d) => Object.values(d.pages).filter((p) => p.favorite && !p.deletedAt && !p.inlineTool && !p.view?.desktopPanelSources).map((p) => p.id).join(','))
   const width = useData((d) => d.settings.sidebarWidth)
   const collapsed = useData((d) => d.settings.sidebarCollapsed)
   const current = useApp((s) => s.current)

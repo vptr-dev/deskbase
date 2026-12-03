@@ -54,7 +54,22 @@ export function deleteChat(id: string): void {
   })
 }
 
-export const useAssistant = create<{ open: boolean }>(() => ({ open: false }))
+interface AssistantDraft { chatId: string; text: string; context: string }
+export const useAssistant = create<{ open: boolean; draft?: AssistantDraft }>(() => ({ open: false }))
+
+export const BLOCK_SKILLS = [
+  { label: 'Summarize', icon: 'align-left', prompt: 'Summarize the selected content in a few clear points.' },
+  { label: 'Find action items', icon: 'list-checks', prompt: 'List concrete action items in the selected content. Include owners or due dates only if they are specified.' },
+  { label: 'Explain', icon: 'lightbulb', prompt: 'Explain the selected content in plain language. Identify any points that are unclear.' },
+  { label: 'Organize notes', icon: 'list', prompt: 'Organize the selected notes into a short outline. Keep the original meaning and details.' }
+]
+
+export function askAboutBlocks(page: string, text: string, prompt = '', preset?: string): void {
+  const chatId = newChat()
+  patchChat(chatId, chat => { chat.preset = preset ?? null })
+  const context = text.trim().slice(0, 6000)
+  useAssistant.setState({ draft: { chatId, text: prompt, context: context ? `Selected content from ${page}:\n${context}` : `Page: ${page}` } })
+}
 export const toggleAssistant = (): void => useAssistant.setState((s) => ({ open: !s.open }))
 
 /** A reply being written, per chat. */

@@ -1,11 +1,11 @@
 import { LayoutViewContext } from '../components/ModeSwitch'
-import { editLinkedPanel, linkedPanel, openPanelSource, type WidgetSource } from './widgetSources'
+import { desktopPanelConfig, editLinkedPanel, linkedPanel, openPanelSource, type WidgetSource } from './widgetSources'
 import { ensureDesktopPanelSource, pagePanel } from '../../../shared/page-panel-sources'
 import { scheduledSwitch } from './workspaceSchedule'
 import { confirmAction } from './confirmation'
 import { rememberWorkspaceNavigation, showWorkspaceNavigation } from './tabs'
 import { copyDesktopSpaces, currentAppWorkspace, deleteWorkspace, desktopSpaceName, desktopSpaces, panelInWorkspace } from './workspaces'
-import { gridMode, gridOrigin, type DesktopGrid } from '../../../shared/desktop-grid'
+import { gridAppearance, gridMode, gridOrigin, type DesktopGrid } from '../../../shared/desktop-grid'
 import { WidgetActionHost } from '../components/WidgetActionHost'
 import { PanelBody } from '../components/PanelBody'
 import { createRoot, type Root } from 'react-dom/client'
@@ -27,7 +27,7 @@ import { Icon } from '../components/Icon'
 import { DESK_LOOKS } from '../components/WidgetConfig'
 
 // ---------- shared UI state ----------
-interface DeskUi { editing: boolean; selected: string | null; adding?: boolean }
+interface DeskUi { editing: boolean; selected: string | null; adding?: boolean; customizing?: boolean }
 export const useDesk = create<DeskUi>(() => ({ editing: false, selected: null }))
 
 // ---------- frost ----------
@@ -202,18 +202,100 @@ export function cycleSpace(step: number): void {
 }
 
 export function patchDesk(id: string, fn: (w: DeskWidget) => void, key?: string): void {
-  act((d) => { const w = d.desktop.widgets.find((x) => x.id === id); if (w) fn(w) }, { key })
+  act(d => {
+    const panel = d.desktop.widgets.find(w => w.id === id)
+    if (!panel) return
+    fn(panel)
+    if (panel.config.stackId) syncStackPosition(d.desktop.widgets, panel)
+  }, { key })
 }
 
-/**
- * A ready-made column of panels at the right edge of the main screen: clock and daylight, the month,
- * the weather, system use and four quick timers. Every piece is its own panel.
- */
-export const DESK_SETS = [
-  { id: 'planning', name: 'Daily planning', icon: 'calendar', description: 'Tasks, agenda and quick add', panels: ['tasks', 'agenda', 'quickadd'] },
-  { id: 'focus', name: 'Focus desk', icon: 'timer', description: 'Focus timer, stopwatch and notes', panels: ['focus', 'stopwatch', 'note'] },
-  { id: 'overview', name: 'At a glance', icon: 'clock', description: 'Clock, weather and system activity', panels: ['clock', 'weather', 'system'] }
-] satisfies { id: string; name: string; icon: string; description: string; panels: WidgetType[] }[]
+export function samePanelStack(a: DeskWidget, b: DeskWidget): boolean {
+  return a.space === b.space && typeof a.config.stackId === 'string' && a.config.stackId === b.config.stackId
+}
+
+export function stackMembers(panel: DeskWidget, panels: DeskWidget[]): DeskWidget[] {
+  return panels.filter(w => w.id === panel.id || samePanelStack(w, panel))
+}
+
+export function visibleDesktopPanels(panels: DeskWidget[]): DeskWidget[] {
+  const shown = panels.filter(w => !w.hidden)
+  return shown.filter(w => {
+    if (!w.config.stackId) return true
+    const members = stackMembers(w, shown)
+    return (members.find(member => member.config.stackFront) ?? members[0]).id === w.id
+  })
+}
+
+export function syncStackPosition(panels: DeskWidget[], panel: DeskWidget): void {
+  for (const member of panels) {
+    if (member.id !== panel.id && samePanelStack(panel, member)) {
+      member.x = panel.x
+      member.y = panel.y
+      member.w = panel.w
+      member.h = panel.h
+      member.group = panel.group
+    }
+  }
+}
+
+export function stackDesktopPanels(anchorId: string, otherId: string): void {
+  act(d => {
+    const anchor = d.desktop.widgets.find(w => w.id === anchorId)
+    const other = d.desktop.widgets.find(w => w.id === otherId)
+    if (!anchor || !other || anchor.id === other.id || anchor.space !== other.space || samePanelStack(anchor, other) || anchor.w <= 0 || other.w <= 0) return
+    const incoming = stackMembers(other, d.desktop.widgets)
+    const members = [...stackMembers(anchor, d.desktop.widgets), ...incoming]
+    const id = typeof anchor.config.stackId === 'string' ? anchor.config.stackId : uid()
+    for (const member of members) {
+      member.config.stackId = id
+      member.config.stackFront = member.id === anchorId
+      const [w, h] = desktopPanelMinimum(member, d)
+      anchor.w = Math.max(anchor.w, w)
+      anchor.h = Math.max(anchor.h, h)
+    }
+    syncStackPosition(d.desktop.widgets, anchor)
+  })
+}
+
+export function unstackDesktopPanel(id: string): void {
+  act(d => {
+    const panel = d.desktop.widgets.find(w => w.id === id)
+    if (!panel?.config.stackId) return
+    const members = stackMembers(panel, d.desktop.widgets)
+    delete panel.config.stackId
+    delete panel.config.stackFront
+    panel.group = null
+    panel.x += 24
+    panel.y += 24
+    if (members.length === 2) for (const member of members) {
+      delete member.config.stackId
+      delete member.config.stackFront
+    }
+  })
+}
+
+export function showStackPanel(id: string): void {
+  act(d => {
+    const panel = d.desktop.widgets.find(w => w.id === id)
+    if (!panel?.config.stackId || panel.hidden) return
+    for (const member of stackMembers(panel, d.desktop.widgets)) member.config.stackFront = member.id === id
+  }, { history: false })
+}
+
+function StackRail({ panel, panels }: { panel: DeskWidget; panels: DeskWidget[] }): JSX.Element {
+  const members = stackMembers(panel, panels.filter(w => !w.hidden))
+  const index = members.findIndex(w => w.id === panel.id)
+  return <div className="dw-stack-rail" role="group" aria-label={`Panel ${index + 1} of ${members.length}`} title="Scroll to switch panels" onWheel={e => {
+    if (!e.deltaY || Date.now() < stackScrollUntil) return
+    stackScrollUntil = Date.now() + 300
+    showStackPanel(members[(index + Math.sign(e.deltaY) + members.length) % members.length].id)
+  }}>
+    {members.map((member, i) => <button key={member.id} type="button" aria-label={desktopPanelName(member)} aria-current={i === index ? 'true' : undefined} onClick={() => showStackPanel(member.id)} />)}
+  </div>
+}
+
+let stackScrollUntil = 0
 
 async function desktopWorkArea(display?: number): Promise<{ x: number; y: number; width: number; height: number }> {
   const displays = await api.displays().catch(() => [])
@@ -233,40 +315,6 @@ function freePanelPosition(
     }
   }
   return null
-}
-
-export async function addDeskSet(id = DESK_SETS[0].id, display?: number): Promise<boolean> {
-  const set = DESK_SETS.find(item => item.id === id)
-  if (!set) return false
-  const area = await desktopWorkArea(display)
-  let added = false
-  act(d => {
-    const busy = activePanels(d.desktop).filter(w => !w.hidden && w.w > 0)
-    const sizes = [...set.panels].map(type => ({ type, size: panelSize(type) }))
-      .sort((a, b) => b.size[0] * b.size[1] - a.size[0] * a.size[1])
-    for (const scale of [1, 0.85, 0.72]) {
-      const panels: DeskWidget[] = []
-      for (const { type, size: [width, height] } of sizes) {
-        const w = Math.round(width * scale)
-        const h = Math.round(height * scale)
-        const pos = freePanelPosition(area, [...busy, ...panels], w, h)
-        if (!pos) break
-        panels.push({
-          id: uid(), type, config: { ...(widgetDef(type).config ?? {}) }, style: {}, layer: 'desktop',
-          space: d.desktop.active, createdAt: Date.now(), ...pos, w, h
-        })
-      }
-      if (panels.length !== sizes.length) continue
-      for (const panel of panels) ensureDesktopPanelSource(d,panel,widgetDef(panel.type).name)
-      d.desktop.enabled = true
-      d.desktop.widgets.push(...panels)
-      added = true
-      return
-    }
-  })
-  if (added) toast(set.name + ' added to your desktop', { undo: true })
-  else toast('There is not enough free space for this set on the selected screen.', { kind: 'error' })
-  return added
 }
 
 async function freePlace(w: number, h: number, display?: number): Promise<{ x: number; y: number }> {
@@ -323,10 +371,13 @@ export function desktopPanelName(w: DeskWidget, data = getData()): string {
 }
 
 export function desktopPanelMinimum(w: DeskWidget, data = getData()): readonly [number,number] {
-  const link=w.config.deskLink as WidgetSource | undefined
-  const panel=(link && linkedPanel(data,link)) || w
-  const type=activePanelMode(panel.type,panel.config,true)
-  return panelMinimum(type,usesWorkflowBounds(type))
+  const mins = stackMembers(w, data.desktop.widgets).map(member => {
+    const source = member.config.deskLink ? linkedPanel(data, member.config.deskLink) : undefined
+    const panel = source ?? member
+    const type = activePanelMode(panel.type, source ? desktopPanelConfig(source, member) : member.config, true)
+    return panelMinimum(type, usesWorkflowBounds(type))
+  })
+  return [Math.max(...mins.map(size => size[0])), Math.max(...mins.map(size => size[1]))]
 }
 
 // ---------- context menu ----------
@@ -342,7 +393,7 @@ export function runCommand(id: string, cmd: string): void {
   if (cmd === 'lock-all' || cmd === 'lock') { setDeskEditing(false); return }
   if (!w) return
   switch (cmd) {
-    case 'edit': setDeskEditing(true); useDesk.setState({ selected: id }); openView('@desktop'); break
+    case 'edit': setDeskEditing(true); useDesk.setState({ selected: id, customizing: true }); openView('@desktop'); break
     case 'look:shared': patchDesk(id, (x) => { x.style = {} }); break
     case 'header': {
       const on = fullStyle(getData().desktop.style, w.style).header
@@ -356,7 +407,8 @@ export function runCommand(id: string, cmd: string): void {
     case 'ungroup':
       act((d) => {
         const g = w.group
-        for (const x of d.desktop.widgets) if (x.id === id) x.group = null
+        const anchor = d.desktop.widgets.find(x => x.id === id)
+        if (anchor) { anchor.group = null; syncStackPosition(d.desktop.widgets, anchor) }
         const rest = d.desktop.widgets.filter((x) => x.group === g)
         if (rest.length < 2) for (const x of rest) x.group = null
       })
@@ -372,6 +424,9 @@ export function runCommand(id: string, cmd: string): void {
     case 'duplicate': {
       const copy: DeskWidget = JSON.parse(JSON.stringify(w))
       copy.id = uid()
+      delete copy.config.stackId
+      delete copy.config.stackFront
+      copy.group = null
       copy.x += 24
       copy.y += 24
       copy.createdAt = Date.now()
@@ -385,7 +440,17 @@ export function runCommand(id: string, cmd: string): void {
         message: 'This removes the panel and its custom settings from the desktop.',
         action: 'Remove panel',
         confirm: () => {
-          act(d => { d.desktop.widgets = d.desktop.widgets.filter(x => x.id !== id) })
+          act(d => {
+            const panel = d.desktop.widgets.find(x => x.id === id)
+            if (!panel) return
+            const members = stackMembers(panel, d.desktop.widgets)
+            d.desktop.widgets = d.desktop.widgets.filter(x => x.id !== id)
+            if (members.length === 2) {
+              const remaining = members.find(x => x.id !== id)!
+              delete remaining.config.stackId
+              delete remaining.config.stackFront
+            }
+          })
           if (useDesk.getState().selected === id) useDesk.setState({ selected: null })
           toast('Panel removed', { undo: true })
         }
@@ -398,13 +463,13 @@ export function runCommand(id: string, cmd: string): void {
 
 /** This panel and every panel that touches it (directly or through others), in the workspace on screen. */
 export function touchingPanels(w: DeskWidget): DeskWidget[] {
-  const list = activePanels().filter((x) => !x.hidden)
+  const list = visibleDesktopPanels(activePanels())
   return [w,...list.filter(other=>other.id!==w.id && (!w.group || other.group!==w.group) && panelDock(w,other,24))]
 }
 
 export function combineDesktopPanels(anchorId:string,targetId:string):void {
   act(d=>{
-    const active=activePanels(d.desktop).filter(w=>!w.hidden)
+    const active = visibleDesktopPanels(activePanels(d.desktop))
     const anchor=active.find(w=>w.id===anchorId)
     const target=active.find(w=>w.id===targetId)
     if(!anchor || !target || anchor.id===target.id || (anchor.group && anchor.group===target.group))return
@@ -416,8 +481,10 @@ export function combineDesktopPanels(anchorId:string,targetId:string):void {
       if(!incoming.has(panel.id))continue
       panel.group=group
       panel.x+=shift.dx;panel.y+=shift.dy
+      syncStackPosition(d.desktop.widgets, panel)
     }
     anchor.group=group
+    syncStackPosition(d.desktop.widgets, anchor)
   },{key:'panel-group:'+anchorId})
 }
 
@@ -432,7 +499,7 @@ export function desktopJoinStyle(edges:ReturnType<typeof joinedPanelEdges>,radiu
 }
 
 function deskAppearance(w:DeskWidget,data:AppData) {
-  const peers=activePanels(data.desktop).filter(panel=>!panel.hidden)
+  const peers = visibleDesktopPanels(activePanels(data.desktop))
   const edges=joinedPanelEdges(w,peers)
   const joined=edges.corners.some(Boolean) || edges.top || edges.right || edges.bottom || edges.left
   const auto=surfaceMaterial(data.settings.look,true)
@@ -459,7 +526,8 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
   const joinStyle=joined?desktopJoinStyle(edges,st.radius):undefined
   const link = w.config.deskLink as WidgetSource | undefined
   const source = link ? linkedPanel(data, link) : undefined
-  const widget = source ? { ...w, ...source, id: w.id } : w
+  const widget = source ? { ...w, ...source, id: w.id, config: desktopPanelConfig(source, w) } : w
+  const stack = stackMembers(w, activePanels(data.desktop).filter(panel => !panel.hidden))
   const title = link ? desktopPanelName(w,data) : widgetTitle(widget,data,true)
   const setContent = (edit: (config: Record<string, any>) => void, key?: string): void => {
     if (link) act(d => editLinkedPanel(d, link, edit), { key })
@@ -500,7 +568,7 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
         act((d) => {
           for (const b of moved) {
             const x = d.desktop.widgets.find((y) => y.id === b.id)
-            if (x) { x.x = b.x; x.y = b.y; x.w = b.width; x.h = b.height }
+            if (x) { x.x = b.x; x.y = b.y; x.w = b.width; x.h = b.height; syncStackPosition(d.desktop.widgets, x) }
           }
         })
       }
@@ -552,17 +620,18 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
           <Icon name="grip" size={14} />
         </div>}
         {st.header && title && (
-          <div className="dw-head">
+          <div className="dw-head" data-position={w.config.titlePosition} style={{ textAlign: w.config.titleAlign ?? 'left', justifyContent: w.config.titleAlign === 'right' ? 'flex-end' : w.config.titleAlign === 'center' ? 'center' : undefined }}>
             <span className="widget-title ellipsis">{title}</span>
           </div>
         )}
         <PanelBody desktop><LayoutViewContext.Provider value={!editing}>{link && !source ? <div className="w-missing panel-recovery">
-          <span>{link.page && data.pages[link.page]?.deletedAt ? 'Source is in Trash.' : 'Source unavailable'}</span>
-          <button type="button" className="link small" onClick={()=>{runCommand(id,'edit');void api.showMain()}}>Choose another source</button>
+          <span>{link.page && data.pages[link.page]?.deletedAt ? 'The page is in Trash.' : 'Page panel unavailable'}</span>
+          <button type="button" className="link small" onClick={()=>{runCommand(id,'edit');void api.showMain()}}>Change page panel</button>
         </div> :
           <WidgetBody desktop w={widget} databaseDisplay={w.config.databaseDisplay} patchConfig={setContent}
             setConfig={(key, value) => setContent(config => { config[key] = value }, 'dcfg:' + id + key)} />}
         </LayoutViewContext.Provider></PanelBody>
+        {stack.length > 1 && <StackRail panel={w} panels={stack} />}
         {editing && (
           <div className="dw-edit">
             <span className="dw-edit-label">{widgetDef(w.type).name}</span>
@@ -687,7 +756,7 @@ async function reconcile(): Promise<void> {
   running = true
   try {
     const d = getData()
-    const want = d.desktop.enabled ? activePanels(d.desktop).filter((w) => !w.hidden) : []
+    const want = d.desktop.enabled ? visibleDesktopPanels(activePanels(d.desktop)) : []
     for (const id of [...open.keys()]) if (!want.some((w) => w.id === id)) closeWidget(id)
     await Promise.all(want.map(async w=>{
       const spec = specOf(w, d)
@@ -716,7 +785,7 @@ export function startDesktop(): () => void {
   const syncGrid = (desk: AppData['desktop']): void => {
     const config: DesktopGrid = {
       mode: desk.enabled ? gridMode(desk.screenGrid) : 'off', step: desk.grid,
-      origin: gridOrigin(desk.gridOrigin)
+      origin: gridOrigin(desk.gridOrigin), appearance: gridAppearance(desk.gridAppearance)
     }
     const key = JSON.stringify(config)
     if (key === lastGrid) return

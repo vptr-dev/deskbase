@@ -252,7 +252,11 @@ function PropHeader({ dbId, view, prop }: { dbId: string; view: DbView; prop: Db
     { divider: true, label: '' },
     { label: 'Edit formula…', icon: 'sigma', onClick: () => setFormulaEl(el) }
   ] : []
+  const [insert, setInsert] = useState<'before' | 'after' | null>(null)
   const items: MenuItem[] = [
+    { label: 'Insert column to the left', icon: 'plus', onClick: () => { setEl(el); setInsert('before') } },
+    { label: 'Insert column to the right', icon: 'plus', onClick: () => { setEl(el); setInsert('after') } },
+    { divider: true, label: '' },
     { label: 'Rename', icon: 'edit', onClick: () => setRename(true) },
     ...([-1, 1] as const).map(direction => ({
       label: direction < 0 ? 'Move property left' : 'Move property right',
@@ -278,12 +282,16 @@ function PropHeader({ dbId, view, prop }: { dbId: string; view: DbView; prop: Db
     { label: 'Sort descending', icon: 'sort', onClick: () => updateView(dbId, view.id, (v) => { v.sort = { prop: prop.id, dir: 'desc' } }) },
     { label: 'Hide in this view', icon: 'eye', onClick: () => updateView(dbId, view.id, (v) => { v.hidden = [...(v.hidden ?? []), prop.id] }) },
     { divider: true, label: '' },
-    { label: 'Delete property', icon: 'trash', danger: true, onClick: () => deleteProp(dbId, prop.id) }
+    { label: 'Delete column', icon: 'trash', danger: true, onClick: () => deleteProp(dbId, prop.id) }
   ]
   return (
     <div className="db-th" style={{ width: view.widths?.[prop.id] ?? 170 }} onContextMenu={e => {
       e.preventDefault(); e.stopPropagation()
       setEl({ x: e.clientX, y: e.clientY })
+    }} onKeyDown={e => {
+      if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return
+      e.preventDefault(); e.stopPropagation()
+      setEl(e.currentTarget)
     }}>
       {rename ? (
         <input className="db-input strong" autoFocus defaultValue={prop.name} onBlur={(e) => { const n = e.target.value.trim(); if (n) updateDb(dbId, (db) => { const p = db.props.find((x) => x.id === prop.id); if (p) p.name = n }); setRename(false) }} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') (e.target as HTMLInputElement).blur() }} />
@@ -291,7 +299,10 @@ function PropHeader({ dbId, view, prop }: { dbId: string; view: DbView; prop: Db
         <button className="db-th-btn" onClick={(e) => setEl(e.currentTarget)}><Icon name={propTypeInfo(prop.type).icon} size={13} /><span className="ellipsis">{prop.name}</span></button>
       )}
       <ColResizer dbId={dbId} view={view} colId={prop.id} />
-      {el && !formulaEl && <Popover anchor={el} onClose={() => setEl(null)}><Menu items={items} onClose={() => setEl(null)} /></Popover>}
+      {el && !formulaEl && <Popover anchor={el} onClose={() => { setEl(null); setInsert(null) }}>
+        <Menu autoFocus items={insert ? PROP_TYPES.map(t => ({ label: t.name, icon: t.icon, onClick: () => addProp(dbId, t.type, undefined, { id: prop.id, after: insert === 'after' }) })) : items}
+          onClose={() => { setEl(null); setInsert(null) }} />
+      </Popover>}
       {formulaEl && <FormulaEditor dbId={dbId} prop={prop} anchor={formulaEl} onClose={() => { setFormulaEl(null); setEl(null) }} />}
     </div>
   )
@@ -322,7 +333,7 @@ function TableView({ dbId, db, view, rows, viewing }: { dbId: string; db: DbSche
   const props = db.props.filter((p) => !(view.hidden ?? []).includes(p.id))
   const [sel, setSel] = useState<string[]>([])
   const [menu, setMenu] = useState<{ anchor: HTMLElement | { x: number; y: number }; row?: Page } | null>(null)
-  const [addingProp, setAddingProp] = useState(false)
+  const [addingProp, setAddingProp] = useState<false | 'end' | 'first'>(false)
   const openMenu = (anchor: HTMLElement | { x: number; y: number }, row?: Page): void => { setAddingProp(false); setMenu({ anchor, row }) }
   const context = (e: React.MouseEvent, row?: Page): void => {
     if (e.defaultPrevented) return
@@ -365,14 +376,22 @@ function TableView({ dbId, db, view, rows, viewing }: { dbId: string; db: DbSche
       </div>
       {menu && <Popover anchor={menu.anchor} onClose={() => setMenu(null)} width={215}>
         <Menu autoFocus onClose={() => { if (addingProp) setMenu(null) }} items={addingProp && !viewing ?
-          PROP_TYPES.map(t => ({ label: t.name, icon: t.icon, onClick: () => addProp(dbId, t.type) })) : [
+          PROP_TYPES.map(t => ({ label: t.name, icon: t.icon, onClick: () => addProp(dbId, t.type, undefined, addingProp === 'first' ? { id: TITLE, after: true } : undefined) })) : [
             ...(menu.row ? [
               { label: 'Open row in a tab', icon: 'expand', onClick: () => { openPageTab(menu.row!.id); setMenu(null) } },
               { label: 'Open beside current tab', icon: 'columns', onClick: () => { openPageTab(menu.row!.id, true); setMenu(null) } },
+              ...([false, true] as const).map(after => ({
+                label: after ? 'Insert row below' : 'Insert row above', icon: 'plus', disabled: !!view.sort,
+                hint: view.sort ? 'The view is sorted' : undefined,
+                onClick: () => { addRow(dbId, defaultsFromFilters(view), '', { id: menu.row!.id, after }); setMenu(null) }
+              })),
               { label: 'Delete row', icon: 'trash', danger: true, onClick: () => { deleteRows([menu.row!.id]); setMenu(null) } }
             ] : []),
             { label: 'Add row', icon: 'plus', onClick: () => { addRow(dbId, defaultsFromFilters(view)); setMenu(null) } },
-            ...(viewing ? [] : [{ label: 'Add property…', icon: 'plus', onClick: () => setAddingProp(true) }])
+            ...(viewing || menu.row ? [] : [
+              { label: 'Insert column after Name', icon: 'plus', onClick: () => setAddingProp('first') },
+              { label: 'Add column at end', icon: 'plus', onClick: () => setAddingProp('end') }
+            ])
           ]} />
       </Popover>}
       {live.length > 0 && (

@@ -11,7 +11,7 @@ export type { WidgetSource } from '../../../shared/page-panel-sources'
 
 function panelBlock(blocks: Block[], id: string): Block | undefined {
   for (const block of blocks) {
-    if (block.id === id && (block.type === 'panel' || block.type === 'connection' || isMoodBoard(block))) return block
+    if (block.id === id) return block
     for (const column of block.cols ?? []) {
       const found = panelBlock(column, id)
       if (found) return found
@@ -34,13 +34,32 @@ export function connectionPanel(block: Block, connections: AppData['connections'
 
 export function linkedPanel(d: AppData, source: WidgetSource): Pick<Widget, 'id' | 'type' | 'title' | 'config'> | undefined {
   const page = source.page ? d.pages[source.page] : undefined
-  if (source.pageView) return page && !page.deletedAt ? pagePanel(page) : undefined
+  if (source.pageView) return page && !page.deletedAt ? pagePanel(page, source.whole) : undefined
   if (!source.block) return sourceWidget(d, source)
   if (!page || page.deletedAt) return
   const block = panelBlock(page.blocks, source.id)
   if (block?.type === 'connection') return connectionPanel(block, d.connections)
   if (block && isMoodBoard(block)) return {id:block.id,type:'mood-board',title:boardTitle(block),config:{pageId:page.id,blockId:block.id}}
+  if ((block?.type === 'tool' || block?.type === 'database') && block.ref) {
+    const target = d.pages[block.ref]
+    const panel = target && !target.deletedAt ? pagePanel(target) : undefined
+    return panel ? { ...panel, id: block.id } : undefined
+  }
+  if (block?.type === 'widget' && block.widgetSource?.page) return sourceWidget(d, block.widgetSource)
   if (block?.panelType) return { id: block.id, type: block.panelType, title: block.text || undefined, config: block.panelConfig ?? {} }
+}
+
+export function desktopPanelConfig(source: Pick<Widget, 'config' | 'id' | 'type'>, panel: DeskWidget): Widget['config'] {
+  const { panelModes, ...presentation } = panel.config.presentation ?? {}
+  const config = { ...source.config, ...presentation }
+  if (panelModes) {
+    config.panelModes = { ...source.config.panelModes }
+    for (const [mode, settings] of Object.entries(panelModes)) {
+      config.panelModes[mode] = { ...source.config.panelModes?.[mode], ...(settings as Widget['config']) }
+    }
+  }
+  if (source.type === 'agenda') config.agendaId = source.id
+  return config
 }
 
 export function editLinkedPanel(d: AppData, source: WidgetSource, edit: (config: Record<string, any>) => void): void {
@@ -50,6 +69,10 @@ export function editLinkedPanel(d: AppData, source: WidgetSource, edit: (config:
   if (source.block && page) {
     const block = panelBlock(page.blocks, source.id)
     if (block && (block.type === 'connection' || block.panelType)) edit(block.panelConfig ??= {})
+    if (block?.type === 'widget' && block.widgetSource?.page) {
+      const target = sourceWidget(d, block.widgetSource)
+      if (target) edit(target.config)
+    }
   } else {
     const widget = sourceWidget(d, source)
     if (widget) edit(widget.config)
@@ -66,7 +89,7 @@ export type NamedPanel = {
   source: WidgetSource; name: string; pageName: string; type: Widget['type']; key: string
   tags?: string[]; connectionId?: string
 }
-export const panelSourceKey = (source: WidgetSource): string => JSON.stringify([source.page, source.id, !!source.block, !!source.pageView])
+export const panelSourceKey = (source: WidgetSource): string => JSON.stringify([source.page, source.id, !!source.block, !!source.pageView, !!source.whole])
 
 type NamedPanelView = Pick<Widget,'id'|'type'|'config'|'title'>
 
@@ -85,7 +108,7 @@ export function pagePath(pages: AppData['pages'], pageId: string): string {
 export function namedPagePanels(pages: AppData['pages'], titleOf: (panel: NamedPanelView) => string, connections: AppData['connections'] = []): NamedPanel[] {
   const choices: NamedPanel[] = []
   for (const page of Object.values(pages)) {
-    if (page.deletedAt || page.template || page.rowOf) continue
+    if (page.deletedAt || page.template || page.rowOf || page.view?.desktopPanelSources || page.inlineTool) continue
     const pageName=pagePath(pages, page.id)
     const add = (source: WidgetSource, panel: NamedPanelView, block?: Block): void => {
       const parentTags = page.inlineTool && page.parentId ? pages[page.parentId]?.tags : undefined
@@ -95,12 +118,23 @@ export function namedPagePanels(pages: AppData['pages'], titleOf: (panel: NamedP
       choices.push({ source, name:titleOf(panel),pageName,type:panel.type,key:panelSourceKey(source), tags, connectionId })
     }
     const view=pagePanel(page)
-    if (view && (!page.inlineTool || page.type==='goals' || page.type==='habits') && !page.view?.desktopPanelSources) add({page:page.id,id:page.id,pageView:true},view)
+    if (view) add({page:page.id,id:page.id,pageView:true},view)
+    if (view && view.type !== 'pageview') add({page:page.id,id:page.id,pageView:true,whole:true}, { ...pagePanel(page, true)!, title: 'Whole page' })
     for (const widget of page.widgets ?? []) add({page:page.id,id:widget.id},widget)
     const blocks = (items: Block[]): void => {
       for(const block of items){
         const source = { page: page.id, id: block.id, block: true }
         if(block.type==='panel' && block.panelType) add(source, { id:block.id, type:block.panelType, title:block.text || undefined, config:block.panelConfig ?? {} }, block)
+        if ((block.type === 'tool' || block.type === 'database') && block.ref) {
+          const target = pages[block.ref]
+          const panel = target && !target.deletedAt && pagePanel(target)
+          if (panel) add(source, { ...panel, id: block.id }, block)
+        }
+        if (block.type === 'widget' && block.widgetSource?.page) {
+          const target = pages[block.widgetSource.page]
+          const panel = target && !target.deletedAt && !target.view?.desktopPanelSources && target.widgets?.find(w => w.id === block.widgetSource?.id)
+          if (panel) add(source, panel, block)
+        }
         if(isMoodBoard(block)) add(source,{id:block.id,type:'mood-board',title:boardTitle(block),config:{pageId:page.id,blockId:block.id}}, block)
         if (block.type === 'connection') {
           const panel = connectionPanel(block, connections)
@@ -117,7 +151,7 @@ export function namedPagePanels(pages: AppData['pages'], titleOf: (panel: NamedP
 export function openPanelSource(source: WidgetSource, fromDesktop = false): void {
   if (!source.page) return
   const owner=getData().pages[source.page]
-  if (!owner || owner.deletedAt) return
+  if (!owner || owner.deletedAt || owner.view?.desktopPanelSources) return
   const visibleOwner = owner.inlineTool && owner.parentId ? getData().pages[owner.parentId] : owner
   openPage(visibleOwner && !visibleOwner.deletedAt ? visibleOwner.id : owner.id)
   if (fromDesktop) void api.showMain()

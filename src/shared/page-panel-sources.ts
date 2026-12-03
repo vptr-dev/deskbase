@@ -2,23 +2,23 @@ import type { AppData, Block, DeskWidget, Page, Widget, WidgetType } from '../re
 import { isDesktopLauncher } from './desktop-launcher'
 import { isSystemPanel } from './system-controls'
 
-export interface WidgetSource { page: string | null; id: string; block?: boolean; pageView?: boolean }
+export interface WidgetSource { page: string | null; id: string; block?: boolean; pageView?: boolean; whole?: boolean }
 
 const standalone = new Set<WidgetType>([
   'desktop-mode','clock','worldclock','timeleft','moon','weather','daylight','system','battery','brightness','network','media',
   'focus','timer','stopwatch','calculator','search','launcher','game-launcher','app-launcher','workspaces','text','image','quote','countdown','volume','wifi','accessibility','button',
-  'screen-time','word-definition'
+  'screen-time','word-definition','agenda'
 ])
 export const isStandaloneDesktopPanel = (type: WidgetType): boolean => standalone.has(type)
 export const isDesktopOnlyPanel = (type: WidgetType): boolean =>
   type === 'desktop-mode' || type === 'screen-time' || isDesktopLauncher(type) || isSystemPanel(type)
 
-export function pagePanel(page: Page): Widget | undefined {
+export function pagePanel(page: Page, whole = false): Widget | undefined {
   const map: Partial<Record<Page['type'], WidgetType>> = {
     doc:'pageview', tasks:'tasks', board:'tasks', project:'tasks', calendar:'calendar', list:'list', reading:'reading',
     habits:'habits', goals:'goals', dashboard:'dashboard', database:'database', wishlist:'wishlist', workout:'workout', study:'study'
   }
-  const type=Object.hasOwn(map,page.type)?map[page.type]:undefined
+  const type = !whole && Object.hasOwn(map, page.type) ? map[page.type]! : 'pageview'
   if (!type || (page.type==='doc' && page.view?.folder)) return
   const config=type==='database'?{dbId:page.id}:type==='calendar'?{calendarSourceIds:[page.id]}:{pageId:page.id}
   return { id:page.id, type,title:page.title || 'Untitled page',config:{...config,...(type==='tasks'?{filter:'all'}:{})},x:0,y:0,w:4,h:4 }
@@ -36,7 +36,6 @@ export function ensureDesktopPanelSource(data: Pick<AppData,'pages'|'rootOrder'>
     page={id,title,type:'dashboard',icon:'monitor',parentId:null,children:[],blocks:[],widgets:[],view:{desktopPanelSources:true,cols:12},
       createdAt:panel.createdAt || 1,updatedAt:panel.createdAt || 1}
     data.pages[id]=page
-    data.rootOrder.push(id)
   }
   const widgets=page.widgets??=[]
   let id='panel-'+panel.id

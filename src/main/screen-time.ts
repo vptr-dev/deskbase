@@ -40,16 +40,23 @@ function foregroundReader(): Foreground | undefined {
   } catch { return undefined }
 }
 
-let hasPanel = false
+let panelSettings: { present: boolean; auto?: boolean } = { present: false }
 export function syncScreenTimePanels(data: any): void {
-  hasPanel = Array.isArray(data?.desktop?.widgets) && data.desktop.widgets.some((panel: any) => panel?.type === 'screen-time')
+  const panels: any[] = Array.isArray(data?.desktop?.widgets) ? data.desktop.widgets.filter((panel: any) => panel?.type === 'screen-time') : []
+  panelSettings = {
+    present: panels.length > 0,
+    auto: panels.some(panel => panel.config?.screenAuto === true) ? true
+      : panels.some(panel => panel.config?.screenAuto === false) ? false : undefined
+  }
 }
 
 export function registerScreenTime(): void {
   const readForeground = foregroundReader()
   const dir = dataDir()
   const file = path.join(dir, 'screen-time.json')
-  let saved: { enabled: boolean; days: ScreenTimeDays } | undefined
+  let saved: { days: ScreenTimeDays } | undefined
+  let manual: boolean | undefined
+  const running = (state?: { days: ScreenTimeDays }): boolean => panelSettings.present && !!state && (manual ?? panelSettings.auto ?? false)
   let previous: { at: number; name: string } | undefined
   let written = 0
   let dirty = false
@@ -58,8 +65,8 @@ export function registerScreenTime(): void {
     if (!saved) {
       try {
         const stored = JSON.parse(readStored(dir, file))
-        saved = { enabled: stored.enabled === true, days: stored.days && typeof stored.days === 'object' ? stored.days : {} }
-      } catch { saved = { enabled: false, days: {} } }
+        saved = { days: stored.days && typeof stored.days === 'object' ? stored.days : {} }
+      } catch { saved = { days: {} } }
     }
     return saved
   }
@@ -74,8 +81,8 @@ export function registerScreenTime(): void {
     } catch { return false }
   }
   const sample = (): void => {
-    const state = hasPanel && readForeground ? load() : undefined
-    if (!state?.enabled || powerMonitor.getSystemIdleState(60) !== 'active') {
+    const state = panelSettings.present && readForeground ? load() : undefined
+    if (!state || !running(state) || powerMonitor.getSystemIdleState(60) !== 'active') {
       if (previous && !lockedData(dir)) flush()
       previous = undefined
       return
@@ -98,20 +105,15 @@ export function registerScreenTime(): void {
   }
   ipcMain.handle('screen-time:read', (_event, days: number): ScreenTimeReading => {
     const state = load()
-    return { available: !!readForeground && !!state, enabled: !!state?.enabled, ...screenTimeSummary(state?.days ?? {}, days === 7 ? 7 : 1) }
+    return { available: !!readForeground && !!state, enabled: running(state), ...screenTimeSummary(state?.days ?? {}, days === 7 ? 7 : 1) }
   })
   ipcMain.handle('screen-time:enable', (_event, enabled: boolean): boolean => {
     const state = readForeground && typeof enabled === 'boolean' ? load() : undefined
     if (!state) return false
-    const wasEnabled = state.enabled
-    const wasDirty = dirty
     previous = undefined
-    state.enabled = enabled
-    dirty = true
-    if (flush()) return true
-    state.enabled = wasEnabled
-    dirty = wasDirty
-    return false
+    manual = enabled
+    if (!enabled) flush()
+    return true
   })
   const timer = setInterval(sample, 5000)
   timer.unref()

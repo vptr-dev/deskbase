@@ -162,17 +162,26 @@ export function ChatView({ chatId, wide }: { chatId: string; wide?: boolean }): 
   const run = useRun((s) => s.runs[chatId])
   const cfg = useAiConfig()
   const [input, setInput] = useState('')
+  const draft = useAssistant(s => s.draft)
+  const [blockContext, setBlockContext] = useState('')
   const [applying, setApplying] = useState<string | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
-  useEffect(() => { setTimeout(() => inputRef.current?.focus(), 50) }, [chatId])
+  useEffect(() => { setBlockContext(''); setInput(''); setTimeout(() => inputRef.current?.focus(), 50) }, [chatId])
+  useEffect(() => {
+    if (!draft || draft.chatId !== chatId) return
+    setInput(draft.text)
+    setBlockContext(draft.context)
+    useAssistant.setState({ draft: undefined })
+    inputRef.current?.focus()
+  }, [chatId, draft])
   useEffect(() => { listRef.current?.scrollTo({ top: listRef.current.scrollHeight }) }, [chat?.messages.length, run?.text, run?.looking])
   if (!chat) return <div className="muted pad">This chat is gone.</div>
   const p = (chat.provider as AiProvider) || cfg?.provider || 'ollama'
   const hasModel = Boolean(chat.model || cfg?.providers[p]?.model || (cfg && p === cfg.provider && cfg.model))
   const ready = !!cfg && hasModel && usable(cfg, p)
   const busy = !!run?.stream
-  const go = (text: string): void => { if (!text.trim() || busy) return; setInput(''); void send(chatId, text) }
+  const go = (text: string): void => { if (!text.trim() || busy) return; setInput(''); setBlockContext(''); void send(chatId, blockContext ? text + '\n\n' + blockContext : text) }
   const apply = async (messageId: string, actions: Parameters<typeof applyActions>[2], indices?: number[]): Promise<void> => {
     if (applying) return
     setApplying(messageId)
@@ -244,6 +253,7 @@ export function ChatView({ chatId, wide }: { chatId: string; wide?: boolean }): 
       </div>
       <div className="assistant-input glass">
         {pageTitle !== null && access !== 'none' && <div className="context-chip"><Icon name="note" size={12} /> {pageTitle || 'Untitled'}</div>}
+        {blockContext && <div className="assistant-block-context"><Icon name="file-text" size={13} /><span className="ellipsis" title={blockContext}>{blockContext.split('\n')[0]}</span><button type="button" className="icon-btn" aria-label="Remove selected context" onClick={() => setBlockContext('')}><Icon name="x" size={12} /></button></div>}
         <textarea ref={inputRef} rows={2} placeholder={ready ? 'Ask anything, or tell me what to do' : 'Connect a model to start'} value={input} disabled={!ready}
           onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(input) } }} />
         <div className="row gap-sm">
