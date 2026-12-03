@@ -1,6 +1,7 @@
 import { isDesktopLauncher } from '../../../shared/desktop-launcher'
 import { isDesktopOnlyPanel } from '../../../shared/page-panel-sources'
 import { activePanelMode, editPanelMode, panelModeConfig } from '../../../shared/panel-families'
+import { panelLayout, type PanelLayout } from '../../../shared/panel-layout'
 import { PanelViewPicker } from './PanelViewPicker'
 import { BrightnessFields } from './BrightnessPanel'
 import { SystemFields } from './SystemControls'
@@ -14,7 +15,7 @@ import { NamedSourceFields } from './NamedSources'
 import { ButtonActionFields, CopyRoutine, defaultAction } from './ButtonActions'
 import type { PanelButton } from './PersonalWidgets'
 import { isService, type ServiceId } from '../../../shared/services'
-import {createContext,useContext,useState,type ReactNode} from 'react'
+import {createContext,useContext,useId,useState,type ReactNode} from 'react'
 import { findBlock } from './Blocks'
 import { updatePage, openView, setSettings, useData } from '../store'
 import type { Place } from '../types'
@@ -35,16 +36,17 @@ import { fullStyle, widgetClass, widgetVars } from '../lib/widgetStyle'
 
 const PanelSettingsSection = createContext<'all'|'content'|'layout'>('all')
 export const usePanelSettingsSection = () => useContext(PanelSettingsSection)
-const layoutFields = new Set(['Style','Look','Layout','Face','Graph','Shape','Marks','Fit','Switch with','Controls','Show monitor names','Labels'])
+const layoutFields = new Set(['Style','Look','Layout','Face','Graph','Shape','Marks','Fit','Switch with','Controls','Show monitor names','Labels','Align','Size','Weight','Glass text','Show filenames'])
 
 export function Field({ label, children, sub, layout }: { label: string; children: ReactNode; sub?: string; layout?: boolean }): JSX.Element | null {
   const section=usePanelSettingsSection()
+  const heading = useId()
   const visual=layout ?? layoutFields.has(label)
   if (section==='layout' ? !visual : section==='content' && visual) return null
   return (
     <>
-      <label className="field-label">{label}{sub && <span className="muted small">{sub}</span>}</label>
-      <div className="row gap-sm wrap field-body">{children}</div>
+      <label id={heading} className="field-label">{label}{sub && <span className="muted small">{sub}</span>}</label>
+      <div className="row gap-sm wrap field-body" role="group" aria-labelledby={heading}>{children}</div>
     </>
   )
 }
@@ -121,7 +123,47 @@ export function WidgetConfigFields(props: ConfigProps): JSX.Element {
     {mode===w.type ? <PanelConfigFields key={mode} {...props}/> : <PanelConfigFields key={mode} {...props}
       w={{...w,type:mode,config:panelModeConfig(w.type,w.config,mode)}} patch={patchMode}
       set={(key,value)=>patchMode(panel=>{panel.config[key]=value})}/>}
+    {props.section !== 'content' && <PanelLayoutFields current={w.config.panelLayout} desktop={desktop} set={value => props.set('panelLayout', value)} />}
   </PanelSettingsSection.Provider>
+}
+
+export function PanelLayoutFields({ current, desktop, set }: { current: unknown; desktop?: boolean; set: (value: PanelLayout) => void }): JSX.Element {
+  const layout = panelLayout(current)
+  const update = (next: Partial<PanelLayout>): void => set(panelLayout({ ...layout, ...next }))
+  function slider(label: string, key: 'scale' | 'padding' | 'width', min: number, max: number, fallback: number, unit: string): JSX.Element {
+    return <Field label={label} layout>
+      <input aria-label={label} type="range" min={min} max={max} value={layout[key] ?? fallback}
+        onChange={e => update({ [key]: Number(e.target.value) })} />
+      <span className="muted small layout-value">{layout[key] === undefined && key === 'padding' ? 'Default' : `${layout[key] ?? fallback}${unit}`}</span>
+    </Field>
+  }
+  return <section className="panel-content-layout">
+    <div className="row between gap-sm"><h3>Content layout</h3>
+      <Button small kind="ghost" disabled={!Object.keys(layout).length} onClick={() => set({})}>Reset layout</Button>
+    </div>
+    <div className="form-grid">
+      <Field label="Horizontal alignment" layout><Segmented small value={layout.align ?? 'auto'}
+        options={[{ value: 'auto', label: 'Default' }, { value: 'start', label: 'Left' }, { value: 'center', label: 'Centre' }, { value: 'end', label: 'Right' }]}
+        onChange={value => update({ align: value === 'auto' ? undefined : value })} /></Field>
+      <Field label="Vertical alignment" layout><Segmented small value={layout.vertical ?? 'auto'}
+        options={[{ value: 'auto', label: 'Default' }, { value: 'start', label: 'Top' }, { value: 'center', label: 'Middle' }, { value: 'end', label: 'Bottom' }]}
+        onChange={value => update({ vertical: value === 'auto' ? undefined : value })} /></Field>
+      {slider('Content scale', 'scale', 75, 150, 100, '%')}
+      {slider('Content width', 'width', 50, 100, 100, '%')}
+      {slider('Inner padding', 'padding', 0, 36, 12, ' px')}
+      <Field label="When content overflows" layout><Segmented small value={layout.overflow ?? 'auto'}
+        options={[{ value: 'auto', label: 'Default' }, { value: 'fit', label: 'Shrink to fit' }, { value: 'scroll', label: 'Scroll' }]}
+        onChange={value => update({ overflow: value === 'auto' ? undefined : value })} /></Field>
+      {!desktop && <>
+        <Field label="Title position" layout><Segmented small value={layout.title ?? 'top'}
+          options={[{ value: 'top', label: 'Top' }, { value: 'bottom', label: 'Bottom' }, { value: 'hidden', label: 'Hidden' }]}
+          onChange={value => update({ title: value })} /></Field>
+        {layout.title !== 'hidden' && <Field label="Title alignment" layout><Segmented small value={layout.titleAlign ?? 'auto'}
+          options={[{ value: 'auto', label: 'Default' }, { value: 'start', label: 'Left' }, { value: 'center', label: 'Centre' }, { value: 'end', label: 'Right' }]}
+          onChange={value => update({ titleAlign: value === 'auto' ? undefined : value })} /></Field>}
+      </>}
+    </div>
+  </section>
 }
 
 function PanelConfigFields({ w, set, patch, selfPageId, section }: ConfigProps): JSX.Element {
@@ -131,7 +173,7 @@ function PanelConfigFields({ w, set, patch, selfPageId, section }: ConfigProps):
   const d = useData((x) => x)
   const c = w.config
   const isWorkflow = isWorkflowType(w.type)
-  const instanceKeys=['panelMode','panelModes','endsAt','left','startedAt','elapsed','laps','pinnedEverywhere','visibleInSpaces','displayId','clickThrough','footerButton']
+  const instanceKeys=['panelMode','panelModes','endsAt','left','startedAt','elapsed','laps','pinnedEverywhere','visibleInSpaces','displayId','clickThrough','footerButton','stackId','stackFront','stackOrder','stackControls','stackWheel','deskLink','presentation']
   const applyLayout = (config: Record<string, any>): void => patch(panel => {
     if (isWorkflow) Object.assign(panel.config, workflowLayout(config))
     else panel.config = { ...structuredClone(config), ...Object.fromEntries(instanceKeys.map(key=>[key,panel.config[key]])) }
@@ -225,8 +267,32 @@ function PanelConfigFields({ w, set, patch, selfPageId, section }: ConfigProps):
         <Field layout label="Compact fields"><Toggle checked={!!c.compact} onChange={value=>set('compact',value)}/></Field>
       </>}
       {section!=='layout' && <NamedSourceFields key={w.id+w.type} w={w} patch={patch} />}
-      {w.type === 'button' && editButton(c, changes => patch(widget => { Object.assign(widget.config, changes) }))}
-      {w.type === 'wishlist' && <Field label="Wishlist"><PagePicker value={c.pageId ?? ''} pages={live.filter(p => p.type === 'wishlist')} empty="First wishlist" onChange={v => set('pageId', v)} /></Field>}
+      {w.type === 'button' && <>
+        {section !== 'layout' && editButton(c, changes => patch(widget => { Object.assign(widget.config, changes) }))}
+        <Field label="Button style" layout><Segmented small value={c.buttonKind ?? 'primary'}
+          options={[{ value: 'primary', label: 'Accent' }, { value: 'default', label: 'Neutral' }, { value: 'ghost', label: 'Plain' }]}
+          onChange={value => set('buttonKind', value)} /></Field>
+        <Field label="Button width" layout><Segmented small value={c.buttonWidth ?? 'full'}
+          options={[{ value: 'full', label: 'Fill space' }, { value: 'fit', label: 'Fit label' }]}
+          onChange={value => set('buttonWidth', value)} /></Field>
+      </>}
+      {w.type === 'wishlist' && <>
+        <Field label="Wishlist"><PagePicker value={c.pageId ?? ''} pages={live.filter(p => p.type === 'wishlist')} empty="First wishlist" onChange={v => set('pageId', v)} /></Field>
+        <Field label="Wishlist detail" layout><Segmented small value={c.wishlistLayout ?? 'compact'}
+          options={[{ value: 'compact', label: 'Compact' }, { value: 'full', label: 'Full page controls' }]}
+          onChange={value => set('wishlistLayout', value)} /></Field>
+      </>}
+      {['reading', 'workout', 'list', 'study'].includes(w.type) && <Field label="Source page shortcut" layout>
+        <Segmented small value={c.toolShortcut ?? 'hidden'}
+          options={[{ value: 'hidden', label: 'Hidden' }, { value: 'top', label: 'Top' }, { value: 'bottom', label: 'Bottom' }]}
+          onChange={value => set('toolShortcut', value)} />
+      </Field>}
+      {w.type === 'mood-board' && <>
+        <Field label="Board layout" layout><Segmented small value={c.boardPanelLayout ?? 'source'}
+          options={[{ value: 'source', label: 'Use source' }, { value: 'canvas', label: 'Canvas' }, { value: 'gallery', label: 'Gallery' }]}
+          onChange={value => set('boardPanelLayout', value)} /></Field>
+        <Field label="Show open board button" layout><Toggle checked={c.boardOpenButton !== false} onChange={value => set('boardOpenButton', value)} /></Field>
+      </>}
       {w.type === 'tracker' && <>
         <Field label="Tracker"><SourceSelect label="Tracker" value={c.metricId ?? ''} onChange={id => set('metricId',id)} options={[
           {value:'',label:'First tracker'},
@@ -235,6 +301,15 @@ function PanelConfigFields({ w, set, patch, selfPageId, section }: ConfigProps):
           }))
         ]}/></Field>
         <Field label="Quick log amount"><input className="input input-sm" type="number" step="any" min="0.01" value={c.step ?? 1} onChange={e => { if (e.target.valueAsNumber > 0) set('step', e.target.valueAsNumber) }} /></Field>
+      </>}
+      {w.type === 'tracker' && <>
+        <Field label="Show" layout>
+          <Chip label="Daily goal" on={c.trackerGoal !== false} onChange={value => set('trackerGoal', value)} />
+          <Chip label="Logging controls" on={c.trackerLogging !== false} onChange={value => set('trackerLogging', value)} />
+        </Field>
+        {c.trackerLogging !== false && <Field label="Logging controls position" layout><Segmented small value={c.trackerControls ?? 'bottom'}
+          options={[{ value: 'top', label: 'Top' }, { value: 'bottom', label: 'Bottom' }]}
+          onChange={value => set('trackerControls', value)} /></Field>}
       </>}
       {w.type === 'value' && <>{valuePicker}
         <Field label="Step"><input className="input input-sm w-80" type="number" step="any" value={c.step ?? 1} onChange={(e) => set('step', Number(e.target.value) || 1)} /></Field>
@@ -276,13 +351,63 @@ function PanelConfigFields({ w, set, patch, selfPageId, section }: ConfigProps):
       {w.type === 'tasks' && <>
         <Field label="Show"><Segmented small value={c.filter ?? 'today'} onChange={(v) => set('filter', v)} options={[{ value: 'today', label: 'Today' }, { value: 'overdue', label: 'Overdue' }, { value: 'upcoming', label: 'Next 7 days' }, { value: 'all', label: 'All open' }, { value: 'recurring', label: 'Recurring' }]} /></Field>
         <Field label="Quick add"><Toggle checked={c.quickAdd !== false} onChange={(v) => set('quickAdd', v)} /></Field>
+        {!c.pageId && <Field label="Include dated database tasks"><Toggle checked={c.databaseTasks !== false} onChange={value => set('databaseTasks', value)} /></Field>}
+        {c.quickAdd !== false && <Field label="Quick add position" layout><Segmented small value={c.quickAddPosition ?? 'top'}
+          options={[{ value: 'top', label: 'Top' }, { value: 'bottom', label: 'Bottom' }]} onChange={value => set('quickAddPosition', value)} /></Field>}
       </>}
       {w.type === 'agenda' && <><Field label="Days"><Segmented small value={c.days ?? 5} onChange={(v) => set('days', v)} options={[3, 5, 7, 14].map((n) => ({ value: n, label: String(n) }))} /></Field>
-        <Field label="Calendar events"><Toggle checked={c.events !== false} onChange={(v) => set('events', v)} /></Field></>}
+        <Field label="Include">
+          <Chip label="Calendar events" on={c.events !== false} onChange={value => set('events', value)} />
+          <Chip label="Dated database rows" on={c.agendaRows !== false} onChange={value => set('agendaRows', value)} />
+          <Chip label="Dated checklists" on={c.agendaChecklists !== false} onChange={value => set('agendaChecklists', value)} />
+          <Chip label="Overdue entries" on={c.agendaOverdue !== false} onChange={value => set('agendaOverdue', value)} />
+        </Field>
+        <Field label="Show empty days" layout><Toggle checked={c.agendaEmpty !== false} onChange={value => set('agendaEmpty', value)} /></Field>
+        <Field label="Add entry button" layout><Segmented small value={c.agendaAddPosition ?? 'top'}
+          options={[{ value: 'top', label: 'Top' }, { value: 'bottom', label: 'Bottom' }, { value: 'hidden', label: 'Hidden' }]}
+          onChange={value => set('agendaAddPosition', value)} /></Field>
+      </>}
+      {w.type === 'week' && <>
+        <Field label="Date range"><Segmented small value={c.weekRange ?? 'week'}
+          options={[{ value: 'week', label: 'Calendar week' }, { value: 'rolling', label: 'Next seven days' }]} onChange={value => set('weekRange', value)} /></Field>
+        <Field label="Layout" layout><Segmented small value={c.weekLayout ?? 'row'}
+          options={[{ value: 'row', label: 'Across' }, { value: 'list', label: 'Down' }]} onChange={value => set('weekLayout', value)} /></Field>
+        <Field label="Show" layout>
+          <Chip label="Task counts" on={c.weekTasks !== false} onChange={value => set('weekTasks', value)} />
+          <Chip label="Habit progress" on={c.weekHabits !== false} onChange={value => set('weekHabits', value)} />
+        </Field>
+      </>}
+      {w.type === 'habits' && <>
+        <Field label="Habits"><Segmented small value={c.habitsDue ?? 'today'}
+          options={[{ value: 'today', label: 'Due today' }, { value: 'all', label: 'All habits' }]} onChange={value => set('habitsDue', value)} /></Field>
+        <Field label="Hide logged habits"><Toggle checked={!!c.hideLogged} onChange={value => set('hideLogged', value)} /></Field>
+        <Field label="Show" layout>
+          <Chip label="Habit icons" on={c.habitIcons !== false} onChange={value => set('habitIcons', value)} />
+          <Chip label="Daily targets" on={!!c.habitTargets} onChange={value => set('habitTargets', value)} />
+          <Chip label="Manage button" on={c.habitManage !== false} onChange={value => set('habitManage', value)} />
+        </Field>
+      </>}
+      {w.type === 'goals' && <>
+        <Field label="Include completed goals"><Toggle checked={!!c.goalCompleted} onChange={value => set('goalCompleted', value)} /></Field>
+        <Field label="Progress display" layout><Segmented small value={c.goalDisplay ?? 'bar'}
+          options={[{ value: 'bar', label: 'Bar' }, { value: 'ring', label: 'Ring' }, { value: 'percent', label: 'Percentage' }]}
+          onChange={value => set('goalDisplay', value)} /></Field>
+        <Field label="Show" layout>
+          <Chip label="Goal icons" on={c.goalIcons !== false} onChange={value => set('goalIcons', value)} />
+          <Chip label="Quantity details" on={c.goalQuantity !== false} onChange={value => set('goalQuantity', value)} />
+        </Field>
+      </>}
       {(isService(w.type) || w.type === 'events' || w.type === 'feed' || w.type === 'github' || w.type === 'mail' || w.type === 'todoist') && <ConnFields type={w.type} c={c} set={set} />}
       {w.type === 'media' && <>
         <Field label="Look"><Segmented small value={c.look ?? 'card'} onChange={(v) => set('look', v)} options={[{ value: 'card', label: 'Cover' }, { value: 'big', label: 'Big cover' }, { value: 'line', label: 'Text only' }]} /></Field>
-        <Field label="Show" layout><Chip on={c.progress !== false} label="Progress" onChange={(v) => set('progress', v)} /><Chip on={c.app !== false} label="App name" onChange={(v) => set('app', v)} /><Chip on={c.mediaControls !== false} label="Playback controls" onChange={(v) => set('mediaControls', v)} /></Field>
+        <Field label="Show" layout><Chip on={c.progress !== false} label="Progress" onChange={v => set('progress', v)} />
+          <Chip on={c.mediaArtist !== false} label="Artist" onChange={v => set('mediaArtist', v)} />
+          <Chip on={c.app !== false} label="App name" onChange={v => set('app', v)} />
+          <Chip on={c.mediaControls !== false} label="Playback controls" onChange={v => set('mediaControls', v)} /></Field>
+        {c.mediaControls !== false && <Field label="Playback controls position" layout><Segmented small value={c.mediaPosition ?? 'bottom'}
+          options={[{ value: 'top', label: 'Above track' }, { value: 'bottom', label: 'Below track' }]} onChange={v => set('mediaPosition', v)} /></Field>}
+        {(!c.look || c.look === 'card') && <Field label="Cover position" layout><Segmented small value={c.mediaArtPosition ?? 'left'}
+          options={[{ value: 'left', label: 'Left' }, { value: 'right', label: 'Right' }]} onChange={v => set('mediaArtPosition', v)} /></Field>}
       </>}
       {w.type === 'database' && <>{dbPicker(false)}
         {db && (
@@ -299,7 +424,12 @@ function PanelConfigFields({ w, set, patch, selfPageId, section }: ConfigProps):
         <Field label="Page"><PagePicker value={c.pageId ?? ''} pages={docs.filter((p) => p.type === 'doc')} onChange={(v) => patch((x) => { x.config.pageId = v; x.config.section = null })} /></Field>
         {sectionPicker}
         <Field label="Only today" sub="The part that starts with today's weekday"><Toggle checked={!!c.today} onChange={(v) => set('today', v)} /></Field>
-        {w.type === 'checklist' && <Field label="Include subpages"><Toggle checked={!!c.subpages} onChange={(v) => set('subpages', v)} /></Field>}
+        {w.type === 'checklist' && <>
+          <Field label="Include subpages"><Toggle checked={!!c.subpages} onChange={(v) => set('subpages', v)} /></Field>
+          <Field label="Progress position" layout><Segmented small value={c.checklistProgress ?? 'top'}
+            options={[{ value: 'top', label: 'Top' }, { value: 'bottom', label: 'Bottom' }, { value: 'hidden', label: 'Hidden' }]}
+            onChange={value => set('checklistProgress', value)} /></Field>
+        </>}
         <Field label="Hide checked items"><Toggle checked={!!c.hideChecked} onChange={(v) => set('hideChecked', v)} /></Field>
         {page?.source?.kind === 'notion' && <div className="field-note"><Icon name="refresh" size={13} /> This page comes from Notion and refreshes on its own.</div>}
       </>}
@@ -397,6 +527,9 @@ function PanelConfigFields({ w, set, patch, selfPageId, section }: ConfigProps):
       {w.type === 'timer' && <>
         <Field label="Minutes"><input className="input input-sm w-80" type="number" min={1} max={600} value={c.minutes ?? 5} onChange={(e) => patch((x) => { x.config.minutes = Math.max(1, Math.min(600, Number(e.target.value) || 1)); x.config.endsAt = null; x.config.left = null })} /></Field>
         <Field label="Label"><input className="input input-sm grow" placeholder="Optional" value={c.label ?? ''} onChange={(e) => set('label', e.target.value)} /></Field>
+        <Field label="Finished message"><input className="input input-sm" aria-label="Finished timer message" placeholder="Done"
+          value={c.timerDoneText ?? ''} maxLength={32} onChange={e => set('timerDoneText', e.target.value)} /></Field>
+        <Field label="Click finished timer to restart"><Toggle checked={!!c.timerRestart} onChange={v => set('timerRestart', v)} /></Field>
         <Field label="Look"><Segmented small value={c.look ?? 'dial'} onChange={(v) => set('look', v)} options={[{ value: 'dial', label: 'Dial' }, { value: 'bar', label: 'Bar' }, { value: 'minimal', label: 'Text' }]} /></Field>
       </>}
       {w.type === 'stopwatch' && <Field label="Show">
@@ -458,7 +591,18 @@ function PanelConfigFields({ w, set, patch, selfPageId, section }: ConfigProps):
         <Field label="Favorites first"><Toggle checked={c.favorites !== false} onChange={(v) => set('favorites', v)} /></Field>
         <Field label="How many"><Segmented small value={String(c.count ?? 8)} onChange={(v) => set('count', Number(v))} options={['5', '8', '12'].map((n) => ({ value: n, label: n }))} /></Field>
       </>}
-      {w.type === 'search' && <Field label="Search with"><Segmented small value={c.engine ?? 'google'} onChange={(v) => set('engine', v)} options={Object.entries(ENGINES).map(([k, e]) => ({ value: k, label: e.name }))} /></Field>}
+      {w.type === 'search' && <>
+        <Field label="Search with"><Segmented small value={c.engine ?? 'google'} onChange={(v) => set('engine', v)} options={Object.entries(ENGINES).map(([k, e]) => ({ value: k, label: e.name }))} /></Field>
+        <Field label="Placeholder"><input className="input input-sm" aria-label="Search placeholder" value={c.searchPlaceholder ?? ''} onChange={e => set('searchPlaceholder', e.target.value)} /></Field>
+        <Field label="Keep the query after searching"><Toggle checked={!!c.searchRetain} onChange={v => set('searchRetain', v)} /></Field>
+        <Field label="Search button" layout><Segmented small value={c.searchButton ?? 'hidden'}
+          options={[{ value: 'hidden', label: 'Enter key' }, { value: 'left', label: 'Left' }, { value: 'right', label: 'Right' }]}
+          onChange={v => set('searchButton', v)} /></Field>
+      </>}
+      {w.type === 'desktop-mode' && <>
+        <Field label="Switch with mouse wheel"><Toggle checked={!!c.modeWheel} onChange={v => set('modeWheel', v)} /></Field>
+        <Field label="Icon-only switch" layout><Toggle checked={!!c.modeCompact} onChange={v => set('modeCompact', v)} /></Field>
+      </>}
       {w.type === 'quote' && <>
         <Field label="Look"><Segmented small value={c.look ?? 'plain'} onChange={(v) => set('look', v)} options={[{ value: 'plain', label: 'Plain' }, { value: 'mark', label: 'Quote mark' }, { value: 'serif', label: 'Serif' }, { value: 'big', label: 'Big' }]} /></Field>
         <Field label="Change"><Segmented small value={c.every ?? 'day'} onChange={(v) => set('every', v)} options={[{ value: 'day', label: 'Daily' }, { value: 'hour', label: 'Hourly' }]} /></Field>
@@ -588,8 +732,37 @@ function PanelConfigFields({ w, set, patch, selfPageId, section }: ConfigProps):
           {(c.look === 'ring' || c.look === 'bar') && <Field label="Counting from" sub="The ring or bar fills up from this day"><input className="input input-sm" type="date" value={c.from ?? ''} onChange={(e) => set('from', e.target.value)} /></Field>}
         </>}
       </>}
-      {w.type === 'quickadd' && <Field label="Add to"><PagePicker value={c.pageId ?? ''} pages={lists} empty="First planner" label="Planner" onChange={(v) => set('pageId', v)} /></Field>}
-      {w.type === 'page' && <Field label="Page"><PagePicker value={c.pageId ?? ''} pages={docs} onChange={(v) => set('pageId', v)} /></Field>}
+      {w.type === 'focus' && <>
+        <Field label="Controls position" layout><Segmented small value={c.focusControlsPosition ?? 'bottom'}
+          options={[{ value: 'top', label: 'Above timer' }, { value: 'bottom', label: 'Below timer' }]}
+          onChange={value => set('focusControlsPosition', value)} /></Field>
+        <Field label="Show session type" layout><Toggle checked={c.focusLabel !== false} onChange={value => set('focusLabel', value)} /></Field>
+      </>}
+      {w.type === 'quickadd' && <>
+        <Field label="Add to"><PagePicker value={c.pageId ?? ''} pages={lists} empty="First planner" label="Planner" onChange={(v) => set('pageId', v)} /></Field>
+        <Field label="Placeholder"><input className="input input-sm" aria-label="Quick add placeholder" value={c.quickPlaceholder ?? ''} onChange={e => set('quickPlaceholder', e.target.value)} /></Field>
+        <Field label="Show" layout>
+          <Chip label="Scheduling options" on={c.quickSchedule !== false} onChange={value => set('quickSchedule', value)} />
+          <Chip label="Add button" on={c.quickSubmit !== false} onChange={value => set('quickSubmit', value)} />
+        </Field>
+      </>}
+      {w.type === 'note' && <>
+        <Field label="Placeholder"><input className="input input-sm" aria-label="Note placeholder" value={c.notePlaceholder ?? ''} onChange={e => set('notePlaceholder', e.target.value)} /></Field>
+        <Field label="Read-only note"><Toggle checked={!!c.noteReadOnly} onChange={value => set('noteReadOnly', value)} /></Field>
+        <Field label="Text" layout>
+          <Chip label="Wrap lines" on={c.noteWrap !== false} onChange={value => set('noteWrap', value)} />
+          <Chip label="Monospace" on={!!c.noteMonospace} onChange={value => set('noteMonospace', value)} />
+        </Field>
+      </>}
+      {w.type === 'page' && <>
+        <Field label="Page"><PagePicker value={c.pageId ?? ''} pages={docs} onChange={(v) => set('pageId', v)} /></Field>
+        <Field label="Link label"><input className="input input-sm" aria-label="Page link label" value={c.pageLabel ?? ''} placeholder="Use page title" onChange={e => set('pageLabel', e.target.value)} /></Field>
+        <Field label="Open in a separate tab"><Toggle checked={!!c.pageNewTab} onChange={value => set('pageNewTab', value)} /></Field>
+        <Field label="Show" layout>
+          <Chip label="Page icon" on={c.pageIcon !== false} onChange={value => set('pageIcon', value)} />
+          <Chip label="Arrow" on={c.pageArrow !== false} onChange={value => set('pageArrow', value)} />
+        </Field>
+      </>}
       {w.type === 'text' && <>
         <Field label="Text"><textarea className="input input-area grow" rows={2} value={c.text ?? ''} placeholder="Stay curious" onChange={(e) => set('text', e.target.value)} /></Field>
         <Field label="Small line"><input className="input input-sm grow" value={c.sub ?? ''} placeholder="Optional" onChange={(e) => set('sub', e.target.value)} /></Field>
@@ -626,6 +799,9 @@ function PanelConfigFields({ w, set, patch, selfPageId, section }: ConfigProps):
           <Field label="Show filenames" layout><Toggle checked={!!c.photoNames} onChange={v => set('photoNames', v)} /></Field>
         </>}
         <Field label="Fit"><Segmented small value={c.fit ?? 'cover'} onChange={(v) => set('fit', v)} options={[{ value: 'cover', label: 'Fill' }, { value: 'contain', label: 'Fit' }]} /></Field>
+        <Field label="Photo alignment" layout><Segmented small value={c.photoPosition ?? 'center'}
+          options={[{ value: 'top', label: 'Top' }, { value: 'center', label: 'Centre' }, { value: 'bottom', label: 'Bottom' }]}
+          onChange={value => set('photoPosition', value)} /></Field>
       </>}
     </div>
   )
@@ -636,7 +812,7 @@ export function TitleField({ w, setTitle }: { w: AnyWidget; setTitle: (t: string
   return (
     <div className="form-grid">
       <Field label="Title">
-        <input className="input input-sm grow" placeholder={widgetTitle({ ...w, title: undefined }, d) || 'No title'} value={w.title ?? ''} onChange={(e) => setTitle(e.target.value || undefined)} />
+        <input className="input input-sm grow" aria-label="Panel title" placeholder={widgetTitle({ ...w, title: undefined }, d) || 'No title'} value={w.title ?? ''} onChange={(e) => setTitle(e.target.value || undefined)} />
       </Field>
     </div>
   )

@@ -14,7 +14,7 @@ import { addDays, dayKey, friendlyDay, parseDay, today, uid } from './lib/util'
 
 enablePatches()
 
-export type Overlay = null | 'search' | 'newPage' | 'shortcuts' | 'notionImport' | 'movePage' | 'quickAdd' | 'values' | 'history' | 'databasePreview'
+export type Overlay = null | 'search' | 'newPage' | 'notionImport' | 'movePage' | 'quickAdd' | 'values' | 'history' | 'databasePreview'
 
 export interface Toast { id: string; text: string; icon?: string; kind?: 'xp' | 'info' | 'level' | 'achievement' | 'error'; undo?: boolean }
 
@@ -194,6 +194,7 @@ export const APP_VIEWS = {
   '@assistant': { title: 'Assistant', icon: 'sparkle' },
   '@connections': { title: 'Connections', icon: 'plug' },
   '@settings': { title: 'Settings', icon: 'settings' },
+  '@keybinds': { title: 'Keybinds', icon: 'keyboard' },
   '@trash': { title: 'Trash', icon: 'trash' }
 } as const
 export type View = keyof typeof APP_VIEWS

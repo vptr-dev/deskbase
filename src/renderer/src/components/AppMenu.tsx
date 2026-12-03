@@ -51,7 +51,7 @@ export function AppMenu(): JSX.Element {
         { label: 'Maximize or restore window', onClick: () => api.win.control('max') }
       ] : [])
     ],
-    Help: [{ label: 'Keyboard shortcuts', onClick: () => setOverlay('shortcuts') }]
+    Help: [{ label: 'Keybinds', onClick: () => openView('@keybinds') }]
   }
   const close = (): void => { setOpen(false); setGroup(null) }
   const toggle = (): void => { if (open) close(); else setOpen(true) }

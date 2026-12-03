@@ -7,16 +7,18 @@ type Props = {
   scope: 'Page' | 'Desktop'
   editing: boolean
   onChange: (editing: boolean) => void
+  compact?: boolean
+  wheelSwitch?: boolean
 }
 
 /** A mode changes layout controls. The existing content stays interactive. */
-export function ModeSwitch({ scope, editing, onChange }: Props): JSX.Element {
+export function ModeSwitch({ scope, editing, onChange, compact, wheelSwitch = false }: Props): JSX.Element {
   const control = useRef<HTMLSelectElement>(null)
   const current = useRef({ editing, onChange })
   current.current = { editing, onChange }
   useEffect(() => {
     const select = control.current
-    if (!select) return
+    if (!select || !wheelSwitch) return
     let distance = 0
     let last = 0
     const scroll = (event: WheelEvent): void => {
@@ -33,11 +35,11 @@ export function ModeSwitch({ scope, editing, onChange }: Props): JSX.Element {
     }
     select.addEventListener('wheel', scroll, { passive: false })
     return () => select.removeEventListener('wheel', scroll)
-  }, [])
+  }, [wheelSwitch])
   const mode = editing ? 'edit' : 'view'
-  return <label className="mode-switch no-drag" data-mode={mode}>
+  return <label className="mode-switch no-drag" data-mode={mode} data-compact={compact || undefined}>
     <Icon name={editing ? 'edit' : 'eye'} size={15} />
-    <span>{editing ? 'Edit' : 'View'}</span>
+    {!compact && <span>{editing ? 'Edit' : 'View'}</span>}
     <Icon name="down" size={12} />
     <select ref={control} aria-label={scope + ' mode'} title={scope + ' mode'} value={mode}
       onChange={event => onChange(event.target.value === 'edit')}>

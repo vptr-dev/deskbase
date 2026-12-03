@@ -241,7 +241,7 @@ export function CommandPalette(): JSX.Element {
       { id: 'c-notion', icon: 'file-input', title: 'Import from Notion', run: () => setTimeout(() => setOverlay('notionImport'), 0) },
       { id: 'c-undo', icon: 'undo', title: 'Undo', sub: 'Ctrl Z', run: undo },
       { id: 'c-redo', icon: 'redo', title: 'Redo', sub: 'Ctrl Shift Z', run: redo },
-      { id: 'c-keys', icon: 'keyboard', title: 'Keyboard shortcuts', sub: 'Ctrl /', run: () => setOverlay('shortcuts') },
+      { id: 'c-keys', icon: 'keyboard', title: 'Keybinds', sub: 'Ctrl /', run: () => openView('@keybinds') },
       ...PAGE_TYPES.filter(t => t.type !== 'list' && t.type !== 'database').map((t) => ({ id: 'c-new-' + t.type, icon: t.icon, title: `New ${t.name.toLowerCase()} page`, run: () => { createToolDocument(t.type, null); setOverlay(null) } }))
     ]
     out.push(...cmds.filter((c) => !ql || matches(c.title)).slice(0, ql ? 6 : 4).map(c => ({ ...c, group: 'Commands' })))
@@ -285,25 +285,54 @@ export function CommandPalette(): JSX.Element {
 }
 
 // ---------- Shortcuts ----------
-export const SHORTCUTS: [string, string][] = [
-  ['Ctrl K', 'Search and commands'], ['Ctrl N', 'New page'], ['Ctrl S','Save workspace'], ['Ctrl Y','Redo change'], ['Ctrl \\', 'Toggle sidebar'], ['Ctrl ,', 'Settings'],
-  ['Ctrl J', 'Assistant'], ['Ctrl Z / Ctrl Shift Z', 'Undo / redo'], ['Ctrl [ / Ctrl ]', 'Back / forward'], ['Ctrl T / Ctrl W', 'New tab / close tab'], ['Ctrl Tab', 'Next tab'], ['Ctrl Shift T', 'Reopen closed tab'], ['Ctrl or middle click', 'Open a page in a new tab'], ['Ctrl /', 'Shortcuts'], ['Ctrl Shift L', 'Toggle dark mode'], ['Ctrl Shift Space', 'Quick add task (anywhere)'], ['Ctrl / Shift click', 'Select several tasks'],
-  ['Ctrl + / Ctrl -', 'Zoom text'], ['Ctrl 1…9', 'Open sidebar page 1…9'], ['/', 'Block menu (in a page)'], ['# , ## , ###', 'Headings'], ['- or *', 'Bulleted list'],
-  ['[]', 'To-do block'], ['1.', 'Numbered list'], ['>>', 'Toggle block'], ['"', 'Quote'], ['---', 'Divider'], ['Tab / Shift Tab', 'Indent block'],
-  ['Alt ↑ / Alt ↓', 'Move block'], ['Alt Shift ← / →', 'Outdent or indent block'], ['Alt Enter', 'Browse blocks to insert'],
-  ['Ctrl D', 'Duplicate block'], ['Ctrl Enter', 'Check a to-do block'], ['F2', 'Rename page or block tab'], ['F6 / Shift F6','Move focus between sidebar, page and panel'],
-  ['Alt Shift R','Reopen last dialog'], ['Shift F10','Open panel actions']
-]
-export function ShortcutsDialog(): JSX.Element {
+const shortcutGroups: Record<string, [string, string][]> = {
+  Workspace: [
+    ['Ctrl K', 'Search and commands'], ['Ctrl N', 'New page'], ['Ctrl S', 'Save workspace'], ['Ctrl \\', 'Toggle sidebar'],
+    ['Ctrl ,', 'Settings'], ['Ctrl J', 'Assistant'], ['Ctrl /', 'Keybinds'], ['Ctrl Shift A', 'Open Appearance'],
+    ['Ctrl Shift L', 'Toggle dark mode'], ['Ctrl + / Ctrl -', 'Zoom text'], ['Ctrl 1…9', 'Open sidebar page 1…9'],
+    ['Ctrl Shift Space', 'Quick add task (anywhere)'], ['F6 / Shift F6', 'Move focus between sidebar, page and panel'],
+    ['Alt Shift R', 'Reopen last dialog']
+  ],
+  'Tabs and splits': [
+    ['Ctrl [ / Ctrl ]', 'Back / forward'], ['Ctrl T / Ctrl W', 'New tab / close tab'],
+    ['Ctrl Tab / Ctrl Shift Tab', 'Next tab / previous tab'], ['Ctrl Page Down / Ctrl Page Up', 'Next tab / previous tab'],
+    ['Ctrl Shift T', 'Reopen closed tab'], ['Ctrl or middle click', 'Open a page in a new tab'],
+    ['Ctrl Alt ↑ ↓ ← →', 'Split with another tab'], ['Ctrl Alt 1…9', 'Focus a split pane'], ['Ctrl Alt Enter', 'Separate the active tab']
+  ],
+  'Desktop panels': [
+    ['Ctrl Shift D', 'Open Desktop'], ['Ctrl Shift M', 'Toggle desktop panels'],
+    ['Ctrl Alt P', 'Customize the selected desktop panel'], ['Ctrl Alt R', 'Reset selected panel position on the Desktop page'],
+    ['Shift F10', 'Open panel actions'], ['↑ ↓ ← →', 'Move selected panel on the monitor map'],
+    ['Shift ↑ ↓ ← →', 'Resize selected panel on the monitor map']
+  ],
+  'Editing and blocks': [
+    ['Ctrl Z / Ctrl Shift Z', 'Undo / redo'], ['Ctrl Y', 'Redo change'], ['Ctrl / Shift click', 'Select several tasks'],
+    ['/', 'Block menu (in a page)'], ['Alt Enter', 'Browse blocks to insert'], ['Alt Shift Enter', 'Browse panels to insert'],
+    ['Tab / Shift Tab', 'Indent block'], ['Alt ↑ / Alt ↓', 'Move block'], ['Alt Shift ← / →', 'Outdent or indent block'],
+    ['Ctrl D', 'Duplicate block'], ['Ctrl Enter', 'Check a to-do block'], ['F2', 'Rename page or block tab']
+  ],
+  'Type at the start of a block': [
+    ['# , ## , ###', 'Headings'], ['- or *', 'Bulleted list'], ['[]', 'To-do block'],
+    ['1.', 'Numbered list'], ['>>', 'Toggle block'], ['"', 'Quote'], ['---', 'Divider']
+  ]
+}
+export function KeybindsPage(): JSX.Element {
   const [query,setQuery]=useState('')
   const [proposed,setProposed]=useState('')
   const [status,setStatus]=useState('')
   const settings=useData(d=>d.settings)
   const search=settings.searchKey || 'k'
   const quick=settings.quickAddKey || 'CommandOrControl+Shift+Space'
-  const keys=SHORTCUTS.map(([k,v])=>[v==='Search and commands'?'Ctrl '+search.toUpperCase():v.startsWith('Quick add task')?quick.replace('CommandOrControl','Ctrl').split('+').join(' '):k,v])
+  const groups = Object.entries(shortcutGroups).map(([name, items]) => ({
+    name,
+    keys: items.map(([key, action]) => [
+      action === 'Search and commands' ? 'Ctrl ' + search.toUpperCase() :
+        action.startsWith('Quick add task') ? quick.replace('CommandOrControl', 'Ctrl').split('+').join(' ') : key,
+      action
+    ])
+  }))
   const occupied=new Map<string,string>()
-  for(const [combo,label] of keys){
+  for(const [combo,label] of groups.flatMap(group => group.keys)){
     for(const item of combo.split(' / ').filter(x=>/^Ctrl [A-Z1-9]$/i.test(x)))occupied.set(item.slice(-1).toLowerCase(),label)
   }
   for (const key of '123456789')occupied.set(key,'Open sidebar page')
@@ -315,11 +344,17 @@ export function ShortcutsDialog(): JSX.Element {
     setProposed('')
   }
   return (
-    <Modal onClose={() => setOverlay(null)} width={540} title="Keyboard shortcuts">
-      <div className="modal-body shortcuts doc-tool-dialog">
+    <section className="page keybinds-page">
+      <h1>Keybinds</h1>
+      <div className="shortcuts doc-tool-dialog">
         <input className="input" type="search" value={query} onChange={e=>setQuery(e.target.value)} aria-label="Find shortcut" placeholder="Find shortcut"/>
-        {keys.filter(([k,v])=>(k+' '+v).toLowerCase().includes(query.trim().toLowerCase())).map(([k,v])=>
-          <div key={v} className="shortcut"><span>{v}</span><kbd>{k}</kbd></div>)}
+        {groups.map(({ name, keys }) => {
+          const matches = keys.filter(([k, v]) => (k + ' ' + v + ' ' + name).toLowerCase().includes(query.trim().toLowerCase()))
+          return matches.length > 0 && <section className="keybinds-group" key={name}>
+            <h2>{name}</h2>
+            {matches.map(([k, v]) => <div key={k + v} className="shortcut"><span>{v}</span><kbd>{k}</kbd></div>)}
+          </section>
+        })}
         <form className="row gap-sm wrap" onSubmit={e=>{e.preventDefault();changeSearch()}}>
           <label>Search key · Ctrl + <input className="input input-sm w-80" aria-label="New search key" maxLength={1} value={proposed} onChange={e=>setProposed(e.target.value.toLowerCase())}/></label>
           <Button small type="submit" disabled={!/^[a-z]$/.test(proposed) || !!conflict && conflict!=='Search and commands'}>Set search key</Button>
@@ -342,7 +377,7 @@ export function ShortcutsDialog(): JSX.Element {
         </select></label>}
         {status && <span role="status">{status}</span>}
       </div>
-    </Modal>
+    </section>
   )
 }
 

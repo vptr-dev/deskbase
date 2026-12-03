@@ -1,15 +1,18 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react'
+import { panelLayout } from '../../../shared/panel-layout'
 
 /** Measure in the panel's document so detached desktop windows use their own viewport. */
-export function PanelBody({ desktop, fitToBounds = true, children }: { desktop?: boolean; fitToBounds?: boolean; children: ReactNode }): JSX.Element {
+export function PanelBody({ desktop, fitToBounds = true, children, config }: { desktop?: boolean; fitToBounds?: boolean; children: ReactNode; config?: Record<string, any> }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
+  const layout = panelLayout(config?.panelLayout)
+  const fit = layout.overflow ? layout.overflow === 'fit' : fitToBounds
   useLayoutEffect(() => {
     const body = ref.current
     const panel = body?.parentElement
     const win = body?.ownerDocument.defaultView
-    if (!fitToBounds || !body || !panel || !win) return
+    if (!fit || !body || !panel || !win) return
     let frame = 0
-    const fit = (): void => {
+    const measure = (): void => {
       frame = 0
       if (!body.isConnected || !panel.clientHeight || !panel.clientWidth) return
       const oldTop = body.scrollTop
@@ -28,7 +31,7 @@ export function PanelBody({ desktop, fitToBounds = true, children }: { desktop?:
       body.scrollTop = oldTop
       body.scrollLeft = oldLeft
     }
-    const schedule = (): void => { if (!frame) frame = win.requestAnimationFrame(fit) }
+    const schedule = (): void => { if (!frame) frame = win.requestAnimationFrame(measure) }
     const resize = new ResizeObserver(schedule)
     resize.observe(panel)
     const mutations = new MutationObserver(records => {
@@ -38,12 +41,20 @@ export function PanelBody({ desktop, fitToBounds = true, children }: { desktop?:
     mutations.observe(panel, { attributes: true, attributeFilter: ['class', 'style'] })
     body.addEventListener('load', schedule, true)
     body.ownerDocument.fonts.addEventListener('loadingdone', schedule)
-    fit()
+    measure()
     return () => {
       resize.disconnect(); mutations.disconnect(); win.cancelAnimationFrame(frame)
       body.removeEventListener('load', schedule, true)
       body.ownerDocument.fonts.removeEventListener('loadingdone', schedule)
     }
-  }, [fitToBounds])
-  return <div ref={ref} className={desktop ? 'dw-body fit-panel' : 'widget-body fit-panel'}>{children}</div>
+  }, [fit, layout.scale, layout.padding, layout.width, layout.align, layout.vertical])
+  const style = {
+    '--panel-content-width': layout.width === undefined ? undefined : `${layout.width}%`,
+    '--panel-content-padding': layout.padding === undefined ? undefined : `${layout.padding}px`,
+    '--panel-content-scale': layout.scale === undefined ? undefined : layout.scale / 100
+  } as CSSProperties
+  return <div ref={ref} className={desktop ? 'dw-body fit-panel' : 'widget-body fit-panel'} style={style}
+    data-content-align={layout.align} data-content-vertical={layout.vertical}
+    data-content-padding={layout.padding !== undefined || undefined}
+    data-content-width={layout.width !== undefined && layout.width < 100 ? 'limited' : undefined}>{children}</div>
 }

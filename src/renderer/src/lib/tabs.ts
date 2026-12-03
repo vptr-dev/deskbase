@@ -2,12 +2,12 @@ import { create } from 'zustand'
 import { getData, isView, openPage, openView, useApp, type View } from '../store'
 import { uid } from './util'
 import { currentAppWorkspace } from './workspaces'
+import { layoutTabs, placeLayoutTab, removeLayoutTab, resizeLayout, restoreLayout, type TabDivision, type TabEdge } from './tabLayout'
 
 /** One open tab: the page it shows and its own back and forward history. */
 export interface Tab { id: string; page: string | null; back: string[]; fwd: string[] }
 
-type SplitTabs = [string, string]
-interface TabState { tabs: Tab[]; active: string; split: SplitTabs | null }
+interface TabState { tabs: Tab[]; active: string; split: TabDivision | null }
 
 const KEY = 'deskbase:tabs'
 const first: Tab = { id: uid(), page: null, back: [], fwd: [] }
@@ -69,15 +69,14 @@ useTabs.subscribe((s) => {
 export function restoreTabs(): void {
   const current = useApp.getState().current
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) || 'null') as { active: string; tabs: { id: string; page: string | null }[]; split?: SplitTabs } | null
+    const raw = JSON.parse(localStorage.getItem(KEY) || 'null') as { active: string; tabs: { id: string; page: string | null }[]; split?: unknown } | null
     if (raw && Array.isArray(raw.tabs) && raw.tabs.length) {
       const tabs: Tab[] = raw.tabs.filter((t) => t && typeof t.id === 'string').slice(0, 30)
         .map((t) => ({ id: t.id, page: exists(t.page) ? t.page : null, back: [], fwd: [] }))
       const active = tabs.find((t) => t.id === raw.active) ?? tabs[0]
       if (active) {
-        const split = Array.isArray(raw.split) && raw.split.length === 2 && raw.split[0] !== raw.split[1] &&
-          raw.split.includes(active.id) && raw.split.every(id => tabs.some(tab => tab.id === id)) ? raw.split : null
-        if (!split && current) active.page = current
+        const split = restoreLayout(raw.split, new Set(tabs.map(tab => tab.id)))
+        if (!layoutTabs(split).includes(active.id) && current) active.page = current
         useTabs.setState({ tabs, active: active.id, split })
         if (split) show(active.page)
         return
@@ -109,29 +108,42 @@ export function switchTab(id: string): void {
   const s = useTabs.getState()
   const tab = s.tabs.find((t) => t.id === id)
   if (!tab || id === s.active) return
-  const split: SplitTabs | null = !s.split || s.split.includes(id) ? s.split
-    : s.split[0] === s.active ? [id, s.split[1]] : [s.split[0], id]
-  useTabs.setState({ active: id, split })
+  useTabs.setState({ active: id })
   show(tab.page)
 }
 
-/** Place another tab beside the active tab without changing either tab's history. */
-export function showTabBeside(id?: string): void {
-  const { tabs, active, split } = useTabs.getState()
-  const at = tabs.findIndex(tab => tab.id === active)
-  const other = id ?? tabs[at + 1]?.id ?? tabs[at - 1]?.id ?? newTab(null, false)
-  if (other === active || !useTabs.getState().tabs.some(tab => tab.id === other)) return
-  useTabs.setState({ split: split?.[1] === active ? [other, active] : [active, other] })
+export function splitTab(id: string, target: string, edge: TabEdge): boolean {
+  const { tabs, split } = useTabs.getState()
+  if (!tabs.some(tab => tab.id === id) || !tabs.some(tab => tab.id === target)) return false
+  const next = placeLayoutTab(split, id, target, edge)
+  if (!next) return false
+  useTabs.setState({ split: next })
+  switchTab(id)
+  return true
 }
 
-export function closeTabSplit(): void {
-  useTabs.setState({ split: null })
+function withoutTab(split: TabDivision | null, id: string): TabDivision | null {
+  if (!split) return null
+  const next = removeLayoutTab(split, id)
+  return typeof next === 'string' ? null : next
+}
+
+export function detachTab(id: string): void {
+  const { split } = useTabs.getState()
+  if (!layoutTabs(split).includes(id)) return
+  useTabs.setState({ split: withoutTab(split, id) })
+  switchTab(id)
+}
+
+export function resizeTabSplit(path: string, ratio: number): void {
+  const { split } = useTabs.getState()
+  if (split) useTabs.setState({ split: resizeLayout(split, path, ratio) as TabDivision })
 }
 
 export function openPageTab(page: string, beside = false): void {
   if (!exists(page)) return
   const tab = useTabs.getState().tabs.find(item => item.page === page)?.id ?? newTab(page, false)
-  if (beside) showTabBeside(tab)
+  if (beside) splitTab(tab, useTabs.getState().active, 'right')
   switchTab(tab)
 }
 
@@ -194,10 +206,11 @@ export function closeTab(id = useTabs.getState().active): void {
   const tabs = s.tabs.filter((t) => t.id !== id)
   closed.push(s.tabs[i].page)
   if (closed.length > 20) closed.shift()
-  const beside = s.split?.find(tabId => tabId !== id)
-  const split = s.split?.includes(id) ? null : s.split
+  const group = layoutTabs(s.split)
+  const beside = group.find(tabId => tabId !== id)
+  const split = group.includes(id) ? withoutTab(s.split, id) : s.split
   if (id !== s.active) { useTabs.setState({ tabs, split }); return }
-  const next = (s.split?.includes(id) ? tabs.find(tab => tab.id === beside) : undefined) ?? tabs[Math.min(i, tabs.length - 1)]
+  const next = (group.includes(id) ? tabs.find(tab => tab.id === beside) : undefined) ?? tabs[Math.min(i, tabs.length - 1)]
   useTabs.setState({ tabs, active: next.id, split })
   show(next.page)
 }

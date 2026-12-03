@@ -243,11 +243,11 @@ export function MediaWidget({ cfg }: { cfg: Cfg }): JSX.Element {
   const pos = Math.min(m.dur ?? 0, (m.pos ?? 0) + (m.playing && m.at ? (Date.now() - m.at) / 1000 : 0))
   const look = cfg.look ?? 'card'
   return (
-    <div className={`media-panel look-${look}`}>
+    <div className={`media-panel look-${look}`} data-controls-position={cfg.mediaPosition} data-cover-position={cfg.mediaArtPosition}>
       {look !== 'line' && (m.thumb ? <img className="media-art" src={m.thumb} alt="" /> : <span className="media-art none"><Icon name="music" size={22} /></span>)}
       <div className="media-info min0">
         <div className="media-title ellipsis" title={m.title}>{m.title}</div>
-        <div className="media-artist muted ellipsis">{[m.artist, cfg.app !== false ? appName(m.app) : ''].filter(Boolean).join(' · ')}</div>
+        {(cfg.mediaArtist !== false || cfg.app !== false) && <div className="media-artist muted ellipsis">{[cfg.mediaArtist !== false ? m.artist : '', cfg.app !== false ? appName(m.app) : ''].filter(Boolean).join(' · ')}</div>}
         {cfg.progress !== false && !!m.dur && <div className="media-bar"><span style={{ width: `${(pos / m.dur) * 100}%` }} /><em>{mmss(pos)}</em><em>{mmss(m.dur)}</em></div>}
         {cfg.mediaControls !== false && <div className="media-ctl">
           <button data-widget-action="Previous track" title="Previous" disabled={m.canPrev === false} onClick={() => api.media.control('prev')}><Icon name="skipBack" size={16} /></button>

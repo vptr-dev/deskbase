@@ -209,7 +209,7 @@ export function SettingsPage(): JSX.Element {
             {isDesktop && <StartWithWindows />}
             {isDesktop && <Row label="Close to tray" sub="Closing the window keeps it running in the tray"><Toggle checked={s.closeToTray} onChange={(v) => set((x) => { x.closeToTray = v })} /></Row>}
             <Row label="Submenus open"><Segmented small value={s.submenuSide || 'right'} options={[{value:'left',label:'Left'},{value:'right',label:'Right'}]} onChange={value=>set(x=>{x.submenuSide=value})}/></Row>
-            <Row label="Keyboard shortcuts"><Button small icon="keyboard" onClick={()=>setOverlay("shortcuts")}>Edit</Button></Row>
+            <Row label="Keyboard shortcuts"><Button small icon="keyboard" onClick={() => openView('@keybinds')}>Open keybinds</Button></Row>
             {isDesktop && <Row label="Quick add hotkey" sub="Add a task from anywhere"><Toggle checked={s.quickAddHotkey} onChange={(v) => set((x) => { x.quickAddHotkey = v })} /></Row>}
             </PreferenceGroup>
           </section>

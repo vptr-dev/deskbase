@@ -1,5 +1,6 @@
 import { isDesktopOnlyPanel } from '../../../shared/page-panel-sources'
 import { panelFamily } from '../../../shared/panel-families'
+import { panelLayout } from '../../../shared/panel-layout'
 import { isWorkflowType } from '../lib/workflowBlocks'
 import { databaseStarter, pageCatalog, pageGroups, type PageCatalogItem } from '../lib/pageCatalog'
 import { isDesktop } from '../lib/api'
@@ -10,10 +11,11 @@ import type { Block } from '../types'
 import { Icon } from './Icon'
 import { panelCategory } from './NamedSources'
 import { PanelBody } from './PanelBody'
-import { Button, MenuButton, Modal } from './ui'
+import { Button, MenuButton, Modal, Segmented } from './ui'
 import { CatalogBrowser, connectionCatalog, pageCatalogEntry, type CatalogEntry } from './CatalogBrowser'
 import { WidgetActionHost } from './WidgetActionHost'
-import { WidgetConfigFields } from './WidgetConfig'
+import { StyleFields, WidgetConfigFields } from './WidgetConfig'
+import { fullStyle, widgetClass, widgetVars } from '../lib/widgetStyle'
 import { WIDGETS, WidgetBody, widgetDef, widgetTitle } from './Widgets'
 
 const excludedFromInlinePicker = new Set(['dashboard', 'pageview', 'media', 'workspaces', 'network', 'battery', 'system', 'reading', 'mood-board'])
@@ -36,6 +38,7 @@ export function InlinePanel({ block, pageId, locked, patch, createBlock }: {
 }): JSX.Element {
   const data = useData(d => d)
   const [configuring, setConfiguring] = useState(false)
+  const [settingsTab, setSettingsTab] = useState<'content' | 'layout' | 'style'>('content')
   const [choosing, setChoosing] = useState(false)
   const definition = WIDGETS.find(panel => panel.type === block.panelType)
   if (!definition) {
@@ -93,34 +96,44 @@ export function InlinePanel({ block, pageId, locked, patch, createBlock }: {
   const patchConfig = (edit:(config:Record<string,any>)=>void):void =>
     patch(b=>edit(b.panelConfig ??= structuredClone(definition.config ?? {})))
   const name = widgetTitle(widget, data) || definition.name
-  return <WidgetActionHost layoutReadOnly={locked} widget={widget} name={name} className={'widget inline-panel wt-' + definition.type} aria-label={name + ' panel'}
+  const layout = panelLayout(widget.config.panelLayout)
+  const overrides = widget.config.panelStyle
+  const style = fullStyle(undefined, overrides)
+  const showTitle = layout.title !== 'hidden' && (!overrides || style.header)
+  return <WidgetActionHost layoutReadOnly={locked} widget={widget} name={name}
+    style={overrides ? widgetVars(style) : undefined}
+    data-theme={overrides && style.theme !== 'auto' ? style.theme : undefined}
+    className={`widget inline-panel wt-${definition.type}${overrides ? ' ' + widgetClass(style) : ''}`} aria-label={name + ' panel'}
     patchConfig={patchConfig} source={{page:pageId,id:block.id,block:true}}
     resetTimer={() => patch(b => {
       const cfg = b.panelConfig ??= {}
       cfg.endsAt = null
       cfg.left = null
     })}>
-    <header className="widget-head">
-      <Icon name={definition.icon} size={15} /><strong className="grow">{name}</strong>
+    {(showTitle || !locked) && <header className="widget-head" data-position={layout.title} data-align={layout.titleAlign}>
+      {showTitle ? <><Icon name={definition.icon} size={15} /><strong className="grow">{name}</strong></> : <div className="spacer" />}
       {!locked && <MenuButton title="Panel options" icon="ellipsis" items={[
         { label: 'Panel settings', icon: 'settings', onClick: () => setConfiguring(true) },
         ...(isDesktop ? [{ label: 'Link to desktop', icon: 'monitor', onClick: () => void addDesktopWidget(widget.type, { config: { deskLink: { page: pageId, id: block.id, block: true } } }) }] : [])
       ]} />}
-    </header>
-    <PanelBody fitToBounds={false}><WidgetBody w={widget} setConfig={set} patchConfig={patchConfig} /></PanelBody>
-    {configuring && !locked && <Modal title="Panel settings" width={660} onClose={() => setConfiguring(false)}>
+    </header>}
+    <PanelBody config={widget.config} fitToBounds={false}><WidgetBody w={widget} setConfig={set} patchConfig={patchConfig} /></PanelBody>
+    {configuring && !locked && <Modal title="Panel settings" width={760} className="panel-settings" onClose={() => setConfiguring(false)}>
       <div className="modal-body inline-panel-settings">
-        <div className="inline-panel-fields">
+        <Segmented small className="panel-settings-tabs" value={settingsTab} onChange={setSettingsTab}
+          options={[{ value: 'content', label: 'Content' }, { value: 'layout', label: 'Layout' }, { value: 'style', label: 'Appearance' }]} />
+        {settingsTab === 'content' && <div className="inline-panel-fields">
           <label>Panel name<input className="input" value={block.text} placeholder={definition.name} onChange={event => {
             const title = event.target.value
             patch(b => { b.text = title })
           }} /></label>
-        </div>
-        <WidgetConfigFields w={widget} set={set} selfPageId={pageId} patch={recipe => patch(b => {
+        </div>}
+        {settingsTab === 'style' ? <StyleFields style={style} inherit={overrides} set={value => set('panelStyle', { ...overrides, ...value })} />
+          : <WidgetConfigFields w={widget} section={settingsTab} set={set} selfPageId={pageId} patch={recipe => patch(b => {
           const draft = { ...widget, config: b.panelConfig ??= structuredClone(definition.config ?? {}) }
           recipe(draft)
           b.text = draft.title ?? ''
-        })} />
+        })} />}
       </div>
     </Modal>}
   </WidgetActionHost>

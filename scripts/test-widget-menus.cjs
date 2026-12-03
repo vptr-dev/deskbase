@@ -107,6 +107,45 @@ if (!process.versions.electron) {
       assert.equal(await evaluate(main, '__desk.getData().desktop.screenGrid'), 'off')
       console.log('Saved and native bounds match after a second Electron launch.');return
     }
+    await evaluate(main, 'document.querySelector(\'button[aria-label="Keybinds"]\').click()')
+    await waitFor('sidebar keybinds page', () => evaluate(main, '!!document.querySelector(".keybinds-page input[aria-label=\'Find shortcut\']")'))
+    await evaluate(main, `(() => {
+      for (let n = 0; n < 3; n++) window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', ctrlKey: true, cancelable: true }))
+    })()`)
+    await waitFor('four tabs', () => evaluate(main, 'document.querySelectorAll(".tabstrip [role=tab]").length === 4'))
+    await evaluate(main, `(() => {
+      window.__testTabDrop = (from, to, edge) => {
+        const tabs = [...document.querySelectorAll('.tabstrip [role=tab]')]
+        const source = tabs[from]
+        const target = to === 'outside' ? document.querySelector('.tab-detach') : tabs[to]
+        const box = target.getBoundingClientRect()
+        const transfer = new DataTransfer()
+        const clientX = box.left + box.width * (edge === 'left' ? .05 : edge === 'right' ? .95 : .5)
+        const clientY = box.top + box.height * (edge === 'top' ? .05 : edge === 'bottom' ? .95 : .5)
+        source.dispatchEvent(new DragEvent('dragstart', { dataTransfer: transfer, bubbles: true, cancelable: true }))
+        target.dispatchEvent(new DragEvent('dragover', { dataTransfer: transfer, clientX, clientY, bubbles: true, cancelable: true }))
+        target.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, clientX, clientY, bubbles: true, cancelable: true }))
+        source.dispatchEvent(new DragEvent('dragend', { dataTransfer: transfer, bubbles: true }))
+      }
+      __testTabDrop(1, 0, 'right')
+    })()`)
+    await waitFor('two horizontal tab panes', () => evaluate(main, 'document.querySelectorAll(".tab-pane").length === 2 && !!document.querySelector(".tab-division[data-axis=horizontal]")'))
+    await evaluate(main, "__testTabDrop(2, 1, 'right')")
+    await waitFor('three horizontal tab panes', () => evaluate(main, 'document.querySelectorAll(".tab-pane").length === 3'))
+    await evaluate(main, "__testTabDrop(3, 2, 'right')")
+    assert.equal(await evaluate(main, 'document.querySelectorAll(".tab-pane").length'), 3)
+    await evaluate(main, "__testTabDrop(3, 2, 'bottom')")
+    await waitFor('nested vertical split', () => evaluate(main, 'document.querySelectorAll(".tab-pane").length === 4 && !!document.querySelector(".tab-division[data-axis=vertical]")'))
+    await evaluate(main, `document.querySelector('.tab-divider').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true, cancelable: true }))`)
+    await waitFor('resized divider', () => evaluate(main, 'document.querySelector(".tab-divider").getAttribute("aria-valuenow") === "60"'))
+    await evaluate(main, "__testTabDrop(3, 'outside')")
+    await waitFor('detached tab returns to a single pane', () => evaluate(main, 'document.querySelectorAll(".tab-pane").length === 1'))
+    await evaluate(main, `(() => {
+      for (let n = 0; n < 3; n++) window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, cancelable: true }))
+      __desk.openView('@desktop')
+      delete window.__testTabDrop
+    })()`)
+    console.log('Keybinds, directional tab drops, maximum split width, resizing and separation passed.')
     // Exercise the packaged renderer's microphone policy with a generated device.
     // This also catches mismatches between Electron's check and request callbacks.
     const voiceBytes = await evaluate(main, `(async()=>{
@@ -295,21 +334,17 @@ if (!process.versions.electron) {
     await evaluate(main, `document.querySelector('.blocks-tail').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`)
     const blockBrowser = '[role="dialog"][aria-label="Insert a block"]'
     const blockSearch = blockBrowser + ' input[type="search"]'
-    const blockNames = `[...document.querySelectorAll(${JSON.stringify(blockBrowser + ' .type-card strong')})].map(label => label.textContent)`
     await waitFor('block picker search', () => evaluate(main, `(() => {
       const search = document.querySelector(${JSON.stringify(blockSearch)})
       return !!search && document.activeElement === search
     })()`))
-    await waitFor('essential blocks and panels are separate from custom panels', () => evaluate(main, `(() => {
+    await waitFor('block picker contains only blocks and no panel controls', () => evaluate(main, `(() => {
       const picker = document.querySelector(${JSON.stringify(blockBrowser)})
       return !!picker?.querySelector('.creation-group[aria-label="Essential blocks"]') &&
-        !!picker.querySelector('.creation-group[aria-label="Essential panels"]') &&
-        picker.querySelector('.catalog-secondary-heading')?.textContent === 'Custom panels'
+        !picker.querySelector('.creation-group[aria-label="Essential panels"], .catalog-secondary-heading, .catalog-pin, .catalog-tag-filters')
     })()`))
     await setInput(main, blockSearch, 'database')
-    await waitFor('new and existing databases in the block catalog', () => evaluate(main, `(${blockNames}).includes('Database') && (${blockNames}).includes('Existing database')`))
-    await setInput(main, blockSearch, 'game asset register')
-    await waitFor('unmatched search shows the empty state', () => evaluate(main, `document.querySelector(${JSON.stringify(blockBrowser + ' .catalog-empty')})?.innerText.includes('No matching blocks')`))
+    await waitFor('database search in block picker shows the empty state', () => evaluate(main, `document.querySelector(${JSON.stringify(blockBrowser + ' .catalog-empty')})?.innerText.includes('No matching blocks')`))
     await evaluate(main, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`)
     await evaluate(main, `document.querySelector('.blocks-tail').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`)
     await evaluate(main, `[...document.querySelectorAll('[role="menuitem"]')].find(button => button.querySelector('.menu-label')?.textContent === 'Insert a panel').click()`)
@@ -319,7 +354,16 @@ if (!process.versions.electron) {
       return !!picker?.querySelector('.creation-group[aria-label="Essential panels"]') &&
         !picker.querySelector('.creation-group[aria-label="Essential blocks"]')
     })()`))
-    await setInput(main, panelBrowser + ' input[type="search"]', 'Meeting brief')
+    const panelSearch = panelBrowser + ' input[type="search"]'
+    await setInput(main, panelSearch, 'database')
+    await waitFor('new and existing databases in the panel picker', () => evaluate(main, `(() => {
+      const names = [...document.querySelectorAll(${JSON.stringify(panelBrowser + ' .type-card strong')})].map(label => label.textContent)
+      return names.includes('Database') && names.includes('Existing database')
+    })()`))
+    await evaluate(main, 'document.querySelector(\'button[aria-label="Pin Database"]\').click()')
+    await waitFor('database pin can be removed', () => evaluate(main, '!!document.querySelector(\'button[aria-label="Unpin Database"][aria-pressed="true"]\')'))
+    await evaluate(main, 'document.querySelector(\'button[aria-label="Unpin Database"]\').click()')
+    await setInput(main, panelSearch, 'Meeting brief')
     await waitFor('workflow found by template name', () => evaluate(main, `[...document.querySelectorAll(${JSON.stringify(panelBrowser + ' .type-card strong')})].some(label => label.textContent === 'Workflow templates')`))
     await evaluate(main, `[...document.querySelectorAll(${JSON.stringify(panelBrowser + ' .type-card')})].find(button => button.querySelector('strong')?.textContent === 'Workflow templates').click()`)
     await waitFor('meeting brief inserted with its settings closed', () => evaluate(main, `
@@ -328,6 +372,9 @@ if (!process.versions.electron) {
     await evaluate(main, `document.querySelector('.wt-custom-tracker button[aria-label="Panel options"]').click()`)
     await evaluate(main, `[...document.querySelectorAll('button')].find(button => button.innerText.trim() === 'Panel settings').click()`)
     await waitFor('workflow fields in Panel settings', () => evaluate(main, `!!document.querySelector('.inline-panel-settings .workflow-settings')`))
+    await evaluate(main, `[...document.querySelectorAll('.inline-panel-settings [role=tab]')].find(tab => tab.textContent === 'Layout').click()`)
+    await waitFor('shared layout controls for inline panels', () => evaluate(main, `!!document.querySelector('.inline-panel-settings .panel-content-layout input[aria-label="Content scale"]')`))
+    await evaluate(main, `[...document.querySelectorAll('.inline-panel-settings [role=tab]')].find(tab => tab.textContent === 'Content').click()`)
     await evaluate(main, `[...document.querySelectorAll('.workflow-settings button')].find(button => button.innerText.trim() === 'Add field').click()`)
     await setInput(main, '.workflow-settings input[aria-label="Label for field 5"]', 'Facilitator')
     await evaluate(main, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
@@ -422,8 +469,7 @@ if (!process.versions.electron) {
     assert.equal(await evaluate(main, '__desk.getData().pages["native-linked-planner"].blocks.length'), beforeBlocks)
     await blockKey({ altKey: true })
     await evaluate(main, '[...document.querySelectorAll(\'[aria-label="Insert a block"] .type-card\')].find(b => b.querySelector("strong")?.textContent === "Heading").click()')
-    await evaluate(main, 'document.querySelector(\'[aria-label="Pin Heading 2"]\').click()')
-    assert.equal(await evaluate(main, '__desk.getData().settings.blockPins.includes("h2")'), true)
+    assert.equal(await evaluate(main, '!!document.querySelector(\'[aria-label="Insert a block"] .catalog-pin\')'), false)
     await evaluate(main, '[...document.querySelectorAll(\'[aria-label="Insert a block"] .type-card\')].find(b => b.querySelector("strong")?.textContent === "Heading 2").click()')
     assert.equal(await evaluate(main, `(() => {
       const blocks = __desk.getData().pages['native-linked-planner'].blocks
@@ -431,7 +477,7 @@ if (!process.versions.electron) {
     })()`), 'h2')
     await evaluate(main, '__desk.undo()')
     assert.equal(await evaluate(main, '__desk.getData().pages["native-linked-planner"].blocks.length'), beforeBlocks)
-    console.log('To-do keyboard controls, pinned block browsing, cancellation and single-step undo passed.')
+    console.log('To-do keyboard controls, block variants, cancellation and single-step undo passed.')
 
     await evaluate(main, '__desk.openView("@desktop")')
     await waitFor('desktop workspace creation', () => evaluate(main, '!!document.querySelector(\'button[aria-label="New desktop workspace"]\')'))
@@ -502,6 +548,44 @@ if (!process.versions.electron) {
     await setSelect(main, '[aria-label="Desktop mode"]', 'view')
     await waitFor('Windows grid removed when off', () => desktopGrids().length === 0)
     console.log('Windows grid follows monitors, its origin and Edit / View visibility.')
+
+    const originalSpace = await evaluate(main, '__desk.getData().desktop.active')
+    await evaluate(main, '__desk.addSpace("Stack QA"); __desk.openView("@desktop")')
+    await setSelect(main, '[aria-label="Desktop mode"]', 'edit')
+    const [anchor, moving] = await evaluate(main, `(async () => {
+      const display = (await __desk.api.displays()).find(d => d.primary).workArea
+      const setup = { w: 160, h: 100, y: display.y + 90 }
+      return [
+        await __desk.addDesktopWidget('text', { ...setup, title: 'Stack anchor', x: display.x + 80, config: { text: 'Anchor' } }),
+        await __desk.addDesktopWidget('text', { ...setup, title: 'Stack member', x: display.x + 320, config: { text: 'Member' } })
+      ]
+    })()`)
+    await waitFor('both stack panels on map', () => evaluate(main, 'document.querySelectorAll(".map-widget").length === 2'))
+    await evaluate(main, `(() => {
+      const source = document.querySelector('.map-widget[aria-label="Stack member"]')
+      const target = document.querySelector('.map-widget[aria-label="Stack anchor"]')
+      const event = (type, element) => {
+        const box = element.getBoundingClientRect()
+        source.dispatchEvent(new PointerEvent(type, { button: 0, pointerId: 42, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2, bubbles: true, cancelable: true }))
+      }
+      event('pointerdown', source); event('pointermove', target); event('pointerup', target)
+    })()`)
+    const isStacked = `(() => {
+      const [a, b] = [${JSON.stringify(anchor)}, ${JSON.stringify(moving)}].map(id => __desk.getData().desktop.widgets.find(w => w.id === id))
+      return a.config.stackId && a.config.stackId === b.config.stackId && a.x === b.x && a.y === b.y
+    })()`
+    await waitFor('drop stacks two panels', () => evaluate(main, isStacked))
+    await evaluate(main, `__desk.act(d => {
+      for (const w of d.desktop.widgets) if (w.id === ${JSON.stringify(anchor)} || w.id === ${JSON.stringify(moving)}) w.x = -30000
+    })`)
+    await evaluate(main, `[...document.querySelectorAll('.page-desktop .page-header button')].find(b => b.textContent === 'Reset position').click()`)
+    await waitFor('reset brings the stack onscreen as a unit', () => evaluate(main, `(async () => {
+      const panel = __desk.getData().desktop.widgets.find(w => w.id === ${JSON.stringify(anchor)})
+      const area = (await __desk.api.displays()).find(d => d.primary).workArea
+      return ${isStacked} && panel.x >= area.x && panel.x + panel.w <= area.x + area.width && panel.y >= area.y
+    })()`))
+    await evaluate(main, '__desk.switchSpace(' + JSON.stringify(originalSpace) + ')')
+    console.log('Dragging panels into stacks and resetting stack position passed.')
 
     await evaluate(main,'__desk.api.save(__desk.getData())')
   }

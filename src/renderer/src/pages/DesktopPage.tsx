@@ -12,7 +12,7 @@ import { scheduledSwitch, switchRules, WEEKDAYS } from '../lib/workspaceSchedule
 import type { WorkspaceSwitchRule } from '../types'
 import { groupPanelChoices, panelFamily } from '../../../shared/panel-families'
 import { joinedPanelEdges } from '../../../shared/panel-joins'
-import { combineDesktopPanels, desktopJoinStyle, desktopPanelMinimum, samePanelStack, showStackPanel, stackDesktopPanels, stackMembers, syncStackPosition, unstackDesktopPanel, visibleDesktopPanels } from '../lib/desktop'
+import { combineDesktopPanels, desktopJoinStyle, desktopPanelMinimum, moveStackPanel, resetDesktopPanelPosition, samePanelStack, setStackControls, showStackPanel, stackDesktopPanels, stackMembers, syncStackPosition, unstackDesktopPanel, visibleDesktopPanels } from '../lib/desktop'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { NewWorkspace } from '../components/NewWorkspace'
 import { act, getData, useData } from '../store'
@@ -22,6 +22,7 @@ import { activePanels, panelInWorkspace, addDesktopWidget, desktopPanelName, pan
 import { currentAppWorkspace, desktopSpaceName, desktopSpaces } from '../lib/workspaces'
 import { fullStyle, surfaceMaterial, widgetClass, widgetVars } from '../lib/widgetStyle'
 import { WidgetBody, WIDGETS, widgetDef, widgetTitle } from '../components/Widgets'
+import { PanelBody } from '../components/PanelBody'
 import { DeskLookPicker, StyleFields, TitleField, WidgetConfigFields, Field } from '../components/WidgetConfig'
 import { Button, MenuButton, Modal, PreferenceGroup, Segmented, SourceSelect, Toggle } from '../components/ui'
 import { gridAppearance, gridInterval, gridMode, gridOrigin, gridPattern, snapPanel, type GridAppearance, type GridOrigin } from '../../../shared/desktop-grid'
@@ -94,6 +95,8 @@ function ScreenMap({ widgets, displays, selected, onSelect, readOnly, movingGrid
   const origin = gridOrigin(data.desktop.gridOrigin)
   const gridSize = gridInterval(data.desktop.grid, 6 / k)
   const drawGrid = !readOnly && movingGrid
+  const map = useRef<HTMLDivElement>(null)
+  const [stackTarget, setStackTarget] = useState<string | null>(null)
   const px = (r: Rect): React.CSSProperties => ({ left: (r.x - box.x) * k, top: (r.y - box.y) * k, width: r.width * k, height: r.height * k })
   const snapAt = (rect: Rect, step: number, panel: DeskWidget, mode: 'move' | 'resize') => {
     const area = mapWorkArea(rect, displays, box)
@@ -114,6 +117,7 @@ function ScreenMap({ widgets, displays, selected, onSelect, readOnly, movingGrid
     const sy = e.clientY
     const mates=widgets.filter(panel=>panel.id===w.id || (w.group && panel.group===w.group && !panel.hidden))
     const el = e.currentTarget as HTMLElement
+    let dropOn: string | null = null
     try { el.setPointerCapture(e.pointerId) } catch { /* A pointer can already be released. */ }
     const move = (ev: PointerEvent): void => {
       if (ev.pointerId !== e.pointerId || !useDesk.getState().editing) return
@@ -121,6 +125,20 @@ function ScreenMap({ widgets, displays, selected, onSelect, readOnly, movingGrid
       const dx = Math.round((ev.clientX - sx) / k)
       const dy = Math.round((ev.clientY - sy) / k)
       if (mode==='move') {
+        const bounds = map.current?.getBoundingClientRect()
+        const target = bounds && !ev.altKey && !movingGrid && w.w > 0 && w.h > 0 && Math.hypot(ev.clientX - sx, ev.clientY - sy) > 8
+          ? visibleDesktopPanels(widgets).find(candidate => {
+            if (candidate.w <= 0 || candidate.h <= 0 || candidate.space !== w.space || samePanelStack(candidate, w) || mates.some(mate => mate.id === candidate.id)) return false
+            const x = (ev.clientX - bounds.left) / k + box.x
+            const y = (ev.clientY - bounds.top) / k + box.y
+            const insetX = candidate.w * 0.22
+            const insetY = candidate.h * 0.22
+            return x > candidate.x + insetX && x < candidate.x + candidate.w - insetX &&
+              y > candidate.y + insetY && y < candidate.y + candidate.h - insetY
+          })
+          : undefined
+        dropOn = target?.id ?? null
+        setStackTarget(dropOn)
         const p = snapAt({ ...start, x: start.x + dx, y: start.y + dy }, step, w, mode)
         act(d=>{for (const panel of d.desktop.widgets) {
           const origin=mates.find(item=>item.id===panel.id)
@@ -133,11 +151,16 @@ function ScreenMap({ widgets, displays, selected, onSelect, readOnly, movingGrid
         x.x = start.x; x.y = start.y; x.w = Math.max(minWidth, size.right - start.x); x.h = Math.max(minHeight, size.bottom - start.y)
       }, 'deskmap:' + w.id)
     }
-    const up = (): void => {
+    const up = (event: PointerEvent): void => {
       el.removeEventListener('pointermove', move)
       el.removeEventListener('pointerup', up)
       el.removeEventListener('pointercancel', up)
       el.removeEventListener('lostpointercapture', up)
+      setStackTarget(null)
+      if (event.type === 'pointerup' && !event.altKey && dropOn) {
+        stackDesktopPanels(dropOn, w.id)
+        onSelect(dropOn)
+      }
     }
     el.addEventListener('pointermove', move)
     el.addEventListener('pointerup', up)
@@ -174,7 +197,7 @@ function ScreenMap({ widgets, displays, selected, onSelect, readOnly, movingGrid
 
   return (
     <div className="screen-map" ref={ref}>
-      <div className="screen-map-inner" style={{ width: box.width * k, height: box.height * k }}>
+      <div className="screen-map-inner" ref={map} style={{ width: box.width * k, height: box.height * k }}>
         {displays.map((d, i) => (
           <div key={d.id} className={`screen-tile ${d.primary ? 'primary' : ''}`} style={px(d.bounds)}>
             <span className="screen-label">{i + 1}{d.primary ? ' · Main' : ''}</span>
@@ -187,10 +210,14 @@ function ScreenMap({ widgets, displays, selected, onSelect, readOnly, movingGrid
         ))}
         {visibleDesktopPanels(widgets).map((w) => {
           const r = rectOf(w, displays)
+          const count = stackMembers(w, widgets).length
           return (
             <div key={w.id} className={`map-widget ${selected === w.id ? 'active' : ''} ${w.hidden ? 'hidden' : ''}`}
-              style={{...px(r),...desktopJoinStyle(joinedPanelEdges(w,widgets),6)}} role={readOnly?undefined:'button'} tabIndex={readOnly?undefined:0} aria-label={desktopPanelName(w,data)} onKeyDown={e=>keyPanel(e,w)} onPointerDown={(e) => drag(e, w, 'move')} title={desktopPanelName(w,data)}>
+              style={{...px(r),...desktopJoinStyle(joinedPanelEdges(w,widgets),6)}} role={readOnly?undefined:'button'} tabIndex={readOnly?undefined:0} aria-label={desktopPanelName(w,data)} onKeyDown={e=>keyPanel(e,w)} onPointerDown={(e) => drag(e, w, 'move')} title={desktopPanelName(w,data)}
+              data-stack-target={stackTarget === w.id || undefined}>
               <Icon name={widgetDef(w.type).icon} size={Math.max(10, Math.min(18, r.height * k * 0.4))} />
+              {count > 1 && <span className="map-stack-count" aria-label={count + ' stacked panels'}>{count}</span>}
+              {stackTarget === w.id && <span className="map-stack-drop">Drop to stack</span>}
               {canArrange && selected === w.id && <span className="map-resize" onPointerDown={(e) => drag(e, w, 'resize')} />}
             </div>
           )
@@ -222,20 +249,31 @@ function ScreenMap({ widgets, displays, selected, onSelect, readOnly, movingGrid
 type Patch = (fn: (x: DeskWidget) => void, key?: string) => void
 
 /** The panel drawn inside the app, the same way it looks on the desktop. */
-function Preview({ w, st, patch, max = 300, dimensions }: { w: DeskWidget; st: WidgetStyle; patch: Patch; max?: number;dimensions?:{width:number;height:number} }): JSX.Element {
+function Preview({ w, st, patch, displays, max = 300, dimensions }: {
+  w: DeskWidget; st: WidgetStyle; patch: Patch; displays: DisplayInfo[]; max?: number; dimensions?: { width: number; height: number }
+}): JSX.Element {
   const d = useData((x) => x)
-  const displays = useDisplays()
+  const preview = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(max)
+  useEffect(() => {
+    const element = preview.current
+    if (!element) return
+    const observer = new ResizeObserver(([entry]) => { if (entry) setWidth(Math.max(1, entry.contentRect.width)) })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
   const r = dimensions || rectOf(w, displays)
-  const k = Math.min(1, max / r.width, 240 / r.height)
+  const k = Math.min(1, Math.min(width, max) / r.width, 240 / r.height)
   const link = w.config.deskLink as WidgetSource | undefined
   const title = link ? desktopPanelName(w,d) : widgetTitle(w,d)
-  const type = link ? linkedPanel(d,link)?.type ?? w.type : w.type
+  const source = link ? linkedPanel(d, link) : undefined
+  const type = source?.type ?? w.type
   return (
-    <div className="desk-preview">
+    <div className="desk-preview" ref={preview}>
       <div className="desk-preview-scale" style={{ width: r.width, height: r.height, transform: `scale(${k})`, marginBottom: (r.height * k) - r.height, marginRight: (r.width * k) - r.width }}>
         <div className={`dw preview wt-${type} ${widgetClass(st)}`} data-theme={st.theme === 'auto' ? undefined : st.theme} style={widgetVars(st)}>
           {st.header && title && <div className="dw-head" data-position={w.config.titlePosition} style={{ justifyContent: w.config.titleAlign === 'right' ? 'flex-end' : w.config.titleAlign === 'center' ? 'center' : undefined }}><span className="widget-title ellipsis">{title}</span></div>}
-          <div className="dw-body"><DesktopPanelContent w={w} patch={patch} /></div>
+          <PanelBody desktop config={source ? desktopPanelConfig(source, w) : w.config}><DesktopPanelContent w={w} patch={patch} /></PanelBody>
         </div>
       </div>
     </div>
@@ -318,25 +356,28 @@ function ContentFields({ w, patch }: { w: DeskWidget; patch: Patch }): JSX.Eleme
   const choices = useMemo(()=>hasLink ? namedPagePanels(data.pages,panel=>widgetTitle(panel,data)?.trim() || widgetDef(panel.type).name,data.connections):[],[data,hasLink])
   return <>
     {!link && <TitleField w={w} setTitle={(t) => patch((x) => { x.title = t }, 'dtitle:' + w.id)} />}
-    <Field label="Show on every desktop layout"><Toggle checked={!!w.config.pinnedEverywhere} onChange={v=>patch(x=>{x.config.pinnedEverywhere=v})}/></Field>
-    {!w.config.pinnedEverywhere && spaces.some(s => s.id !== w.space && !s.archived) && <Field label="Also show in">
-      <div className="row wrap gap-sm">{spaces.filter(s=>s.id!==w.space && !s.archived).map(s=><label key={s.id}>
-        <input type="checkbox" checked={panelInWorkspace(w,s.id)} onChange={e=>patch(x=>{
-          const ids: string[]=Array.isArray(x.config.visibleInSpaces)?x.config.visibleInSpaces:[]
-          x.config.visibleInSpaces=e.target.checked?[...new Set([...ids,s.id])]:ids.filter(id=>id!==s.id)
-        })}/> {desktopSpaceName(data.desktop, s)}
-      </label>)}</div>
-    </Field>}
-    {link ? <Field label="Page panel" sub={source ? owner?.view?.desktopPanelSources ? 'Saved on this desktop' : owner?.title : 'Page panel unavailable'}>
-      {!choosing && <div className="row wrap gap-sm">
-        <Button small onClick={() => setChoosing(true)}>Change page panel</Button>
-        {source && owner && !owner.deletedAt && !owner.view?.desktopPanelSources && <Button small kind="ghost" onClick={() => openPanelSource(link)}>Open in app</Button>}
-      </div>}
-      {choosing && <PagePanelChoices selected={link} options={choices} choose={choice => {
-        patch(widget => { widget.type = choice.type; widget.config.deskLink = choice.source; delete widget.config.presentation; delete widget.title })
-        setChoosing(false)
-      }} />}
-    </Field> : <WidgetConfigFields desktop section="content" w={w} set={(k, v) => patch((x) => { x.config[k] = v }, 'dcfg:' + w.id + k)} patch={(fn) => patch(fn as (x: DeskWidget) => void)} />}
+    <div className="form-grid">
+      <Field label="Show in every layout"><Toggle checked={!!w.config.pinnedEverywhere} onChange={v=>patch(x=>{x.config.pinnedEverywhere=v})}/></Field>
+      {!w.config.pinnedEverywhere && spaces.some(s => s.id !== w.space && !s.archived) && <Field label="Also show in">
+        <div className="row wrap gap-sm">{spaces.filter(s=>s.id!==w.space && !s.archived).map(s=><label key={s.id}>
+          <input type="checkbox" checked={panelInWorkspace(w,s.id)} onChange={e=>patch(x=>{
+            const ids: string[]=Array.isArray(x.config.visibleInSpaces)?x.config.visibleInSpaces:[]
+            x.config.visibleInSpaces=e.target.checked?[...new Set([...ids,s.id])]:ids.filter(id=>id!==s.id)
+          })}/> {desktopSpaceName(data.desktop, s)}
+        </label>)}</div>
+      </Field>}
+      {link && <Field label="Page panel" sub={source ? owner?.view?.desktopPanelSources ? 'Saved on this desktop' : owner?.title : 'Page panel unavailable'}>
+        {!choosing && <div className="row wrap gap-sm">
+          <Button small onClick={() => setChoosing(true)}>Change page panel</Button>
+          {source && owner && !owner.deletedAt && !owner.view?.desktopPanelSources && <Button small kind="ghost" onClick={() => openPanelSource(link)}>Open in app</Button>}
+        </div>}
+        {choosing && <PagePanelChoices selected={link} options={choices} choose={choice => {
+          patch(widget => { widget.type = choice.type; widget.config.deskLink = choice.source; delete widget.config.presentation; delete widget.title })
+          setChoosing(false)
+        }} />}
+      </Field>}
+    </div>
+    {!link && <WidgetConfigFields desktop section="content" w={w} set={(k, v) => patch((x) => { x.config[k] = v }, 'dcfg:' + w.id + k)} patch={(fn) => patch(fn as (x: DeskWidget) => void)} />}
   </>
 }
 
@@ -386,38 +427,37 @@ function LookFields({ w, patch, section = 'all' }: { w: DeskWidget; patch: Patch
     </>}
     {section !== 'style' && <>
     {!!w.config.presentation && <Button small kind="ghost" onClick={() => patch(x => { delete x.config.presentation })}>Use page layout settings</Button>}
-    <div className="desktop-layout-settings">
-      {section === 'all' && <strong>Layout</strong>}
-      <label className="panel-view-control">Spacing
+    <div className="form-grid">
+      <Field label="Panel spacing">
         <Segmented small value={st.padding<=6?'compact':st.padding>=20?'roomy':'balanced'} onChange={value=>set({padding:value==='compact'?5:value==='roomy'?20:12})}
           options={[{value:'compact',label:'Compact'},{value:'balanced',label:'Balanced'},{value:'roomy',label:'Roomy'}]}/>
-      </label>
-      <label className="row gap-xs small"><input type="checkbox" checked={st.header} onChange={e=>set({header:e.target.checked})}/>Show title</label>
+      </Field>
+      <Field label="Show title"><Toggle checked={st.header} onChange={header => set({ header })} /></Field>
       {st.header && <Field label="Title alignment"><Segmented small value={w.config.titleAlign ?? 'left'} onChange={alignment => patch(x => { x.config.titleAlign = alignment })} options={[{ value:'left',label:'Left' },{ value:'center',label:'Centre' },{ value:'right',label:'Right' }]} /></Field>}
       {st.header && <Field label="Title position"><Segmented small value={w.config.titlePosition === 'bottom' ? 'bottom' : 'top'} onChange={position => patch(x => { x.config.titlePosition = position })} options={[{ value:'top',label:'Top' },{ value:'bottom',label:'Bottom' }]} /></Field>}
       {panel.type === 'database' && <>
-        <label className="panel-view-control">Display
+        <Field label="Display">
           <Segmented small value={display.mode} onChange={mode => setDisplay({ mode })} options={[
             { value:'inline', label:'Always show' }, { value:'collapsed', label:'Start collapsed' }, { value:'on-click', label:'Open on click' }
           ]} />
-        </label>
-        {!!dbViews.length && <label className="panel-view-control">Database view
-          <select className="input input-sm" value={dbViews.some(view => view.id === display.viewId) ? display.viewId : ''} onChange={e => setDisplay({ viewId: e.target.value || undefined })}>
+        </Field>
+        {!!dbViews.length && <Field label="Database view">
+          <select className="input input-sm" aria-label="Database view" value={dbViews.some(view => view.id === display.viewId) ? display.viewId : ''} onChange={e => setDisplay({ viewId: e.target.value || undefined })}>
             <option value="">Use source view</option>
             {dbViews.map(view => <option key={view.id} value={view.id}>{view.name}</option>)}
           </select>
-        </label>}
-        <label className="row gap-xs small"><input type="checkbox" checked={display.compact} onChange={e => setDisplay({ compact: e.target.checked })} />Compact rows</label>
-        <label className="row gap-xs small"><input type="checkbox" checked={!display.hideToolbar} onChange={e => setDisplay({ hideToolbar: !e.target.checked })} />Show database toolbar</label>
+        </Field>}
+        <Field label="Compact rows"><Toggle checked={display.compact} onChange={compact => setDisplay({ compact })} /></Field>
+        <Field label="Show database toolbar"><Toggle checked={!display.hideToolbar} onChange={shown => setDisplay({ hideToolbar: !shown })} /></Field>
       </>}
       {(panel.type==='brightness'||panel.type==='volume') && <Field label="Footprint"><div className="row wrap gap-xs">
         {brightnessSizes.map(size=><Button small key={size.name} onClick={()=>patch(item=>{item.w=size.width;item.h=size.height})}>{size.name}</Button>)}
       </div></Field>}
-      {(!link || (source && source.type !== 'mood-board')) &&
+    </div>
+      {(!link || source) &&
         <WidgetConfigFields desktop section="layout" w={panel} set={(key,value)=>edit(c=>{c[key]=value})}
           patch={recipe=>edit(c=>{const draft={...panel,config:c};recipe(draft);if(draft.config!==c)Object.assign(c,draft.config)})}/>}
       {link && source?.type==='mood-board' && <Button small kind="ghost" onClick={()=>openPanelSource(link)}>Open board layout</Button>}
-    </div>
     </>}
   </>
 }
@@ -633,13 +673,18 @@ function PlaceFields({ w, displays }: { w: DeskWidget; displays: DisplayInfo[] }
       }}>Move saved button to its own panel</Button>}
       <WorkspaceDestination w={w} displays={displays}/>
       <Field label="Click-through" sub="Clicks go to what's behind"><Toggle checked={!!w.config.clickThrough} onChange={(v) => set('clickThrough', v)} /></Field>
+      <Field label="Reset"><Button small icon="refresh" onClick={() => void resetDesktopPanelPosition(w.id)}>Reset position</Button></Field>
       <Field label="Position">
-        <span className="muted small">X</span><input className="input input-sm w-80" type="number" value={Math.round(r.x)} onChange={(e) => num('x', Number(e.target.value) || 0)} />
-        <span className="muted small">Y</span><input className="input input-sm w-80" type="number" value={Math.round(r.y)} onChange={(e) => num('y', Number(e.target.value) || 0)} />
+        <div className="panel-number-pair">
+          <label>X<input className="input input-sm" type="number" value={Math.round(r.x)} onChange={(e) => num('x', Number(e.target.value) || 0)} /></label>
+          <label>Y<input className="input input-sm" type="number" value={Math.round(r.y)} onChange={(e) => num('y', Number(e.target.value) || 0)} /></label>
+        </div>
       </Field>
       <Field label="Size">
-        <span className="muted small">W</span><input className="input input-sm w-80" type="number" value={Math.round(r.width)} onChange={(e) => num('w', Number(e.target.value) || 0)} />
-        <span className="muted small">H</span><input className="input input-sm w-80" type="number" value={Math.round(r.height)} onChange={(e) => num('h', Number(e.target.value) || 0)} />
+        <div className="panel-number-pair">
+          <label>Width<input className="input input-sm" type="number" min={minWidth} value={Math.round(r.width)} onChange={(e) => num('w', Number(e.target.value) || 0)} /></label>
+          <label>Height<input className="input input-sm" type="number" min={minHeight} value={Math.round(r.height)} onChange={(e) => num('h', Number(e.target.value) || 0)} /></label>
+        </div>
       </Field>
       {displays.length > 0 && (
         <Field label="Screen">
@@ -663,7 +708,7 @@ function PlaceFields({ w, displays }: { w: DeskWidget; displays: DisplayInfo[] }
 
 /** Settings of one panel, opened right under its row. */
 function Inspector({ w, displays, editing }: { w: DeskWidget; displays: DisplayInfo[]; editing: boolean }): JSX.Element {
-  const [tab, setTab] = useState<'content' | 'layout' | 'style' | 'place'>('content')
+  const [tab, setTab] = useState<'content' | 'layout' | 'style' | 'place' | 'stack'>('content')
   const [size,setSize]=useState<'actual'|'compact'|'wide'>('actual')
   const base = useData((d) => d.desktop.style)
   const look = useData((d) => d.settings.look)
@@ -671,13 +716,14 @@ function Inspector({ w, displays, editing }: { w: DeskWidget; displays: DisplayI
   return (
     <div className="desk-inspector">
       <div className="desk-inspector-preview">
-        <LayoutViewContext.Provider value={!editing}><Preview w={w} st={fullStyle(base, w.style, surfaceMaterial(look, true))} patch={patch}
+        <div className="panel-preview-heading"><strong>Preview</strong>
+          <Segmented small value={size} onChange={setSize}
+            options={[{value:'actual',label:'Current'},{value:'compact',label:'Compact'},{value:'wide',label:'Wide'}]}/></div>
+        <LayoutViewContext.Provider value={!editing}><Preview w={w} st={fullStyle(base, w.style, surfaceMaterial(look, true))} patch={patch} displays={displays}
           dimensions={size==='compact'?{width:176,height:128}:size==='wide'?{width:320,height:160}:undefined}/></LayoutViewContext.Provider>
-        <div className="row gap-sm wrap pad"><span className="small muted">Preview size</span><Segmented small value={size} onChange={setSize}
-          options={[{value:'actual',label:'Current'},{value:'compact',label:'Compact'},{value:'wide',label:'Wide'}]}/></div>
       </div>
       {editing && <div className="desk-inspector-fields">
-        <Segmented small value={tab} onChange={setTab} options={[{ value: 'content', label: 'Content' }, { value: 'layout', label: 'Layout' }, { value: 'style', label: 'Appearance' }, { value: 'place', label: 'Position' }]} />
+        <Segmented small className="panel-settings-tabs" value={tab} onChange={setTab} options={[{ value: 'content', label: 'Content' }, { value: 'layout', label: 'Layout' }, { value: 'style', label: 'Appearance' }, { value: 'place', label: 'Position' }, { value: 'stack', label: 'Stack' }]} />
         {tab === 'content' && <ContentFields w={w} patch={patch} />}
         {tab === 'layout' && <LookFields w={w} patch={patch} section="layout" />}
         {tab === 'style' && <>
@@ -686,7 +732,8 @@ function Inspector({ w, displays, editing }: { w: DeskWidget; displays: DisplayI
             <Button small kind="ghost" icon="layers" onClick={() => act((d) => { d.desktop.style = { ...d.desktop.style, ...w.style } })}>Use this look for every panel</Button>
           </div>
         </>}
-        {tab === 'place' && <><PlaceFields w={w} displays={displays} /><StackSettings panel={w} /></>}
+        {tab === 'place' && <PlaceFields w={w} displays={displays} />}
+        {tab === 'stack' && <StackSettings panel={w} />}
       </div>}
     </div>
   )
@@ -696,17 +743,30 @@ function StackSettings({ panel }: { panel: DeskWidget }): JSX.Element {
   const data = useData(d => d)
   const members = stackMembers(panel, data.desktop.widgets)
   const others = activePanels(data.desktop).filter(w => w.id !== panel.id && w.space === panel.space && w.w > 0 && !samePanelStack(w, panel))
-  return <section className="desktop-layout-settings">
-    <strong>Panel stack</strong>
+  return <section className="panel-stack-settings">
+    <h3>Panel stack</h3>
     {members.length > 1 && <>
-      <div className="row wrap gap-xs">{members.map(member => <Button small key={member.id} disabled={member.hidden} onClick={() => showStackPanel(member.id)}>{desktopPanelName(member, data)}</Button>)}</div>
-      <Button small kind="ghost" onClick={() => unstackDesktopPanel(panel.id)}>Remove from stack</Button>
+      <div className="stack-members">{members.map((member, index) => {
+        const name = desktopPanelName(member, data)
+        return <div className="stack-member" key={member.id}>
+          <button className="stack-member-name" type="button" title="Show this panel" disabled={member.hidden}
+            aria-current={member.config.stackFront ? 'true' : undefined} onClick={() => showStackPanel(member.id)}>
+            <Icon name={member.config.stackFront ? 'eye' : widgetDef(member.type).icon} size={15} /><span className="ellipsis">{name}</span>
+          </button>
+          <button type="button" className="icon-btn" aria-label={`Move ${name} earlier`} disabled={index === 0} onClick={() => moveStackPanel(member.id, -1)}><Icon name="chevron-up" size={14} /></button>
+          <button type="button" className="icon-btn" aria-label={`Move ${name} later`} disabled={index === members.length - 1} onClick={() => moveStackPanel(member.id, 1)}><Icon name="chevron-down" size={14} /></button>
+          <button type="button" className="icon-btn" aria-label={`Remove ${name} from stack`} onClick={() => unstackDesktopPanel(member.id)}><Icon name="x" size={14} /></button>
+        </div>
+      })}</div>
+      <div className="form-grid">
+        <Field label="Switcher position"><Segmented small value={panel.config.stackControls ?? 'right'}
+          options={['left', 'right', 'top', 'bottom'].map(value => ({ value, label: value[0].toUpperCase() + value.slice(1) }))}
+          onChange={value => setStackControls(panel.id, 'stackControls', value)} /></Field>
+        <Field label="Scroll over switcher to cycle"><Toggle checked={!!panel.config.stackWheel} onChange={value => setStackControls(panel.id, 'stackWheel', value)} /></Field>
+      </div>
     </>}
-    {panel.w > 0 && !!others.length && <Field label="Stack with"><select className="input input-sm" value="" onChange={e => { if (e.target.value) stackDesktopPanels(panel.id, e.target.value) }}>
-      <option value="">Select a panel</option>
-      {others.map(w => <option key={w.id} value={w.id}>{desktopPanelName(w, data)}</option>)}
-    </select></Field>}
-    <span className="muted small">Stacked panels share a spot. Scroll over the dots on the desktop to switch between them.</span>
+    {panel.w > 0 && !!others.length && <SourceSelect label="Add panel to stack" value="" placeholder="Add panel to stack"
+      options={others.map(w => ({ value: w.id, label: desktopPanelName(w, data) }))} onChange={id => stackDesktopPanels(panel.id, id)} />}
   </section>
 }
 
@@ -845,7 +905,7 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
         </div>
         <div className="add-panel-setup">
           {!showDraft ? <p className="muted small">Choose a panel to preview it.</p> : <>
-          <Preview w={draft} st={fullStyle(base, draft.style, surfaceMaterial(look, true))} patch={patch} max={320} />
+          <Preview w={draft} st={fullStyle(base, draft.style, surfaceMaterial(look, true))} patch={patch} displays={displays} max={320} />
           <div className="row between gap-sm">
             <span className="strong">{selectedSource?.name || def.name}</span>
             <Segmented small value={tab} onChange={setTab} options={[{ value: 'content', label: 'Content' }, { value: 'style', label: 'Style' }]} />
@@ -905,6 +965,8 @@ export function DesktopPage(): JSX.Element {
       <div className="page-header row between">
         <h1 className="page-title static">Desktop</h1>
         <div className="row wrap gap-sm">
+          {activePanel && <Button small kind="ghost" icon="refresh" title={`Reset position of ${desktopPanelName(activePanel)}`}
+            onClick={() => void resetDesktopPanelPosition(activePanel.id)}>Reset position</Button>}
           <Button small kind="ghost" icon={customizing ? 'left' : 'settings'} onClick={() => useDesk.setState({ customizing: !customizing })}>{customizing ? 'Back to desktop' : 'Customize'}</Button>
           <ModeSwitch scope="Desktop" editing={editing} onChange={setDeskEditing} />
         </div>
@@ -962,7 +1024,8 @@ export function DesktopPage(): JSX.Element {
             <Button small kind="ghost" onClick={() => setGridOrigin({ x: 0, y: 0 })}>Reset origin</Button>
           </div>
         </details>
-        <small className="muted">{movingGrid ? 'Drag the monitor map or use arrow keys to move the grid on every screen.' : 'On the monitor map, use arrow keys to move a focused panel. Hold Shift to resize or Alt for smaller steps.'}</small>
+        <small className="muted">{movingGrid ? 'Drag the monitor map or use arrow keys to move the grid on every screen.'
+          : 'Drag a panel onto another to stack them. Hold Alt to move without stacking. Use the arrow keys to move a focused panel or Shift and arrows to resize.'}</small>
       </>}
       <ScreenMap widgets={panels} displays={displays} selected={selected} canArrange={editing} movingGrid={editing && movingGrid} onSelect={(id) => useDesk.setState({ selected: id })} />
       <div className="desk-list">

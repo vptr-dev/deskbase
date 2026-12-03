@@ -51,6 +51,7 @@ import { CalculatorWidget, NetworkWidget, RecentWidget } from './PanelKit3'
 import { ActivityWidget, DbChartWidget, DeadlinesWidget } from './PanelKit4'
 import { ListPanel, EventsWidget, FeedWidget, GitHubWidget, MailWidget, MediaWidget, TodoistWidget } from './PanelKit5'
 import { eventsByDay, useCalendarEvents } from '../lib/connections'
+import { openPageTab } from '../lib/tabs'
 
 /** Partial widget used by both dashboards and desktop widgets. */
 export type AnyWidget = Pick<Widget, 'id' | 'type' | 'config' | 'title'>
@@ -292,17 +293,17 @@ function TasksWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   }, [tasks, pages, cfg.filter, listId, saved, showCompleted, t])
   // Rows of databases with a date and a checkbox or status count as tasks too.
   const rows = useMemo(() => {
-    if (listId || cfg.filter === 'recurring' || saved?.filter === 'recurring') return []
+    if (cfg.databaseTasks === false || listId || cfg.filter === 'recurring' || saved?.filter === 'recurring') return []
     const f = cfg.filter ?? 'today'
     return datedRows(pages).filter((r) => r.doable && (f === 'overdue' ? !r.done && r.due < t
       : f === 'upcoming' ? !r.done && r.due > t && r.due <= addDays(t, 7)
       : f === 'all' ? !r.done
       : r.due === t || (!r.done && r.due < t))).sort((a, b) => Number(a.done) - Number(b.done) || a.due.localeCompare(b.due))
-  }, [pages, cfg.filter, listId, saved, t])
+  }, [pages, cfg.databaseTasks, cfg.filter, listId, saved, t])
   const listPage = listId || Object.values(pages).find((p) => !p.deletedAt && p.type === 'tasks')?.id
   if (missingSource) return <Missing text="Task planner unavailable." />
   return (
-    <div className="w-tasks" data-hide-fields={(saved?.hiddenFields ?? []).join(' ')}>
+    <div className="w-tasks" data-quick-add={cfg.quickAddPosition} data-hide-fields={(saved?.hiddenFields ?? []).join(' ')}>
       {cfg.quickAdd !== false && <QuickAdd schedulePicker submitButton pageId={listPage ?? ''} resolvePage={() => ensureTaskPlanner(listPage)}
         defaults={taskQuickAddDefaults(saved?.filter ?? cfg.filter ?? 'today', saved?.tag)} placeholder="Add a task" />}
       <div className="w-scroll">
@@ -318,11 +319,13 @@ function TasksWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   )
 }
 
-function HabitsWidget({id}:{id?:string}): JSX.Element {
+function HabitsWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const habits = useData((d) => d.habits)
   const pages = useData((d) => d.pages)
   const t = today()
-  const list = Object.values(habits).filter((h) => (!id || h.pageId===id) && !h.archived && pages[h.pageId] && !pages[h.pageId].deletedAt && habitDueToday(h, t))
+  const list = Object.values(habits).filter(h => (!cfg.pageId || h.pageId === cfg.pageId) && !h.archived &&
+    pages[h.pageId] && !pages[h.pageId].deletedAt && (cfg.habitsDue !== 'all' ? habitDueToday(h, t) : true) &&
+    (cfg.hideLogged !== true || !(h.log[t] > 0)))
   return (
     <div className="w-scroll">
       {!list.length && <Missing text="No habits for today." />}
@@ -334,12 +337,13 @@ function HabitsWidget({id}:{id?:string}): JSX.Element {
             <button data-item-action={done ? 'Undo today\'s log' : 'Log habit'} className={`habit-cell ${done ? 'done' : ''} ${h.kind === 'bad' && v ? 'slip' : ''}`} style={{ ['--c' as any]: h.color }} onClick={() => logHabit(h.id, t, h.kind === 'good' && done ? -v : 1)}>
               {done ? <Icon name="check" size={14} stroke={3} /> : h.kind === 'bad' && v ? <Icon name="x" size={14} stroke={3} /> : v ? <span className="small">{v}</span> : null}
             </button>
-            <Glyph value={h.icon} fallback="circle-check" size={14} color={h.color} />
+            {cfg.habitIcons !== false && <Glyph value={h.icon} fallback="circle-check" size={14} color={h.color} />}
             <span className="grow ellipsis">{h.name}</span>
+            {cfg.habitTargets && h.kind === 'good' && <span className="muted small">{v}/{habitDayTarget(h)}</span>}
           </div>
         )
       })}
-      <Button small kind="ghost" icon="repeat" onClick={()=>openView('@habits')}>Manage habits</Button>
+      {cfg.habitManage !== false && <Button small kind="ghost" icon="repeat" onClick={()=>openView('@habits')}>Manage habits</Button>}
     </div>
   )
 }
@@ -391,7 +395,11 @@ function ClockWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
 }
 
 function NoteWidget({ w, setConfig }: { w: AnyWidget; setConfig: SetConfig }): JSX.Element {
-  return <textarea data-widget-action="Write a note" className="w-note" placeholder="Write something…" value={w.config.text ?? ''} onChange={(e) => setConfig('text', e.target.value)} />
+  const c = w.config
+  return <textarea data-widget-action={c.noteReadOnly ? undefined : 'Write a note'} className="w-note" aria-label="Note"
+    placeholder={c.notePlaceholder || 'Write something…'} value={c.text ?? ''} wrap={c.noteWrap === false ? 'off' : 'soft'}
+    readOnly={!!c.noteReadOnly} style={{ fontFamily: c.noteMonospace ? 'var(--font-mono)' : undefined }}
+    onChange={e => setConfig('text', e.target.value)} />
 }
 
 function CountdownWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
@@ -448,16 +456,16 @@ function CountdownWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   )
 }
 
-function FocusWidget(): JSX.Element {
+function FocusWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const f = useFocus()
   return (
-    <div className="w-focus">
+    <div className="w-focus" data-controls-position={cfg.focusControlsPosition}>
       <div className="w-clock-time glass-text">{fmtClock(remainingSecs(f))}</div>
       <div className="row gap-sm">
         {f.running
           ? <button className="btn btn-default btn-sm" data-widget-action="Pause focus session" onClick={focusActions.pause}><Icon name="pause" size={14} /> Pause</button>
           : <button className="btn btn-primary btn-sm" data-widget-action="Start focus session" onClick={focusActions.start}><Icon name="play" size={14} /> Start</button>}
-        <span className="muted small">{f.mode === 'focus' ? 'Focus' : f.mode === 'stopwatch' ? 'Stopwatch' : 'Break'}</span>
+        {cfg.focusLabel !== false && <span className="muted small">{f.mode === 'focus' ? 'Focus' : f.mode === 'stopwatch' ? 'Stopwatch' : 'Break'}</span>}
       </div>
     </div>
   )
@@ -466,25 +474,32 @@ function FocusWidget(): JSX.Element {
 function QuickAddWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const pages = useData((d) => d.pages)
   const id = cfg.pageId && pages[cfg.pageId] && !pages[cfg.pageId].deletedAt ? cfg.pageId : Object.values(pages).find((p) => !p.deletedAt && p.type === 'tasks')?.id
-  return <QuickAdd schedulePicker submitButton pageId={id ?? ''} resolvePage={() => ensureTaskPlanner(id)} placeholder={id ? 'Add to ' + (pages[id].title || 'list') : 'Add a task'} />
+  return <QuickAdd schedulePicker={cfg.quickSchedule !== false} submitButton={cfg.quickSubmit !== false}
+    pageId={id ?? ''} resolvePage={() => ensureTaskPlanner(id)}
+    placeholder={cfg.quickPlaceholder || (id ? 'Add to ' + (pages[id].title || 'list') : 'Add a task')} />
 
 }
 
-function GoalsWidget({id}:{id?:string}): JSX.Element {
+function GoalsWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const goals = useData((d) => d.goals)
   const tasks = useData((d) => d.tasks)
   const pages = useData((d) => d.pages)
-  const list = Object.values(goals).filter((g) => (!id || g.pageId===id) && !g.done && pages[g.pageId] && !pages[g.pageId].deletedAt)
+  const list = Object.values(goals).filter(g => (!cfg.pageId || g.pageId === cfg.pageId) && (cfg.goalCompleted || !g.done) && pages[g.pageId] && !pages[g.pageId].deletedAt)
   if (!list.length) return <Missing text="No active goals." />
   return (
     <div className="w-scroll">
-      {list.map((g) => (
+      {list.map(g => {
+        const progress = goalProgress(g, tasks)
+        return (
         <button key={g.id} className="today-goal" onClick={() => openPage(g.pageId)}>
-          <Glyph value={g.icon} fallback="target" size={15} color={g.color} /><span className="grow ellipsis">{g.title}</span>
-          {g.progressMode === 'quantity' && g.quantity && <span className="goal-quantity-summary muted small">{goalQuantitySummary(g.quantity)}</span>}
-          <Progress value={goalProgress(g, tasks)} color={g.color} className="w-80" />
+          {cfg.goalIcons !== false && <Glyph value={g.icon} fallback="target" size={15} color={g.color} />}<span className="grow ellipsis">{g.title}</span>
+          {cfg.goalQuantity !== false && g.progressMode === 'quantity' && g.quantity && <span className="goal-quantity-summary muted small">{goalQuantitySummary(g.quantity)}</span>}
+          {cfg.goalDisplay === 'ring' ? <Ring value={progress} color={g.color} size={26} stroke={3} />
+            : cfg.goalDisplay === 'percent' ? <span className="tabular small">{Math.round(progress * 100)}%</span>
+              : <Progress value={progress} color={g.color} className="w-80" />}
         </button>
-      ))}
+        )
+      })}
     </div>
   )
 }
@@ -493,10 +508,10 @@ function PageWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const p: Page | undefined = useData((d) => d.pages[cfg.pageId])
   if (!p || p.deletedAt) return <Missing text="Choose a page in the panel settings." />
   return (
-    <button className="w-page" onClick={() => openPage(p.id)}>
-      <span className="w-page-icon"><Glyph value={p.icon} fallback="file-text" size={20} /></span>
-      <span className="ellipsis strong">{p.title || 'Untitled'}</span>
-      <Icon name="right" size={14} />
+    <button className="w-page" onClick={() => cfg.pageNewTab ? openPageTab(p.id) : openPage(p.id)}>
+      {cfg.pageIcon !== false && <span className="w-page-icon"><Glyph value={p.icon} fallback="file-text" size={20} /></span>}
+      <span className="ellipsis strong">{cfg.pageLabel || p.title || 'Untitled'}</span>
+      {cfg.pageArrow !== false && <Icon name="right" size={14} />}
     </button>
   )
 }
@@ -505,9 +520,10 @@ function Missing({ text, action, actionLabel }: { text: string; action?: () => v
   return <div className="w-missing"><span>{text}</span>{action && <button className="link small" onClick={action}>{actionLabel}</button>}</div>
 }
 
-function DesktopModePanel(): JSX.Element {
+function DesktopModePanel({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const editing = useDesk(state => state.editing)
-  return <div className="desktop-mode-panel"><ModeSwitch scope="Desktop" editing={editing} onChange={setDeskEditing} /></div>
+  return <div className="desktop-mode-panel"><ModeSwitch scope="Desktop" editing={editing} onChange={setDeskEditing}
+    compact={!!cfg.modeCompact} wheelSwitch={!!cfg.modeWheel} /></div>
 }
 
 type WidgetBodyProps = {
@@ -551,15 +567,17 @@ function WidgetContent({ w, setConfig, locked, desktop, preview, databaseDisplay
   if (isService(w.type)) return <ListPanel cfg={c} kind={w.type} />
   switch (w.type) {
     case 'button': return <CustomButton config={c} />
-    case 'tracker': return <TrackerWidget key={c.metricId} metricId={c.metricId} step={c.step} />
-    case 'reading': case 'workout': case 'list': case 'study': return <NamedToolWidget type={w.type} id={c.pageId} setId={id=>setConfig('pageId',id)} />
-    case 'wishlist': return <WishlistWidget pageId={c.pageId} setPage={id => setConfig('pageId', id)} />
+    case 'tracker': return <TrackerWidget key={c.metricId} metricId={c.metricId} step={c.step} goal={c.trackerGoal !== false}
+      logging={c.trackerLogging !== false} controls={c.trackerControls} />
+    case 'reading': case 'workout': case 'list': case 'study': return <NamedToolWidget type={w.type} id={c.pageId}
+      setId={id=>setConfig('pageId',id)} shortcut={c.toolShortcut} />
+    case 'wishlist': return <WishlistWidget pageId={c.pageId} setPage={id => setConfig('pageId', id)} compact={c.wishlistLayout !== 'full'} />
     case 'value': return <ValueWidget cfg={c} />
     case 'chart': return <ChartWidget cfg={c} />
     case 'progress': return <ProgressWidget cfg={c} />
     case 'stat': return <StatWidget cfg={c} />
     case 'tasks': return <TasksWidget cfg={c} />
-    case 'habits': return <HabitsWidget id={c.pageId} />
+    case 'habits': return <HabitsWidget cfg={c} />
     case 'database': return !c.dbId ? <Missing text="Choose a database in the panel settings." />
       : desktop ? <DesktopDatabasePanel key={c.dbId} dbId={c.dbId} viewId={c.viewId || undefined} display={databaseDisplay} preview={preview} />
         : <div className="w-scroll"><DatabaseView dbId={c.dbId} viewId={c.viewId || undefined} embedded /></div>
@@ -572,11 +590,11 @@ function WidgetContent({ w, setConfig, locked, desktop, preview, databaseDisplay
     case 'stopwatch': return <StopwatchWidget cfg={c} setConfig={setConfig} />
     case 'timeleft': return <TimeLeftWidget cfg={c} />
     case 'moon': return <MoonWidget cfg={c} />
-    case 'desktop-mode': return desktop ? <DesktopModePanel /> : <Missing text="Available on the desktop." />
+    case 'desktop-mode': return desktop ? <DesktopModePanel cfg={c} /> : <Missing text="Available on the desktop." />
     case 'brightness': return desktop ? <BrightnessPanel cfg={c} preview={preview} /> : <Missing text="Available on the desktop." />
     case 'volume': return desktop ? <VolumePanel key={c.direction} cfg={c} preview={preview} /> : <Missing text="Available on the desktop." />
     case 'wifi': case 'accessibility': return desktop ? <NetworkControls cfg={c} preview={preview} wifi={w.type==='wifi'} /> : <Missing text="Available on the desktop." />
-    case 'mood-board': return <MoodBoardPanel pageId={c.pageId} blockId={c.blockId} preview={preview} />
+    case 'mood-board': return <MoodBoardPanel pageId={c.pageId} blockId={c.blockId} preview={preview} layout={c.boardPanelLayout} openButton={c.boardOpenButton !== false} />
     case 'workspaces': return <WorkspaceSwitcher look={c.look}/>
     case 'launcher': return <LauncherWidget cfg={c} id={w.id} />
     case 'search': return <SearchWidget cfg={c} />
@@ -601,9 +619,9 @@ function WidgetContent({ w, setConfig, locked, desktop, preview, databaseDisplay
     case 'table': return <TablePanel cfg={c} />
     case 'note': return <NoteWidget w={w} setConfig={setConfig} />
     case 'countdown': return <CountdownWidget cfg={c} />
-    case 'focus': return <FocusWidget />
+    case 'focus': return <FocusWidget cfg={c} />
     case 'quickadd': return <QuickAddWidget cfg={c} />
-    case 'goals': return <GoalsWidget id={c.pageId} />
+    case 'goals': return <GoalsWidget cfg={c} />
     case 'page': return <PageWidget cfg={c} />
     case 'pageview': return <PageViewWidget cfg={c} />
     case 'checklist': return <ChecklistWidget cfg={c} />
@@ -611,7 +629,7 @@ function WidgetContent({ w, setConfig, locked, desktop, preview, databaseDisplay
     case 'image': return photoFoldersOf(c).length ? <PhotoSlideshow config={c} /> : <ImageWidget cfg={c} setConfig={setConfig} />
     case 'text': return <TextWidget cfg={c} />
     case 'agenda': return <AgendaWidget cfg={{ ...c, agendaId: c.agendaId ?? w.id }} />
-    case 'week': return <WeekWidget />
+    case 'week': return <WeekWidget cfg={c} />
     default: return <Missing text="This panel is not available." />
   }
 }
@@ -898,11 +916,11 @@ function ChecklistWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const done = all.filter((x) => x.b.checked).length
   const list = cfg.hideChecked ? all.filter((x) => !x.b.checked) : all
   return (
-    <div className="w-checklist">
-      <div className="w-check-top">
+    <div className="w-checklist" data-progress-position={cfg.checklistProgress}>
+      {cfg.checklistProgress !== 'hidden' && <div className="w-check-top">
         <Progress value={all.length ? done / all.length : 0} height={4} />
         <span className="muted small">{done}/{all.length}</span>
-      </div>
+      </div>}
       <div className="w-scroll">
         {list.slice(0, 300).map(({ b, pageId }) => (
           <label key={pageId+'/'+b.id} data-widget-item={b.text} data-checklist-page={pageId} data-checklist-id={b.id}
@@ -931,7 +949,8 @@ function ImageWidget({ cfg, setConfig }: { cfg: Record<string, any>; setConfig: 
       </button>
     )
   }
-  return <div className="w-image" style={{ backgroundImage: `url("${cfg.src}")`, backgroundSize: cfg.fit === 'contain' ? 'contain' : 'cover' }} />
+  const position = cfg.photoPosition === 'top' ? 'center top' : cfg.photoPosition === 'bottom' ? 'center bottom' : 'center'
+  return <div className="w-image" style={{ backgroundImage: `url("${cfg.src}")`, backgroundSize: cfg.fit === 'contain' ? 'contain' : 'cover', backgroundPosition: position }} />
 }
 
 function TextWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
@@ -987,10 +1006,10 @@ function AgendaWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const entries = [...new Map([...Object.values(tasks), ...localEntries].map(task => [task.id, task])).values()]
     .filter(task => task.due && !task.archived && !task.done && allPages[task.pageId] && !allPages[task.pageId].deletedAt)
     .map(task => ({ id: task.id, title: task.title, due: task.due!, time: task.time || '', overdue: true, open: () => openAt(task.pageId) }))
-  for (const row of datedRows(scopedPages)) {
+  for (const row of cfg.agendaRows === false ? [] : datedRows(scopedPages)) {
     if (!row.done) entries.push({ id: row.id, title: row.title, due: row.due, time: '', overdue: row.doable, open: () => openAt(row.id) })
   }
-  for (const page of Object.values(scopedPages)) {
+  for (const page of cfg.agendaChecklists === false ? [] : Object.values(scopedPages)) {
     if (page.deletedAt || page.template) continue
     for (const block of flatBlocks(page.blocks)) {
       if (block.type !== 'todo' || block.checked || (block.linkedTaskId && allTasks[block.linkedTaskId])) continue
@@ -1002,14 +1021,14 @@ function AgendaWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
     }
   }
   const order = (a: typeof entries[number], b: typeof entries[number]): number => a.due.localeCompare(b.due) || (a.time || '99').localeCompare(b.time || '99')
-  const overdue = entries.filter(entry => entry.overdue && entry.due < t).sort(order)
+  const overdue = cfg.agendaOverdue === false ? [] : entries.filter(entry => entry.overdue && entry.due < t).sort(order)
   const row = (entry: typeof entries[number]): JSX.Element => (
     <button key={entry.id} className="ag-row" onClick={entry.open}><span className="ag-time">{fmtTime(entry.time)}</span><span className="ellipsis">{entry.title}</span></button>
   )
-  return <div className="w-agenda">
-    <div className="agenda-actions">
+  return <div className="w-agenda" data-quick-add={cfg.agendaAddPosition}>
+    {cfg.agendaAddPosition !== 'hidden' && <div className="agenda-actions">
       <Button small kind="ghost" icon={adding ? 'x' : 'plus'} onClick={() => setAdding(open => !open)}>{adding ? 'Close' : 'Add entry'}</Button>
-    </div>
+    </div>}
     <div className="w-scroll">
       {adding && <form className="agenda-entry-form" onSubmit={e => {
         e.preventDefault()
@@ -1027,6 +1046,7 @@ function AgendaWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
       {keys.map(k => {
         const list = entries.filter(entry => entry.due === k).sort(order)
         const es = evBy[k] ?? []
+        if (cfg.agendaEmpty === false && !list.length && !es.length) return null
         return <div key={k} className="ag-day">
           <div className={`ag-head ${k === t ? 'today' : ''}`}>{k === t ? 'Today' : friendlyDay(k)}</div>
           {es.map(e => <button key={e.id + e.conn} className="ag-row ag-event" onClick={() => { if (e.url) void api.openExternal(e.url) }} title={e.location ?? e.title}><span className="ag-time">{e.allDay || e.start !== k ? '' : fmtTime(e.time)}</span><span className="ellipsis"><i className="ag-dot" style={{ background: e.color }} />{e.title}</span></button>)}
@@ -1038,16 +1058,16 @@ function AgendaWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   </div>
 }
 
-function WeekWidget(): JSX.Element {
+function WeekWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const tasks = useWidgetData((d) => d.tasks)
   const habits = useWidgetData((d) => d.habits)
   const weekStart = useWidgetData((d) => d.settings.weekStart)
   const t = today()
-  const start = weekStartOf(t, weekStart)
+  const start = cfg.weekRange === 'rolling' ? t : weekStartOf(t, weekStart)
   const keys = Array.from({ length: 7 }, (_, i) => addDays(start, i))
   const hs = Object.values(habits).filter((h) => !h.archived && h.kind === 'good')
   return (
-    <div className="w-week">
+    <div className="w-week" data-layout={cfg.weekLayout}>
       {keys.map((k) => {
         const due = Object.values(tasks).filter((x) => !x.done && x.due === k).length
         const done = Object.values(tasks).filter((x) => x.done && x.doneAt && dayKey(new Date(x.doneAt)) === k).length
@@ -1056,8 +1076,8 @@ function WeekWidget(): JSX.Element {
           <div key={k} className={`wk-day ${k === t ? 'today' : ''} ${k < t ? 'past' : ''}`}>
             <span className="wk-dow">{DAYS_SHORT[parseDay(k).getDay()]}</span>
             <span className="wk-num">{parseDay(k).getDate()}</span>
-            <span className="wk-meta">{due ? `${due} due` : done ? `${done} done` : ''}</span>
-            {hs.length > 0 && <span className="wk-bar"><span style={{ width: `${Math.round(hab * 100)}%` }} /></span>}
+            {cfg.weekTasks !== false && <span className="wk-meta">{due ? `${due} due` : done ? `${done} done` : ''}</span>}
+            {cfg.weekHabits !== false && hs.length > 0 && <span className="wk-bar"><span style={{ width: `${Math.round(hab * 100)}%` }} /></span>}
           </div>
         )
       })}

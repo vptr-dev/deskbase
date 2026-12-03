@@ -4,7 +4,7 @@ import { CalendarSources } from './CalendarSources'
 import { Button, SourceSelect } from './ui'
 import { sourceNameTaken, unusedName } from '../lib/pageNames'
 import { useState } from 'react'
-import { act, useData } from '../store'
+import { act, openPage, useData } from '../store'
 import type { PageType, WidgetType } from '../types'
 import { newPage, typeInfo } from '../lib/defaults'
 import { uid } from '../lib/util'
@@ -40,11 +40,14 @@ function createSource(type: PageType, title: string, prepare?: (page: import('..
   })
   return id
 }
-export function NamedToolWidget({type,id,setId}:{type:'study'|'list'|'reading'|'workout';id?:string;setId:(id:string)=>void}):JSX.Element {
+export function NamedToolWidget({type,id,setId,shortcut}:{type:'study'|'list'|'reading'|'workout';id?:string;setId:(id:string)=>void;shortcut?:string}):JSX.Element {
   const pages=useData(d=>d.pages)
   const [name,setName]=useState('')
   const p=id?pages[id]:Object.values(pages).find(p=>p.type===type&&!p.deletedAt)
-  if(p&&!p.deletedAt&&p.type===type)return <div className="w-scroll">{type==='workout'?<WorkoutLog key={p.id} page={p}/>:type==='study'?<StudyDeck key={p.id} page={p}/>:<ListTracker key={p.id} page={p}/>}</div>
+  if(p&&!p.deletedAt&&p.type===type)return <div className="w-scroll named-tool-panel" data-shortcut-position={shortcut}>
+    {shortcut && shortcut !== 'hidden' && <Button small kind="ghost" className="named-tool-link" icon="external" onClick={() => openPage(p.id)}>Open {p.title || 'source page'}</Button>}
+    {type==='workout'?<WorkoutLog key={p.id} page={p}/>:type==='study'?<StudyDeck key={p.id} page={p}/>:<ListTracker key={p.id} page={p}/>}
+  </div>
   const taken = sourceNameTaken(pages, type, name)
   return <form className="source-create" onSubmit={e => {e.preventDefault();const created=createSource(type,name);if(created)setId(created)}}>
     <input aria-label="Source name" className="input input-sm" value={name} placeholder={type==='study'?'Subject name':'List name'} onChange={e=>setName(e.target.value)}/><button className="btn btn-sm" disabled={!name.trim() || taken}>Create</button>

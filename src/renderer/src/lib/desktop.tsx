@@ -216,6 +216,7 @@ export function samePanelStack(a: DeskWidget, b: DeskWidget): boolean {
 
 export function stackMembers(panel: DeskWidget, panels: DeskWidget[]): DeskWidget[] {
   return panels.filter(w => w.id === panel.id || samePanelStack(w, panel))
+    .sort((a, b) => (Number(a.config.stackOrder) || 0) - (Number(b.config.stackOrder) || 0))
 }
 
 export function visibleDesktopPanels(panels: DeskWidget[]): DeskWidget[] {
@@ -245,17 +246,29 @@ export function stackDesktopPanels(anchorId: string, otherId: string): void {
     const other = d.desktop.widgets.find(w => w.id === otherId)
     if (!anchor || !other || anchor.id === other.id || anchor.space !== other.space || samePanelStack(anchor, other) || anchor.w <= 0 || other.w <= 0) return
     const incoming = stackMembers(other, d.desktop.widgets)
-    const members = [...stackMembers(anchor, d.desktop.widgets), ...incoming]
+    const existing = stackMembers(anchor, d.desktop.widgets)
+    const members = [...existing, ...incoming]
     const id = typeof anchor.config.stackId === 'string' ? anchor.config.stackId : uid()
-    for (const member of members) {
+    members.forEach((member, index) => {
       member.config.stackId = id
-      member.config.stackFront = member.id === anchorId
-      const [w, h] = desktopPanelMinimum(member, d)
-      anchor.w = Math.max(anchor.w, w)
-      anchor.h = Math.max(anchor.h, h)
-    }
+      member.config.stackOrder = index + 1
+      member.config.stackFront = member.id === (anchor.hidden ? members.find(item => !item.hidden)?.id : anchorId)
+      member.config.stackControls = anchor.config.stackControls
+      member.config.stackWheel = anchor.config.stackWheel
+    })
+    const [width, height] = desktopPanelMinimum(anchor, d)
+    anchor.w = Math.max(anchor.w, width)
+    anchor.h = Math.max(anchor.h, height)
     syncStackPosition(d.desktop.widgets, anchor)
   })
+}
+
+function clearStack(panel: DeskWidget): void {
+  delete panel.config.stackId
+  delete panel.config.stackFront
+  delete panel.config.stackOrder
+  delete panel.config.stackControls
+  delete panel.config.stackWheel
 }
 
 export function unstackDesktopPanel(id: string): void {
@@ -263,15 +276,32 @@ export function unstackDesktopPanel(id: string): void {
     const panel = d.desktop.widgets.find(w => w.id === id)
     if (!panel?.config.stackId) return
     const members = stackMembers(panel, d.desktop.widgets)
-    delete panel.config.stackId
-    delete panel.config.stackFront
+    clearStack(panel)
     panel.group = null
     panel.x += 24
     panel.y += 24
-    if (members.length === 2) for (const member of members) {
-      delete member.config.stackId
-      delete member.config.stackFront
-    }
+    if (members.length === 2) for (const member of members) clearStack(member)
+  })
+}
+
+export function moveStackPanel(id: string, direction: -1 | 1): void {
+  act(d => {
+    const panel = d.desktop.widgets.find(item => item.id === id)
+    if (!panel?.config.stackId) return
+    const members = stackMembers(panel, d.desktop.widgets)
+    const index = members.indexOf(panel)
+    const target = index + direction
+    if (!members[target]) return
+    members.splice(index, 1)
+    members.splice(target, 0, panel)
+    members.forEach((member, order) => { member.config.stackOrder = order + 1 })
+  })
+}
+
+export function setStackControls(id: string, key: 'stackControls' | 'stackWheel', value: string | boolean): void {
+  act(d => {
+    const panel = d.desktop.widgets.find(item => item.id === id)
+    if (panel?.config.stackId) for (const member of stackMembers(panel, d.desktop.widgets)) member.config[key] = value
   })
 }
 
@@ -286,12 +316,23 @@ export function showStackPanel(id: string): void {
 function StackRail({ panel, panels }: { panel: DeskWidget; panels: DeskWidget[] }): JSX.Element {
   const members = stackMembers(panel, panels.filter(w => !w.hidden))
   const index = members.findIndex(w => w.id === panel.id)
-  return <div className="dw-stack-rail" role="group" aria-label={`Panel ${index + 1} of ${members.length}`} title="Scroll to switch panels" onWheel={e => {
-    if (!e.deltaY || Date.now() < stackScrollUntil) return
-    stackScrollUntil = Date.now() + 300
-    showStackPanel(members[(index + Math.sign(e.deltaY) + members.length) % members.length].id)
-  }}>
-    {members.map((member, i) => <button key={member.id} type="button" aria-label={desktopPanelName(member)} aria-current={i === index ? 'true' : undefined} onClick={() => showStackPanel(member.id)} />)}
+  const position = ['top', 'bottom', 'left'].includes(panel.config.stackControls) ? panel.config.stackControls : 'right'
+  const switchBy = (step: number): void => showStackPanel(members[(index + step + members.length) % members.length].id)
+  return <div className="dw-stack-rail" role="group" data-position={position}
+    aria-label={`Stack panel ${index + 1} of ${members.length}`} onKeyDown={e => {
+      const step = ['ArrowUp', 'ArrowLeft'].includes(e.key) ? -1 : ['ArrowDown', 'ArrowRight'].includes(e.key) ? 1 : 0
+      if (step) { e.preventDefault(); switchBy(step) }
+    }} onWheel={e => {
+      if (!panel.config.stackWheel || !e.deltaY || Date.now() < stackScrollUntil) return
+      e.stopPropagation()
+      stackScrollUntil = Date.now() + 300
+      switchBy(Math.sign(e.deltaY))
+    }}>
+    {members.map((member, i) => {
+      const label = desktopPanelName(member)
+      return <button key={member.id} type="button" aria-label={label} title={label}
+        aria-current={i === index ? 'true' : undefined} onClick={() => showStackPanel(member.id)} />
+    })}
   </div>
 }
 
@@ -321,6 +362,50 @@ async function freePlace(w: number, h: number, display?: number): Promise<{ x: n
   const area = await desktopWorkArea(display)
   return freePanelPosition(area, activePanels().filter(x => !x.hidden && x.w > 0), w, h) ??
     { x: Math.round(area.x + (area.width - w) / 2), y: Math.round(area.y + (area.height - h) / 2) }
+}
+
+export async function resetDesktopPanelPosition(id: string): Promise<void> {
+  const area = await desktopWorkArea()
+  let changed = false
+  act(data => {
+    const panel = data.desktop.widgets.find(item => item.id === id)
+    if (!panel) return
+    if (panel.w <= 0 || panel.h <= 0) {
+      delete panel.config.displayId
+      panel.x = area.x
+      panel.y = area.y
+      syncStackPosition(data.desktop.widgets, panel)
+      changed = true
+      return
+    }
+    const shown = visibleDesktopPanels(activePanels(data.desktop))
+    const group = shown.filter(item => item.id !== id && !samePanelStack(item, panel) &&
+      panel.group && item.group === panel.group && item.space === panel.space)
+    if (!group.length) {
+      const [minWidth, minHeight] = desktopPanelMinimum(panel, data)
+      panel.w = Math.max(minWidth, Math.min(panel.w, area.width - 24))
+      panel.h = Math.max(minHeight, Math.min(panel.h, area.height - 24))
+    }
+    const moving = [panel, ...group]
+    const taken = shown.filter(item => item.w > 0 && item.h > 0 && !moving.some(member => samePanelStack(item, member) || item.id === member.id))
+    const minX = Math.min(...moving.map(item => item.x))
+    const minY = Math.min(...moving.map(item => item.y))
+    const width = Math.max(...moving.map(item => item.x + item.w)) - minX
+    const height = Math.max(...moving.map(item => item.y + item.h)) - minY
+    const position = freePanelPosition(area, taken, width, height) ?? {
+      x: Math.max(area.x + 12, Math.round(area.x + (area.width - width) / 2)),
+      y: Math.max(area.y + 12, Math.round(area.y + (area.height - height) / 2))
+    }
+    if (width > area.width) position.x = area.x + 12 - (panel.x - minX)
+    if (height > area.height) position.y = area.y + 12 - (panel.y - minY)
+    for (const item of moving) {
+      item.x += position.x - minX
+      item.y += position.y - minY
+      syncStackPosition(data.desktop.widgets, item)
+    }
+    changed = true
+  })
+  if (changed) toast('Panel position reset', { undo: true })
 }
 
 const SIZE: Partial<Record<WidgetType, [number, number]>> = {
@@ -393,6 +478,7 @@ export function runCommand(id: string, cmd: string): void {
   if (cmd === 'lock-all' || cmd === 'lock') { setDeskEditing(false); return }
   if (!w) return
   switch (cmd) {
+    case 'reset-position': void resetDesktopPanelPosition(id); break
     case 'edit': setDeskEditing(true); useDesk.setState({ selected: id, customizing: true }); openView('@desktop'); break
     case 'look:shared': patchDesk(id, (x) => { x.style = {} }); break
     case 'header': {
@@ -424,8 +510,7 @@ export function runCommand(id: string, cmd: string): void {
     case 'duplicate': {
       const copy: DeskWidget = JSON.parse(JSON.stringify(w))
       copy.id = uid()
-      delete copy.config.stackId
-      delete copy.config.stackFront
+      clearStack(copy)
       copy.group = null
       copy.x += 24
       copy.y += 24
@@ -447,8 +532,7 @@ export function runCommand(id: string, cmd: string): void {
             d.desktop.widgets = d.desktop.widgets.filter(x => x.id !== id)
             if (members.length === 2) {
               const remaining = members.find(x => x.id !== id)!
-              delete remaining.config.stackId
-              delete remaining.config.stackFront
+              clearStack(remaining)
             }
           })
           if (useDesk.getState().selected === id) useDesk.setState({ selected: null })
@@ -596,6 +680,7 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
             ...(link.page && data.pages[link.page]?.deletedAt ? [{label:'Open Trash',icon:'trash',onClick:()=>openView('@trash')}] : [])
           ] : []),
           { label: editing ? 'Switch to desktop View' : 'Switch to desktop Edit', icon: editing ? 'eye' : 'edit', onClick: () => setDeskEditing(!editing) },
+          { label: 'Reset panel position', icon: 'refresh', onClick: () => runCommand(id, 'reset-position') },
           ...(editing ? [
           ...(touchingPanels(w).length>1 ? [{label:'Combine nearby panels',icon:'layers',onClick:()=>runCommand(id,'group')}] : []),
           ...(w.group ? [{label:'Separate panel',icon:'ungroup',onClick:()=>runCommand(id,'ungroup')}] : []),
@@ -624,7 +709,7 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
             <span className="widget-title ellipsis">{title}</span>
           </div>
         )}
-        <PanelBody desktop><LayoutViewContext.Provider value={!editing}>{link && !source ? <div className="w-missing panel-recovery">
+        <PanelBody desktop config={widget.config}><LayoutViewContext.Provider value={!editing}>{link && !source ? <div className="w-missing panel-recovery">
           <span>{link.page && data.pages[link.page]?.deletedAt ? 'The page is in Trash.' : 'Page panel unavailable'}</span>
           <button type="button" className="link small" onClick={()=>{runCommand(id,'edit');void api.showMain()}}>Change page panel</button>
         </div> :

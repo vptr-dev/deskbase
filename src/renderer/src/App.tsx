@@ -17,7 +17,7 @@ import { uid } from './lib/util'
 import { Sidebar } from './components/Sidebar'
 import { Glyph, Icon } from './components/Icon'
 import { IconPicker, IconPickerButton, MenuButton, Modal, Popover, Button } from './components/ui'
-import { CommandPalette, NewPageDialog, QuickAddDialog, ShortcutsDialog } from './components/Overlays'
+import { CommandPalette, NewPageDialog, QuickAddDialog, KeybindsPage } from './components/Overlays'
 import { AppMenu } from './components/AppMenu'
 import { ToolBody } from './pages/ToolBody'
 import { DocPage, BlockEditor, QuickPageNote } from './pages/DocPage'
@@ -41,15 +41,16 @@ import { dueFastingWindow } from './lib/timeTracking'
 import { ConnectionsPage } from './pages/ConnectionsPage'
 import { isDesktop } from './lib/api'
 import { accentInk, applyCustomCss, applyLook, readableOn } from './lib/look'
-import { addDesktopWidget, addSpace, runCommand, showPageOnDesktop, startDesktop, switchSpace } from './lib/desktop'
+import { activePanels, addDesktopWidget, addSpace, runCommand, showPageOnDesktop, startDesktop, switchSpace, useDesk } from './lib/desktop'
 import { pagePanel } from '../../shared/page-panel-sources'
 import { watchHistory } from './lib/history'
 import { WindowControls } from './components/WindowControls'
 import { titledSource } from './lib/pageNames'
 import { renameLinks } from './lib/links'
 import { PagePicker, Backlinks } from './components/Blocks'
-import { TabStrip, StartView, tabLook } from './components/Tabs'
-import { closeTab, closeTabSplit, cycleTab, goBack, goForward, newTab, openFromClick, reopenTab, restoreTabs, showTabBeside, switchTab, useTabs } from './lib/tabs'
+import { TabLayoutView, TabStrip, StartView, endTabDrag, startTabDrag, tabLook } from './components/Tabs'
+import { closeTab, cycleTab, detachTab, goBack, goForward, newTab, openFromClick, reopenTab, restoreTabs, splitTab, switchTab, useTabs } from './lib/tabs'
+import { layoutTabs, type TabEdge } from './lib/tabLayout'
 import { setPageHeaderPart, showPageHeaderPart, type PageHeaderPart } from './lib/pageHeader'
 
 // Browser preview only: lets an import result be applied from the dev console for testing.
@@ -358,12 +359,15 @@ function useDesktopWidgets(): void {
   }, [])
 }
 
+const splitEdges: Record<string, TabEdge | undefined> = { arrowleft: 'left', arrowright: 'right', arrowup: 'top', arrowdown: 'bottom' }
+
 function useShortcuts(): void {
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const mod = e.ctrlKey || e.metaKey
       const typing = (e.target as HTMLElement)?.closest?.('input, textarea, [contenteditable]')
       const k = e.key.toLowerCase()
+      const edge = splitEdges[k]
       if (e.defaultPrevented || document.querySelector('.confirm-action')) return
       if(e.key==='F6' && !useApp.getState().overlay && !document.querySelector('[role=dialog]')){
         const focused=document.activeElement
@@ -380,10 +384,33 @@ function useShortcuts(): void {
         e.preventDefault()
       }
       else if(e.altKey && e.shiftKey && !mod && k==='r' && reopenOverlay())e.preventDefault()
+      else if (mod && e.altKey && !e.shiftKey && !typing && edge) {
+        const { tabs, active, split } = useTabs.getState()
+        const at = tabs.findIndex(tab => tab.id === active)
+        const splitIds = layoutTabs(split)
+        const other = [...tabs.slice(at + 1), ...tabs.slice(0, at)].find(tab => !splitIds.includes(tab.id))
+        if (other) splitTab(other.id, active, edge)
+        e.preventDefault()
+      }
+      else if (mod && e.altKey && k === 'enter' && !typing) { e.preventDefault(); detachTab(useTabs.getState().active) }
+      else if (mod && e.altKey && !e.shiftKey && !typing && (k === 'p' || k === 'r')) {
+        if (k === 'r' && useApp.getState().current !== '@desktop') return
+        const selected = useDesk.getState().selected
+        const panels = activePanels()
+        const panel = panels.find(item => item.id === selected) ?? panels[0]
+        if (panel) { e.preventDefault(); runCommand(panel.id, k === 'r' ? 'reset-position' : 'edit') }
+      }
+      else if (mod && e.altKey && /^[1-9]$/.test(k) && !typing) {
+        const id = layoutTabs(useTabs.getState().split)[Number(k) - 1]
+        if (id) { e.preventDefault(); switchTab(id) }
+      }
+      else if (mod && e.shiftKey && !e.altKey && k === 'd') { e.preventDefault(); openView('@desktop') }
+      else if (mod && e.shiftKey && !e.altKey && k === 'a') { e.preventDefault(); openView('@appearance') }
+      else if (mod && e.shiftKey && !e.altKey && k === 'm') { e.preventDefault(); runCommand('', 'toggle') }
       else if (mod && !e.altKey && !e.shiftKey && k === (getData().settings.searchKey||'k')) { e.preventDefault(); setOverlay(useApp.getState().overlay === 'search' ? null : 'search') }
       else if (mod && k === 'n') { e.preventDefault(); setOverlay('newPage', { parentId: null }) }
       else if (mod && k === ',') { e.preventDefault(); openSettings() }
-      else if (mod && k === '/') { e.preventDefault(); setOverlay('shortcuts') }
+      else if (mod && k === '/') { e.preventDefault(); openView('@keybinds') }
       else if (mod && k === 'j') { e.preventDefault(); toggleAssistant() }
       else if (mod && k === '\\') { e.preventDefault(); setSettings((s) => { s.sidebarCollapsed = !s.sidebarCollapsed }) }
       else if (mod && e.shiftKey && k === 'l') { e.preventDefault(); const dark = document.documentElement.dataset.theme === 'dark'; setAppearance((s) => { s.theme = dark ? 'light' : 'dark' }) }
@@ -399,7 +426,7 @@ function useShortcuts(): void {
       else if (mod && k === '-') { e.preventDefault(); setSettings((s) => { s.fontSize = Math.max(12, s.fontSize - 1) }) }
       else if (mod && k === '0') { e.preventDefault(); setSettings((s) => { s.fontSize = 14 }) }
       else if (mod && k === 's') { e.preventDefault(); flushSave() }
-      else if (mod && /^[1-9]$/.test(k)) {
+      else if (mod && !e.altKey && /^[1-9]$/.test(k)) {
         e.preventDefault()
         const d = getData()
         const id = d.rootOrder.filter((r) => !d.pages[r]?.deletedAt)[Number(k) - 1]
@@ -407,8 +434,8 @@ function useShortcuts(): void {
       }
       else if (mod && k === 'z' && !typing) { e.preventDefault(); if (e.shiftKey) redo(); else undo() }
       else if (mod && k === 'y' && !typing) { e.preventDefault(); redo() }
-      else if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); goBack() }
-      else if (e.altKey && e.key === 'ArrowRight') { e.preventDefault(); goForward() }
+      else if (e.altKey && !mod && e.key === 'ArrowLeft') { e.preventDefault(); goBack() }
+      else if (e.altKey && !mod && e.key === 'ArrowRight') { e.preventDefault(); goForward() }
     }
     window.addEventListener('keydown', onKey)
     const onMouse = (e: MouseEvent): void => { if (e.button === 3) goBack(); if (e.button === 4) goForward() }
@@ -473,7 +500,8 @@ function TabPane({ tab, current, active, split, positions }: {
   const activate = (): void => { if (!active) switchTab(tab) }
   return <section className="tab-pane" data-tab-active={active} aria-label={split ? look.title : undefined}
     onPointerDownCapture={split ? activate : undefined} onFocusCapture={split ? activate : undefined}>
-    {split && <button type="button" className="tab-pane-title" title={look.title} onClick={activate}>
+    {split && <button type="button" className="tab-pane-title" title={look.title} onClick={activate}
+      draggable onDragStart={e => startTabDrag(e, tab)} onDragEnd={endTabDrag}>
       <Glyph value={look.icon} size={14} color={look.color} /><span>{look.title}</span>
     </button>}
     <div className="scroll" ref={scroll} tabIndex={view === '@settings' ? 0 : undefined} key={location}
@@ -482,7 +510,7 @@ function TabPane({ tab, current, active, split, positions }: {
         positions.set(location, event.currentTarget.scrollTop)
         if (positions.size > 80) positions.delete(positions.keys().next().value!)
       }}>
-      {view === '@settings' ? <SettingsPage /> : view === '@desktop' ? <DesktopPage key="desktop" /> :
+      {view === '@settings' ? <SettingsPage /> : view === '@desktop' ? <DesktopPage key="desktop" /> : view === '@keybinds' ? <KeybindsPage /> :
         view === '@habits' || view === '@since' ? <SincePage /> : view === '@time' ? <TimePage /> :
         view === '@appearance' ? <AppearancePage key="appearance" /> : view === '@assistant' ? <AssistantPage key="assistant" /> :
         view === '@connections' ? <ConnectionsPage key="connections" /> : view === '@trash' ? <TrashPage /> :
@@ -497,7 +525,8 @@ function MainApp(): JSX.Element {
   const current = useApp((s) => s.current)
   const activeTab = useTabs(s => s.active)
   const tabs = useTabs(s => s.tabs)
-  const split = useTabs(s => s.split)
+  const layout = useTabs(s => s.split)
+  const split = layoutTabs(layout).includes(activeTab) ? layout : null
   const scrollPositions = useRef(new Map<string, number>())
   const overlay = useApp((s) => s.overlay)
   const [embedId, setEmbedId] = useState<string | null>(null)
@@ -580,9 +609,6 @@ function MainApp(): JSX.Element {
           <button className="icon-btn no-drag" title="Forward (Ctrl+])" onClick={goForward}><Icon name="right" size={15} stroke={2} /></button>
           {view ? <div className="crumbs"><span className="crumb"><Icon name={APP_VIEWS[view].icon} size={14} /> {APP_VIEWS[view].title}</span></div> : page && <Breadcrumbs page={page} />}
           <div className="spacer" />
-          <button type="button" className="icon-btn no-drag" aria-label={split ? 'Close split view' : 'Split tabs side by side'}
-            title={split ? 'Close split view' : 'Split tabs side by side'} aria-pressed={!!split}
-            onClick={() => split ? closeTabSplit() : showTabBeside()}><Icon name="columns" size={15} /></button>
           <FocusMini />
           <SaveIndicator />
           {page && !view && <ModeSwitch scope="Page" editing={!page.locked} onChange={editing => {
@@ -598,8 +624,8 @@ function MainApp(): JSX.Element {
           {!assistantVisible && tabCount < 2 && <div className="caption-space" />}
         </header>
         <div className="tab-panes" data-split={!!split}>
-          {(split ?? [activeTab]).map(id => <TabPane key={id} tab={id} active={id === activeTab} split={!!split}
-            current={id === activeTab ? current : tabs.find(tab => tab.id === id)?.page ?? null} positions={scrollPositions.current} />)}
+          <TabLayoutView layout={split ?? activeTab} render={id => <TabPane key={id} tab={id} active={id === activeTab} split={!!split}
+            current={id === activeTab ? current : tabs.find(tab => tab.id === id)?.page ?? null} positions={scrollPositions.current} />} />
         </div>
       </main>
       <AssistantPanel />
@@ -610,7 +636,6 @@ function MainApp(): JSX.Element {
       {overlay === 'search' && <CommandPalette />}
       {overlay === 'notionImport' && <NotionImportDialog />}
       {overlay === 'newPage' && <NewPageDialog />}
-      {overlay === 'shortcuts' && <ShortcutsDialog />}
       {overlay === 'movePage' && <MovePageDialog />}
       {overlay === 'quickAdd' && <QuickAddDialog />}
       {overlay === 'values' && <ValuesDialog />}

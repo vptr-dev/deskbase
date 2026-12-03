@@ -357,15 +357,15 @@ export function TimerWidget({ cfg, setConfig }: { cfg: Cfg; setConfig: SetConfig
   const click = (): void => {
     if (running) { setConfig('left', cfg.endsAt - Date.now()); setConfig('endsAt', null) }
     else if (paused) { setConfig('endsAt', Date.now() + cfg.left); setConfig('left', null) }
-    else if (finished) { setConfig('endsAt', null); setConfig('left', null) }
+    else if (finished) { setConfig('endsAt', cfg.timerRestart ? Date.now() + total : null); setConfig('left', null) }
     else { setConfig('endsAt', Date.now() + total); setConfig('left', null) }
   }
   const secs = Math.ceil(left / 1000)
   const active = running || paused || finished
   const frac = active ? 1 - left / total : 0
   const state = `${running ? 'running' : ''} ${paused ? 'paused' : ''} ${finished ? 'done' : ''}`
-  const tip = running ? 'Pause' : paused ? 'Resume' : finished ? 'Reset' : 'Start'
-  const text = active ? (finished ? 'Done' : `${Math.floor(secs / 60)}:${pad(secs % 60)}`) : `${minutes} min`
+  const tip = running ? 'Pause' : paused ? 'Resume' : finished ? cfg.timerRestart ? 'Restart' : 'Reset' : 'Start'
+  const text = active ? (finished ? cfg.timerDoneText || 'Done' : `${Math.floor(secs / 60)}:${pad(secs % 60)}`) : `${minutes} min`
   if (cfg.look === 'bar' || cfg.look === 'minimal') {
     return (
       <button className={`pk pk-timer-${cfg.look} ${state}`} data-widget-action={tip + ' timer'} onClick={click} title={tip}>
@@ -385,7 +385,7 @@ export function TimerWidget({ cfg, setConfig }: { cfg: Cfg; setConfig: SetConfig
       </svg>
       <span className="pk-timer-mid">
         {active
-          ? <span className="pk-timer-left">{finished ? 'Done' : `${Math.floor(secs / 60)}:${pad(secs % 60)}`}</span>
+          ? <span className="pk-timer-left">{text}</span>
           : <><span className="pk-timer-num">{minutes}</span><span className="pk-timer-unit">min</span></>}
         {cfg.label && <span className="pk-timer-label">{cfg.label}</span>}
       </span>

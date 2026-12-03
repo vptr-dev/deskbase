@@ -57,7 +57,10 @@ export function PhotoSlideshow({ config }: { config: Config }): JSX.Element {
     return () => clearInterval(timer)
   }, [files, shuffle, interval, current])
   return <div className="photo-slideshow">
-    {!!current && image?.file === current && image.src ? <img src={image.src} alt="" style={{ objectFit: config.fit === 'contain' ? 'contain' : 'cover' }} />
+    {!!current && image?.file === current && image.src ? <img src={image.src} alt="" style={{
+      objectFit: config.fit === 'contain' ? 'contain' : 'cover',
+      objectPosition: config.photoPosition === 'top' ? 'center top' : config.photoPosition === 'bottom' ? 'center bottom' : 'center'
+    }} />
       : <div className="w-missing">{!ready ? 'Loading photos…' : !current ? 'No photos found in the selected folders.' : image?.file === current ? 'Photo unavailable.' : 'Loading photo…'}</div>}
     {(files.length > 1 || (config.photoNames && current)) && <div className="photo-slideshow-controls">
       {files.length > 1 && <button type="button" className="icon-btn" title="Previous photo" aria-label="Previous photo" data-widget-action="Previous photo" onClick={() => step(-1)}><Icon name="chevron-left" size={15} /></button>}

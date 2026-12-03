@@ -153,32 +153,32 @@ function BlockLibrary({ catalog, panelsOnly, close, choose, templates }: {
     const key = [item.type, item.tool, item.panel, item.creative, item.cols, item.databaseStarter].filter(Boolean).join(':')
     const id = item.choices ? `family:${key}` : key
     return {
-      id, label: item.label, icon: item.icon, group, description: item.hint || undefined, tagKey: item.tagKey,
+      id, label: item.label, icon: item.icon, group, description: item.hint || undefined, tagKey: panelsOnly ? item.tagKey : undefined,
       matchesQuery: query => blockMatches(item, query),
       choose: query => {
         const exact = exactBlockChoice(item, query)
         if (item.choices && !exact) setFamily(item)
         else choose(exact ?? item, query)
-      }, pinned: pins?.includes(id),
-      togglePin: () => act(d => {
+      }, pinned: panelsOnly && pins?.includes(id),
+      togglePin: panelsOnly ? () => act(d => {
         const current = d.settings.blockPins ?? []
         d.settings.blockPins = current.includes(id) ? current.filter(key => key !== id) : [...current, id]
-      }, { history: false })
+      }, { history: false }) : undefined
     }
   }
   const entries = family?.choices ? family.choices.map(item => entry(item, item.category ?? family.label)) : catalog.map(item => entry(item))
-  const pinned = family ? [] : [...entries, ...catalog.flatMap(item => item.choices ?? []).map(item => entry(item))]
+  const pinned = !panelsOnly || family ? [] : [...entries, ...catalog.flatMap(item => item.choices ?? []).map(item => entry(item))]
     .filter(item => item.pinned).map(item => ({ ...item, id: 'pin:' + item.id, group: 'Pinned' }))
   const items = [...pinned, ...entries]
-  const groups = [...new Set(['Pinned', 'Essential blocks', ESSENTIAL_PANELS, ...items.map(item => item.group)])]
+  const groups = [...new Set([...(panelsOnly ? ['Pinned', ESSENTIAL_PANELS] : ['Essential blocks']), ...items.map(item => item.group)])]
   return <Modal title={panelsOnly ? 'Insert a panel' : 'Insert a block'} width={820} className="creation-dialog" onClose={close}>
     {family && <div className="block-picker-path"><Button small kind="ghost" icon="chevron-left" onClick={() => setFamily(null)}>{panelsOnly ? 'All panels' : 'All blocks'}</Button>
       <strong>{family.label}</strong></div>}
     <CatalogBrowser key={family?.label ?? 'root'} items={items} groups={groups}
       searchLabel={family ? 'Search ' + family.label.toLowerCase() : panelsOnly ? 'Search panels' : 'Search blocks'}
       empty={panelsOnly ? 'No matching panels.' : 'No matching blocks.'}
-      secondarySection={family ? undefined : { after: ESSENTIAL_PANELS, title: 'Custom panels', collapse: true }} filterTags={panelsOnly} focusSearch />
-    {!family && templates && <div className="modal-foot"><Button small kind="ghost" icon="copy" onClick={templates}>Block templates</Button></div>}
+      secondarySection={panelsOnly && !family ? { after: ESSENTIAL_PANELS, title: 'Custom panels', collapse: true } : undefined} filterTags={panelsOnly} focusSearch />
+    {!panelsOnly && !family && templates && <div className="modal-foot"><Button small kind="ghost" icon="copy" onClick={templates}>Block templates</Button></div>}
   </Modal>
 }
 
@@ -576,10 +576,10 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
     changeType(id, s.type, s.cols)
   }
 
-  const openBlockPicker = (near?: string, above?: boolean): void => {
+  const openBlockPicker = (near?: string, above?: boolean, panelsOnly?: boolean): void => {
     setSlash(null)
     setInsertContext(null)
-    setInsertMenu({ near, above })
+    setInsertMenu({ near, above, panelsOnly })
   }
 
   const showInsertContext = (event: React.MouseEvent, emptyLine?: string): void => {
@@ -615,7 +615,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
     if (locked || e.nativeEvent.isComposing) return
     if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'Enter') {
       e.preventDefault()
-      openBlockPicker(b.id)
+      openBlockPicker(b.id, false, e.shiftKey)
       return
     }
     if (e.altKey && e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
@@ -933,7 +933,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
             { label: 'Insert a panel', icon: 'layout', onClick: () => setInsertMenu({ panelsOnly: true, emptyLine: insertContext.emptyLine }) }
           ]} />
         </Popover>}
-        {insertMenu && !locked && <BlockLibrary catalog={insertMenu.panelsOnly ? panelCatalog : [...slashCatalog, ...panelCatalog]}
+        {insertMenu && !locked && <BlockLibrary key={insertMenu.panelsOnly ? 'panels' : 'blocks'} catalog={insertMenu.panelsOnly ? panelCatalog : slashCatalog}
           panelsOnly={insertMenu.panelsOnly} close={() => setInsertMenu(null)}
           choose={(item, query) => {
             setInsertMenu(null)
@@ -990,7 +990,11 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
             const choice = panelCatalog.find(entry => item.creative ? entry.creative === item.name : entry.tool === item.type)
             if (choice) applyInsert(b.id, choice)
           }} />; break
-          case 'widget': content = <EmbeddedWidget block={b} pageId={pageId} locked={locked} select={source => set(x => { x.widgetSource = source })} />; break
+          case 'widget': content = <EmbeddedWidget block={b} pageId={pageId} locked={locked}
+            select={source => set(x => { x.widgetSource = source })} setLayout={layout => set(x => {
+              if (layout) (x.panelConfig ??= {}).panelLayout = layout
+              else if (x.panelConfig) delete x.panelConfig.panelLayout
+            })} />; break
           case 'embed': content = <EmbedBlock block={b} locked={locked} set={set} />; break
           case 'equation': content = <EquationBlock block={b} locked={locked} set={set} />; break
           case 'button': content = <ButtonBlock block={b} locked={locked} set={set} addTodos={(lines) => { let after = b.id; for (const t of lines) after = insertAfter(after, { type: 'todo', text: t, indent: b.indent }) }} />; break
@@ -1111,7 +1115,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
             setInsertContext({ anchor: event.currentTarget })
           } else if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault()
-            openBlockPicker()
+            openBlockPicker(undefined, false, event.altKey && event.shiftKey)
           }
         }} onClick={() => {
           const last = blocks[blocks.length - 1]

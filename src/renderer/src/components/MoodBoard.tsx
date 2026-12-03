@@ -15,11 +15,14 @@ const cardKinds = ['note','image','swatch','link','heading'] as const
 const label = (value:string):string => value[0].toUpperCase()+value.slice(1)
 const kindOf = (entry:StudioEntry): NonNullable<StudioEntry['kind']> => cardKinds.find(kind=>kind===entry.kind) ?? (entry.image?'image':entry.color?'swatch':'note')
 
-export function MoodBoardPanel({ pageId, blockId, preview }: {pageId:string;blockId:string;preview?:boolean}): JSX.Element {
+export function MoodBoardPanel({ pageId, blockId, preview, layout, openButton = true }: {
+  pageId:string; blockId:string; preview?:boolean; layout?:string; openButton?:boolean
+}): JSX.Element {
   const page=useData(data=>data.pages[pageId])
   const block=page&&!page.deletedAt?findBlock(page.blocks,blockId):undefined
   if(!block||!isMoodBoard(block))return <Empty icon="layout-grid" title="Mood board unavailable" />
-  return <MoodBoard block={block} locked compact openSource={preview?undefined:()=>openPanelSource({page:pageId,id:blockId,block:true},true)} />
+  const display: Block = layout === 'canvas' || layout === 'gallery' ? { ...block, moodBoard: { ...boardOptions(block), layout } } : block
+  return <MoodBoard block={display} locked compact openSource={preview || !openButton ? undefined : () => openPanelSource({page:pageId,id:blockId,block:true},true)} />
 }
 
 const presets: Record<string,MoodBoardSettings> = {

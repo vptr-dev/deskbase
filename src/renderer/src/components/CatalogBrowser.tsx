@@ -129,9 +129,10 @@ export function CatalogBrowser({ items, groups, searchLabel, empty, filterTags, 
             </button>
             return item.togglePin ? <div key={item.id} className="catalog-pinnable">
               {card}
-              <button type="button" className="icon-btn catalog-pin" aria-pressed={!!item.pinned} aria-label={`Pin ${item.label}`}
-                title={item.pinned ? 'Remove from pinned blocks' : 'Pin block'} onClick={item.togglePin}>
-                <Icon name="pin" size={13} />
+              <button type="button" className="icon-btn catalog-pin" aria-pressed={!!item.pinned}
+                aria-label={`${item.pinned ? 'Unpin' : 'Pin'} ${item.label}`}
+                title={item.pinned ? 'Unpin panel' : 'Pin panel'} onClick={item.togglePin}>
+                <Icon name={item.pinned ? 'x' : 'pin'} size={13} />
               </button>
             </div> : <div className="catalog-card" key={item.id}>{card}</div>
           })}</div>

@@ -295,11 +295,11 @@ export function Ring({ value, size = 44, stroke = 5, color, children }: { value:
   )
 }
 
-export function Segmented<T extends string | number>({ value, options, onChange, small }: { value: T; options: { value: T; label: ReactNode }[]; onChange: (v: T) => void; small?: boolean }): JSX.Element {
+export function Segmented<T extends string | number>({ value, options, onChange, small, className = '' }: { value: T; options: { value: T; label: ReactNode }[]; onChange: (v: T) => void; small?: boolean; className?: string }): JSX.Element {
   return (
-    <div className={`segmented ${small ? 'segmented-sm' : ''}`} role="tablist">
+    <div className={`segmented ${small ? 'segmented-sm' : ''} ${className}`} role="tablist">
       {options.map((o) => (
-        <button key={String(o.value)} role="tab" aria-selected={o.value === value} className={o.value === value ? 'active' : ''} onClick={() => onChange(o.value)}>{o.label}</button>
+        <button type="button" key={String(o.value)} role="tab" aria-selected={o.value === value} className={o.value === value ? 'active' : ''} onClick={() => onChange(o.value)}>{o.label}</button>
       ))}
     </div>
   )

@@ -11,6 +11,7 @@ import { normalizeRepeat, validDay } from './recurrence'
 import { normalizeGoalQuantity } from './goalQuantity'
 import { normalizeBrightnessConfig } from '../../../shared/brightness'
 import { normalizePanelModes } from '../../../shared/panel-families'
+import { panelLayout } from '../../../shared/panel-layout'
 import { boardOptions, boardStrings, isMoodBoard } from '../../../shared/mood-board'
 import { normalizeFasting, spanDuration, streakUnits, validTime } from './timeTracking'
 import { uid } from './util'
@@ -23,7 +24,7 @@ import { normalizeSidebarSections } from './sidebarSections'
 import { blockAlignments, validBlockWidth } from './blockLayout'
 
 /** Matches CURRENT_SCHEMA in src/main/migrations.ts (saving stamps that value anyway). */
-export const SCHEMA = 58
+export const SCHEMA = 59
 
 export const PAGE_TYPES: { type: PageType; name: string; icon: string; desc: string }[] = [
   { type: 'doc', name: 'Page', icon: 'file-text', desc: 'Notes and documents' },
@@ -314,7 +315,9 @@ function normBlocks(list: any[]): Block[] {
     if (out.type === 'tool' && typeof out.ref !== 'string') delete out.ref
     if (out.type === 'connection' && typeof out.connectionId !== 'string') delete out.connectionId
     if (out.type === 'panel' && typeof out.panelType !== 'string') delete out.panelType
-    if ((out.type === 'connection' || out.type === 'panel') && out.panelConfig !== undefined) out.panelConfig = obj(out.panelConfig)
+    if ((out.type === 'connection' || out.type === 'panel' || out.type === 'widget') && out.panelConfig !== undefined) {
+      out.panelConfig = normalizePanelLayoutConfig(out.panelConfig)
+    }
     if (out.type==='panel' && out.panelType && out.panelConfig) normalizePanelModes(out.panelType,out.panelConfig)
     if (out.linkedTaskId !== undefined && (out.type!=='todo' || typeof out.linkedTaskId!=='string' || !out.linkedTaskId)) delete out.linkedTaskId
     if (out.type === 'widget' && (!out.widgetSource || typeof out.widgetSource.id !== 'string' || (out.widgetSource.page !== null && typeof out.widgetSource.page !== 'string'))) delete out.widgetSource
@@ -605,7 +608,7 @@ export function normalize(raw: any): AppData {
       else delete p.trelloBoard
     }
     if (p.type === 'dashboard') p.widgets = Array.isArray(p.widgets) ? p.widgets.filter((w) => w && w.id && w.type).map((w) => ({
-      ...w, config: normalizePanelModes(w.type,obj(w.config)), style: normalizeStyle(w.style,true)
+      ...w, config: normalizePanelModes(w.type, normalizePanelLayoutConfig(w.config)), style: normalizeStyle(w.style,true)
     })) : []
     if (p.source && (p.source.kind !== 'notion' || typeof p.source.id !== 'string')) p.source = null
     if (p.rowOf) p.props = obj(p.props)
@@ -878,8 +881,19 @@ function normalizeLauncher(config: Record<string, any>, game: boolean): void {
   config.shortcuts = shortcuts
 }
 
+function normalizePanelLayoutConfig(raw: unknown): Record<string, any> {
+  const config = { ...obj(raw) }
+  if (config.panelLayout !== undefined) config.panelLayout = panelLayout(config.panelLayout)
+  if (config.panelStyle !== undefined) config.panelStyle = normalizeStyle(config.panelStyle, true)
+  return config
+}
+
 function normalizeDesktopConfig(raw: unknown, type: string): Record<string, any> {
-  const config = normalizePanelModes(type as import('../types').WidgetType,{ ...obj(raw) })
+  const config = normalizePanelModes(type as import('../types').WidgetType, normalizePanelLayoutConfig(raw))
+  if (config.presentation !== undefined) config.presentation = normalizePanelLayoutConfig(config.presentation)
+  if (!Number.isSafeInteger(config.stackOrder) || config.stackOrder < 1) delete config.stackOrder
+  if (!['left', 'right', 'top', 'bottom'].includes(config.stackControls)) delete config.stackControls
+  if (typeof config.stackWheel !== 'boolean') delete config.stackWheel
   if (isDesktopLauncher(type)) normalizeLauncher(config, type === 'game-launcher')
   for (const [mode,view] of Object.entries(config.panelModes ?? {})) {
     if (isDesktopLauncher(mode)) normalizeLauncher(view as Record<string,any>,mode==='game-launcher')

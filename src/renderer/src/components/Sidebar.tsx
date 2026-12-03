@@ -437,6 +437,8 @@ export function Sidebar({ pageActions }: { pageActions?: ReactNode }): JSX.Eleme
       <div className="sidebar-bottom">
         <UpdatePill />
         <div className="sidebar-footer-icons">
+          <button className={'icon-btn' + (current === '@keybinds' ? ' active' : '')} title="Keybinds (Ctrl+/)" aria-label="Keybinds"
+            aria-current={current === '@keybinds' ? 'page' : undefined} onClick={() => openView('@keybinds')}><Icon name="keyboard" size={15} /></button>
           <button className={'icon-btn' + (current === '@trash' ? ' active' : '')} title="Trash" aria-label="Trash" aria-current={current === '@trash' ? 'page' : undefined} onClick={() => openView('@trash')}><Icon name="trash" size={15} /></button>
           <button className={'icon-btn' + (current === '@appearance' ? ' active' : '')} title="Appearance" aria-label="Appearance" onClick={() => openView('@appearance')}><Icon name="palette" size={15} /></button>
           <button className={'icon-btn' + (current === '@settings' ? ' active' : '')} title="Settings" aria-label="Settings" aria-current={current === '@settings' ? 'page' : undefined} onClick={() => openSettings()}><Icon name="settings" size={15} /></button>

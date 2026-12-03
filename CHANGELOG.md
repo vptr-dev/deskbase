@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 1.10.0 — 2026-12-03
+
+- Split tabs by dragging to any edge. Resize the dividers and drag tabs back out of a split.
+- Customize panel layout, appearance and behavior with wider controls and a live desktop preview.
+- Stack panels by dropping them together on the monitor map, reorder stack members and reset panel positions from Desktop.
+- Open the searchable Keybinds page from the sidebar and use new desktop and split-tab shortcuts.
+- Browse document blocks and panels in separate pickers. Pin panels and click the cross to unpin them.
+- Keep the app background stable while scrolling and prevent incidental wheel changes to Edit and View.
+
 ## 1.9.0 — 2026-12-03
 
 - Pick page panels and whole pages directly from Desktop. Customize each panel’s layout and appearance and stack panels to share space.

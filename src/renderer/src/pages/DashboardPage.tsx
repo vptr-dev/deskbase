@@ -1,4 +1,5 @@
 import { isDesktopOnlyPanel } from '../../../shared/page-panel-sources'
+import { panelLayout } from '../../../shared/panel-layout'
 import { groupPanelChoices, panelFamily } from '../../../shared/panel-families'
 import { isWorkflowType } from '../lib/workflowBlocks'
 import { confirmAction } from '../lib/confirmation'
@@ -154,7 +155,7 @@ function AddWidgetDialog({ pageId, onClose }: { pageId: string; onClose: () => v
     return next
   })
   return (
-    <Modal onClose={onClose} width={720} title={draft ? widgetDef(draft.type).name : 'Add a panel'}>
+    <Modal onClose={onClose} width={760} className={draft ? 'panel-settings' : undefined} title={draft ? widgetDef(draft.type).name : 'Add a panel'}>
       <div className="modal-body">
         {draft ? <WidgetConfigFields w={draft} selfPageId={pageId} set={(key,value) => patch(x => { x.config[key]=value })} patch={patch}/>
           : <WidgetGallery onPick={pick}/>}
@@ -166,19 +167,16 @@ function AddWidgetDialog({ pageId, onClose }: { pageId: string; onClose: () => v
 }
 
 function WidgetSettings({ pageId, w, onClose }: { pageId: string; w: Widget; onClose: () => void }): JSX.Element {
-  const [tab, setTab] = useState<'content' | 'style'>('content')
+  const [tab, setTab] = useState<'content' | 'layout' | 'style'>('content')
   const patch = (fn: (x: AnyWidget & { style?: Partial<WidgetStyle> }) => void, key?: string): void => patchWidget(pageId, w.id, fn as (x: Widget) => void, key)
   const st = fullStyle(DASH_STYLE, w.style, 'auto')
   return (
-    <Modal onClose={onClose} width={560}>
-      <div className="modal-head row between">
-        <h3>{widgetDef(w.type).name}</h3>
-        <Segmented small value={tab} onChange={setTab} options={[{ value: 'content', label: 'Content' }, { value: 'style', label: 'Style' }]} />
-      </div>
+    <Modal onClose={onClose} width={760} title={widgetDef(w.type).name + ' settings'} className="panel-settings">
       <div className="modal-body">
-        {tab === 'content' ? <>
-          <TitleField w={w} setTitle={(t) => patch((x) => { x.title = t }, 'wtitle:' + w.id)} />
-          <WidgetConfigFields w={w} selfPageId={pageId} set={(k, v) => patch((x) => { x.config[k] = v }, 'wcfg:' + w.id + k)} patch={(fn) => patch(fn)} />
+        <Segmented small className="panel-settings-tabs" value={tab} onChange={setTab} options={[{ value: 'content', label: 'Content' }, { value: 'layout', label: 'Layout' }, { value: 'style', label: 'Appearance' }]} />
+        {tab !== 'style' ? <>
+          {tab === 'content' && <TitleField w={w} setTitle={(t) => patch((x) => { x.title = t }, 'wtitle:' + w.id)} />}
+          <WidgetConfigFields w={w} section={tab} selfPageId={pageId} set={(k, v) => patch((x) => { x.config[k] = v }, 'wcfg:' + w.id + k)} patch={(fn) => patch(fn)} />
         </> : (
           <StyleFields style={st} inherit={w.style} set={(p) => patch((x) => { x.style = { ...(x.style ?? {}), ...p } }, 'wstyle:' + w.id)} />
         )}
@@ -321,6 +319,7 @@ export function DashboardGrid({ pageId, bare, layoutReadOnly }: { pageId: string
             const g = drag?.id === w.id ? drag : w
             const title = widgetTitle(w, d)
             const st = fullStyle(DASH_STYLE, w.style, auto)
+            const layout = panelLayout(w.config.panelLayout)
             return (
               <WidgetActionHost key={w.id} data-panel-id={w.id} widget={w} name={widgetTitle(w,d) || widgetDef(w.type).name} source={{page:pageId,id:w.id}}
                 resetTimer={() => patchWidget(pageId,w.id,x => { x.config.endsAt = null; x.config.left = null })}
@@ -330,16 +329,16 @@ export function DashboardGrid({ pageId, bare, layoutReadOnly }: { pageId: string
                   copy.id = uid(); copy.y = Math.max(0,...(p.widgets ?? []).map(v => v.y + v.h)); (p.widgets ??= []).push(copy)
                 }) }] : []}
                 className={`widget wt-${w.type} ${widgetClass(st)} ${drag?.id === w.id ? 'dragging' : ''}`} style={{ ...widgetVars(st), gridColumn: `${g.x + 1} / span ${g.w}`, gridRow: `${g.y + 1} / span ${g.h}` }}>
-                {((title && st.header) || editing) && (
-                  <div className="widget-head" onPointerDown={editing ? (e) => startDrag(e, w, 'move') : undefined}>
+                {((title && st.header && layout.title !== 'hidden') || editing) && (
+                  <div className="widget-head" data-position={layout.title} data-align={layout.titleAlign} onPointerDown={editing ? (e) => startDrag(e, w, 'move') : undefined}>
                     {editing && <Icon name="grip" size={14} className="muted" />}
-                    <span className="widget-title ellipsis">{title}</span>
+                    <span className="widget-title ellipsis">{layout.title !== 'hidden' && title}</span>
                     {editing && <>
                       <button className="icon-btn" title="Panel settings" onPointerDown={(e) => e.stopPropagation()} onClick={() => setSettingsFor(w.id)}><Icon name="settings" size={14} /></button>
                     </>}
                   </div>
                 )}
-                <PanelBody><WidgetBody w={w} patchConfig={edit=>patchWidget(pageId,w.id,x=>edit(x.config))}
+                <PanelBody config={w.config}><WidgetBody w={w} patchConfig={edit=>patchWidget(pageId,w.id,x=>edit(x.config))}
                   setConfig={(k, v) => patchWidget(pageId, w.id, (x) => { x.config[k] = v }, 'wcfg:' + w.id + k)} /></PanelBody>
                 {editing && <span className="widget-resize" title="Resize" onPointerDown={(e) => startDrag(e, w, 'resize')}><Icon name="resize" size={12} /></span>}
               </WidgetActionHost>

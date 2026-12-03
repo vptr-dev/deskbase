@@ -735,11 +735,13 @@ export const ENGINES: Record<string, { name: string; url: string }> = {
 export function SearchWidget({ cfg }: { cfg: Cfg }): JSX.Element {
   const [q, setQ] = useState('')
   const engine = ENGINES[cfg.engine] ?? ENGINES.google
-  const go = (): void => { const s = q.trim(); if (!s) return; api.launch(engine.url + encodeURIComponent(s)); setQ('') }
+  const go = (): void => { const s = q.trim(); if (!s) return; api.launch(engine.url + encodeURIComponent(s)); if (!cfg.searchRetain) setQ('') }
   return (
     <div className="pk pk-search">
-      <Icon name="search" size={16} />
-      <input data-widget-action="Enter a search" className="pk-search-input" value={q} placeholder={`Search ${engine.name}`} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') go() }} />
+      {cfg.searchButton !== 'left' && cfg.searchButton !== 'right' && <Icon name="search" size={16} />}
+      {cfg.searchButton === 'left' && <button className="icon-btn" type="button" aria-label="Search" disabled={!q.trim()} onClick={go}><Icon name="search" size={16} /></button>}
+      <input aria-label="Search query" data-widget-action="Enter a search" className="pk-search-input" value={q} placeholder={cfg.searchPlaceholder || `Search ${engine.name}`} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') go() }} />
+      {cfg.searchButton === 'right' && <button className="icon-btn" type="button" aria-label="Search" disabled={!q.trim()} onClick={go}><Icon name="search" size={16} /></button>}
     </div>
   )
 }
