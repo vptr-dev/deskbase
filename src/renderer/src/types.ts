@@ -276,6 +276,8 @@ export interface HomeProfile {
   reading?:{active:boolean;page?:string;style:'paper'|'dark'|'soft';font:'serif'|'system';hidden?:string[]}
 }
 export interface Page {
+  /** Sidebar heading for a top-level page. */
+  sidebarSection?: string
   tags?: string[]
   /** Backing data for a panel owned by its parent document. */
   inlineTool?: boolean
@@ -352,7 +354,7 @@ export interface DbProp {
   /** formula: an expression over the other properties, e.g. prop("Price") * 2 */
   formula?: string
 }
-export type ViewType = 'table' | 'board' | 'gallery' | 'list' | 'calendar' | 'timeline' | 'chart' | 'form'
+export type ViewType = 'table' | 'board' | 'gallery' | 'list' | 'calendar' | 'timeline' | 'chart' | 'form' | 'checklist' | 'sections'
 export interface DbChart { kind: 'bar' | 'hbar' | 'line' | 'donut'; by: string | null; value: string | null; fn: 'count' | 'sum' | 'avg' }
 export interface DbFilter { id: string; prop: string; op: 'is' | 'not' | 'contains' | 'empty' | 'notEmpty' | 'gt' | 'lt' | 'checked' | 'unchecked'; value?: any }
 export interface DbView {
@@ -361,6 +363,7 @@ export interface DbView {
   name: string
   type: ViewType
   groupBy?: string | null
+  checkProp?: string
   dateProp?: string | null
   sort?: { prop: string; dir: 'asc' | 'desc' } | null
   filters?: DbFilter[]
@@ -376,6 +379,7 @@ export interface DbSchema { props: DbProp[]; views: DbView[] }
 
 // ---------- dashboards ----------
 export type WidgetType =
+  | 'screen-time' | 'word-definition'
   | import('./lib/workflowBlocks').WorkflowType
   | import('../../shared/services').ServiceId
   | 'value' | 'chart' | 'progress' | 'tasks' | 'habits' | 'database' | 'calendar' | 'clock'
@@ -778,6 +782,7 @@ export interface Settings {
   density: 'comfortable' | 'compact'
   font: 'system' | 'serif' | 'mono'
   sidebarWidth: number
+  sidebarSections?: import('./lib/sidebarSections').SidebarSection[]
   sidebarCollapsed: boolean
   weekStart: 0 | 1
   use24h: boolean

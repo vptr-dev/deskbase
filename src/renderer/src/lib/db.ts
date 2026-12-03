@@ -37,6 +37,8 @@ export const VIEW_TYPES: { type: ViewType; name: string; icon: string }[] = [
   { type: 'table', name: 'Table', icon: 'table' },
   { type: 'board', name: 'Board', icon: 'board' },
   { type: 'gallery', name: 'Gallery', icon: 'gallery' },
+  { type: 'checklist', name: 'Checklist', icon: 'list-todo' },
+  { type: 'sections', name: 'Sections', icon: 'layers' },
   { type: 'list', name: 'List', icon: 'list' },
   { type: 'calendar', name: 'Calendar', icon: 'calendar' },
   { type: 'timeline', name: 'Timeline', icon: 'calendar-range' },
@@ -231,6 +233,7 @@ function removeProperty(dbId: string, propId: string): void {
     db.props = db.props.filter((p) => p.id !== propId)
     for (const v of db.views) {
       if (v.groupBy === propId) v.groupBy = null
+      if (v.checkProp === propId) delete v.checkProp
       if (v.dateProp === propId) v.dateProp = null
       if (v.sort?.prop === propId) v.sort = null
       v.filters = (v.filters ?? []).filter((f) => f.prop !== propId)
@@ -415,7 +418,8 @@ export function newView(type: ViewType, db: DbSchema): DbView {
     type,
     filters: [],
     hidden: [],
-    groupBy: type === 'board' ? groupable?.id ?? null : null,
+    groupBy: type === 'board' || type === 'sections' ? groupable?.id ?? null : null,
+    ...(type === 'checklist' ? { checkProp: db.props.find(p => p.type === 'checkbox')?.id } : {}),
     dateProp: type === 'calendar' || type === 'timeline' ? date?.id ?? null : null,
     ...(type === 'chart' ? { chart: { kind: 'bar' as const, by: groupable?.id ?? null, value: null, fn: 'count' as const } } : {}),
     cardProps: db.props.slice(0, 3).map((p) => p.id)

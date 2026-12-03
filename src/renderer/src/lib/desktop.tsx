@@ -560,7 +560,7 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
           <span>{link.page && data.pages[link.page]?.deletedAt ? 'Source is in Trash.' : 'Source unavailable'}</span>
           <button type="button" className="link small" onClick={()=>{runCommand(id,'edit');void api.showMain()}}>Choose another source</button>
         </div> :
-          <WidgetBody desktop w={widget} patchConfig={setContent}
+          <WidgetBody desktop w={widget} databaseDisplay={w.config.databaseDisplay} patchConfig={setContent}
             setConfig={(key, value) => setContent(config => { config[key] = value }, 'dcfg:' + id + key)} />}
         </LayoutViewContext.Provider></PanelBody>
         {editing && (

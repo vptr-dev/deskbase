@@ -249,11 +249,11 @@ export function MediaWidget({ cfg }: { cfg: Cfg }): JSX.Element {
         <div className="media-title ellipsis" title={m.title}>{m.title}</div>
         <div className="media-artist muted ellipsis">{[m.artist, cfg.app !== false ? appName(m.app) : ''].filter(Boolean).join(' · ')}</div>
         {cfg.progress !== false && !!m.dur && <div className="media-bar"><span style={{ width: `${(pos / m.dur) * 100}%` }} /><em>{mmss(pos)}</em><em>{mmss(m.dur)}</em></div>}
-        <div className="media-ctl">
+        {cfg.mediaControls !== false && <div className="media-ctl">
           <button data-widget-action="Previous track" title="Previous" disabled={m.canPrev === false} onClick={() => api.media.control('prev')}><Icon name="skipBack" size={16} /></button>
           <button data-widget-action={m.playing ? 'Pause playback' : 'Play'} className="main" title={m.playing ? 'Pause' : 'Play'} onClick={() => api.media.control('toggle')}><Icon name={m.playing ? 'pause' : 'play'} size={18} /></button>
           <button data-widget-action="Next track" title="Next" disabled={m.canNext === false} onClick={() => api.media.control('next')}><Icon name="skip" size={16} /></button>
-        </div>
+        </div>}
       </div>
     </div>
   )

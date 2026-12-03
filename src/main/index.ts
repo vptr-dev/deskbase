@@ -1,6 +1,8 @@
 import { cleanStorage, previewCleanup, type CleanupKind } from './storage'
 import { registerDesktopLaunchers } from './desktop-launchers'
 import { registerLauncherFiles } from './launcher-files'
+import { registerPhotoFolders } from './photo-folders'
+import { registerScreenTime, syncScreenTimePanels } from './screen-time'
 import { pathToFileURL } from 'node:url'
 import { registerMedia } from './media'
 import { registerConnections } from './connections'
@@ -303,10 +305,10 @@ function registerIpc(): void {
 
   ipcMain.handle('vault:status',()=>({enabled:protectedData(dataDir()),locked:lockedData(dataDir())}))
   ipcMain.handle('vault:change',(_e,password:string,action:'enable'|'disable'|'unlock')=>setProtection(dataDir(),password,action))
-  ipcMain.handle('data:load', () => {const result=loadData();updateTrayTasks(result.data);return result})
-  ipcMain.handle('data:save', (_e, data) => { saveData(data); updateTrayTasks(data); return true })
+  ipcMain.handle('data:load', () => {const result=loadData();updateTrayTasks(result.data);syncScreenTimePanels(result.data);return result})
+  ipcMain.handle('data:save', (_e, data) => { saveData(data); updateTrayTasks(data); syncScreenTimePanels(data); return true })
   ipcMain.on('data:saveSync', (e, data) => {
-    try { saveData(data); e.returnValue = true } catch { e.returnValue = false }
+    try { saveData(data); syncScreenTimePanels(data); e.returnValue = true } catch { e.returnValue = false }
   })
 
   ipcMain.handle('data:export', async (_e, text: string, defaultName: string) => {
@@ -422,6 +424,7 @@ function registerIpc(): void {
   // Launcher panels: a website, an app link (mailto:, spotify:, steam:…) or a file, folder or program on this PC.
   ipcMain.handle('net:linkInfo', (_e, url: string) => linkInfo(String(url ?? '')))
   registerLauncherFiles(() => mainWindow)
+  registerPhotoFolders(() => mainWindow)
   registerDesktopLaunchers()
   ipcMain.handle('app:launch', async (_e, target: string) => {
     const t = String(target ?? '').trim()
@@ -463,6 +466,7 @@ if (!app.requestSingleInstanceLock()) {
     registerAi()
     registerConnections()
     registerMedia()
+    registerScreenTime()
     createWindow()
     applyTray()
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })

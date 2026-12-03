@@ -11,7 +11,7 @@ import { emojiToIcon, isEmoji } from '../shared/emoji-icons'
 import { migratePagePanels } from '../shared/page-panel-sources'
 import type { AppData } from '../renderer/src/types'
 
-export const CURRENT_SCHEMA = 54
+export const CURRENT_SCHEMA = 56
 
 type Raw = Record<string, any>
 
@@ -361,6 +361,12 @@ migrations[52] = d => d
 
 // Page headers use optional visibility preferences. Existing artwork and properties are retained.
 migrations[53] = d => d
+
+// Custom sidebar headings are optional. Existing root pages stay under Pages.
+migrations[54] = d => d
+
+// Desktop media preferences and database views are optional for existing records.
+migrations[55] = d => d
 
 export function migrate(input: Raw): { data: Raw; from: number; changed: boolean } {
   let data: Raw = input && typeof input === 'object' ? input : {}

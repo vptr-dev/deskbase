@@ -5,7 +5,7 @@ import { sourceNameTaken } from '../lib/pageNames'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { newTab, reopenTab } from '../lib/tabs'
 import { updatePage, createConnectionPage, createFolder, createCreativePage, createToolDocument, createPage, getData, openPage, openSettings, openView, setOverlay, setSettings, setAppearance, toast, useApp, useData, undo, redo } from '../store'
-import { PAGE_TYPES, typeInfo } from '../lib/defaults'
+import { databaseStarters, PAGE_TYPES, typeInfo } from '../lib/defaults'
 import { CONN_INFO, useFeeds } from '../lib/connections'
 import { api, isDesktop } from '../lib/api'
 import { exportAll } from '../lib/exporters'
@@ -92,6 +92,16 @@ export function NewPageDialog(): JSX.Element {
   }))
   items.push({ id: 'folder', tagKey: 'page-type:folder', group: 'Writing', icon: 'folder', label: 'Folder',
     description: 'Group related pages', choose: makeFolder })
+  items.push({ id:'database', tagKey:'page-type:database', group:'Databases', icon:'database', label:'Database',
+    description:'Create a database and choose its fields and views', choose:() => make('database') })
+  items.push(...databaseStarters.map(starter => ({
+    id: 'database-' + starter.id, tagKey:'page-preset:database-' + starter.id, group:'Databases', icon:starter.icon,
+    label:starter.name, description:starter.description, choose:() => {
+      if (rejectDuplicate('database')) return
+      createToolDocument('database', arg?.parentId ?? null, title.trim() || starter.name, undefined, starter.id)
+      setOverlay(null)
+    }
+  })))
   items.push(...connectionCatalog(connections, withConnection))
   items.push(...templates.map(t => ({ id: t.id, tagKey: 'page:' + t.id, group: 'Templates', icon: t.icon || typeInfo(t.type).icon,
     label: t.title || 'Untitled', description: typeInfo(t.type).name, tags: t.tags, choose: () => fromTemplate(t.id) })))
@@ -107,7 +117,7 @@ export function NewPageDialog(): JSX.Element {
         </div>
         {nameError && <p className="source-error" role="alert">{nameError}</p>}
       </div>
-      <CatalogBrowser items={items} groups={[...pageGroups, 'Connections', ...(templates.length ? ['Templates'] : [])]}
+      <CatalogBrowser items={items} groups={[...pageGroups, 'Databases', 'Connections', ...(templates.length ? ['Templates'] : [])]}
         searchLabel="Search page types" empty="No page types match." filterTags groupContent={group => group === 'Templates' ? (
           <label className="row gap-xs small">Template lists<select className="input input-sm" value={mode} onChange={e => setMode(e.target.value as TemplateMode)}>
             <option value="linked">Link to existing lists</option><option value="fresh">Start with fresh lists</option>

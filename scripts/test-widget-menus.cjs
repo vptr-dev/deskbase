@@ -220,7 +220,8 @@ if (!process.versions.electron) {
       await evaluate(tasks.win, 'document.querySelector(".dw .widget-title")?.textContent === "Renamed task panel" && !document.querySelector(".dw .task-title")'))
     console.log('The desktop panel and linked inline block share their filter.')
 
-    await evaluate(main, `document.querySelector('button[aria-label="New folder"]').click()`)
+    await evaluate(main, `document.querySelector('button[aria-label="Pages options"]').click()`)
+    await evaluate(main, `[...document.querySelectorAll('.sidebar-popover [role="menuitem"]')].find(button => button.innerText.trim() === 'New folder').click()`)
     await waitFor('folder name input', () => evaluate(main, `!!document.querySelector('#folder-title')`))
     await setInput(main, '#folder-title', 'Private projects')
     await evaluate(main, `[...document.querySelectorAll('button')].find(button => button.innerText === 'Create folder').click()`)
@@ -384,9 +385,10 @@ if (!process.versions.electron) {
     await evaluate(main, 'document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))')
     assert.equal(await evaluate(main, '__desk.getData().pages["native-linked-planner"].blocks.length'), beforeBlocks)
     await blockKey({ altKey: true })
+    await evaluate(main, '[...document.querySelectorAll(\'[aria-label="Insert a block"] .type-card\')].find(b => b.querySelector("strong")?.textContent === "Heading").click()')
     await evaluate(main, 'document.querySelector(\'[aria-label="Pin Heading 2"]\').click()')
     assert.equal(await evaluate(main, '__desk.getData().settings.blockPins.includes("h2")'), true)
-    await evaluate(main, '[...document.querySelectorAll(\'[aria-label="Insert a block"] .type-card\')].find(b => b.innerText.trim() === "Heading 2").click()')
+    await evaluate(main, '[...document.querySelectorAll(\'[aria-label="Insert a block"] .type-card\')].find(b => b.querySelector("strong")?.textContent === "Heading 2").click()')
     assert.equal(await evaluate(main, `(() => {
       const blocks = __desk.getData().pages['native-linked-planner'].blocks
       return blocks[blocks.findIndex(b => b.id === 'block-keyboard-test') + 1].type

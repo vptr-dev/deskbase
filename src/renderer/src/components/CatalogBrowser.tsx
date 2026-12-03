@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { cardTags, catalogTagNames } from '../lib/catalogTags'
 import { CONN_INFO } from '../lib/connections'
 import type { PageCatalogItem } from '../lib/pageCatalog'
@@ -19,7 +19,8 @@ export interface CatalogEntry {
   tagKey?: string
   fallbackTagKey?: string
   chosen?: boolean
-  choose: () => void
+  choose: (query: string) => void
+  matchesQuery?: (query: string) => boolean
   pinned?: boolean
   togglePin?: () => void
 }
@@ -43,9 +44,10 @@ export function connectionCatalog(connections: Connection[], choose: (id?: strin
   })]
 }
 
-export function CatalogBrowser({ items, groups, searchLabel, empty, filterTags, focusSearch, groupContent }: {
+export function CatalogBrowser({ items, groups, searchLabel, empty, filterTags, focusSearch, groupContent, secondarySection }: {
   items: CatalogEntry[]; groups: string[]; searchLabel: string; empty: string
   filterTags?: boolean; focusSearch?: boolean; groupContent?: (group: string) => ReactNode
+  secondarySection?: { after: string; title: string }
 }): JSX.Element {
   const [category, setCategory] = useState('')
   const [query, setQuery] = useState('')
@@ -59,15 +61,19 @@ export function CatalogBrowser({ items, groups, searchLabel, empty, filterTags, 
   const tagValue = (name: string): string => `tag:${name.toLowerCase()}`
   const selectedTag = tag === 'untagged' || tags.some(name => tagValue(name) === tag) ? tag : ''
   useEffect(() => { if (tag !== selectedTag) setTag(selectedTag) }, [tag, selectedTag])
-  const currentCategory = groups.includes(category) ? category : ''
+  const availableGroups = groups.filter(group => items.some(item => item.group === group))
+  const currentCategory = availableGroups.includes(category) ? category : ''
   const visible = choices.filter(({ item, tags }) => {
     const text = [item.label, item.description, item.group, item.keywords, ...tags].join(' ').toLowerCase()
     const matchesTag = !selectedTag || (selectedTag === 'untagged' ? !tags.length : tags.some(name => tagValue(name) === selectedTag))
-    return (!currentCategory || item.group === currentCategory) && matchesTag && terms.every(term => text.includes(term))
+    return (!currentCategory || item.group === currentCategory) && matchesTag &&
+      (item.matchesQuery ? item.matchesQuery(query) : terms.every(term => text.includes(term)))
   })
+  const firstSecondaryGroup = secondarySection && groups.slice(groups.indexOf(secondarySection.after) + 1)
+    .find(group => visible.some(({ item }) => item.group === group))
   return <div className="modal-body creation-browser">
     <nav className="creation-categories" aria-label="Categories">
-      {['', ...groups].map(group => <button type="button" className="chip-btn" key={group} aria-pressed={currentCategory === group}
+      {['', ...availableGroups].map(group => <button type="button" className="chip-btn" key={group} aria-pressed={currentCategory === group}
         onClick={() => setCategory(group)}>{group || 'All'}</button>)}
     </nav>
     <div className="creation-results" ref={results}>
@@ -102,7 +108,7 @@ export function CatalogBrowser({ items, groups, searchLabel, empty, filterTags, 
             const edit = (): void => setTagEditor({ card: {
               key: item.tagKey ?? item.id, label: item.label, inherited: item.tags, fallbackKey: item.fallbackTagKey
             } })
-            const card = <button type="button" className="type-card" aria-current={item.chosen || undefined} onClick={item.choose}
+            const card = <button type="button" className="type-card" aria-current={item.chosen || undefined} onClick={() => item.choose(query)}
               aria-keyshortcuts={filterTags ? 'Shift+F10 ContextMenu' : undefined}
               title={filterTags ? 'Right-click to assign tags' : undefined}
               onContextMenu={filterTags ? event => { event.preventDefault(); event.stopPropagation(); event.currentTarget.focus(); edit() } : undefined}
@@ -130,12 +136,14 @@ export function CatalogBrowser({ items, groups, searchLabel, empty, filterTags, 
             </div> : <div className="catalog-card" key={item.id}>{card}</div>
           })}</div>
         </>
-        if (collapsedGroups.has(group)) return <details key={group} className="creation-group catalog-collapsible"
-          open={currentCategory === group || terms.length > 0 || !!selectedTag}>
-          <summary><Icon name="chevron-right" size={14} />{group}</summary>
-          {content}
-        </details>
-        return <section key={group} className="creation-group"><h4>{group}</h4>{content}</section>
+        return <Fragment key={group}>
+          {secondarySection && group === firstSecondaryGroup && <h3 className="catalog-secondary-heading">{secondarySection.title}</h3>}
+          {collapsedGroups.has(group) ? <details className="creation-group catalog-collapsible"
+            open={currentCategory === group || terms.length > 0 || !!selectedTag}>
+            <summary><Icon name="chevron-right" size={14} />{group}</summary>
+            {content}
+          </details> : <section className="creation-group"><h4>{group}</h4>{content}</section>}
+        </Fragment>
       })}
       {!visible.length && <div className="catalog-empty muted small"><Icon name="search" size={17} />{empty}</div>}
     </div>

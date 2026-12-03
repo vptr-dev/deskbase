@@ -3,7 +3,8 @@ import { LayoutViewContext } from '../components/ModeSwitch'
 import { useDropHighlight } from '../components/ui'
 import { confirmAction } from '../lib/confirmation'
 import { useMemo, useRef, useState } from 'react'
-import { act, getData, openPage, useData } from '../store'
+import { act, getData, openPage, setOverlay, useApp, useData } from '../store'
+import { databaseDisplay } from '../../../shared/database-display'
 import type { DbFilter, DbProp, DbSchema, DbView, Page, PropType } from '../types'
 import {
   TITLE, PROP_TYPES, ROLLUP_FNS, VIEW_TYPES, addOption, addProp, addRow, addRowFrom, addTemplate, cellValue, deleteProp, deleteRows, filterOps, formatNumber, formulaResult, hasOptions,
@@ -13,7 +14,7 @@ import { FORMULA_FUNCTIONS, formulaText } from '../lib/formula'
 import { ChartSvg, chartData, chartGroupable, chartTitleOf } from '../components/DbChart'
 import { COLORS, coverStyle } from '../lib/defaults'
 import { DAYS_SHORT, MONTHS_LONG, addDays, friendlyDay, parseDay, today, uid, weekStartOf } from '../lib/util'
-import { SourceSelect, Button, ColorDots, Empty, Menu, type MenuItem, Popover, Progress, Segmented } from '../components/ui'
+import { SourceSelect, Button, ColorDots, Empty, Menu, type MenuItem, Modal, Popover, Progress, Segmented } from '../components/ui'
 import { Glyph, Icon } from '../components/Icon'
 import { selectRoutineItem, useRoutineSelection } from '../lib/routines'
 import { api } from '../lib/api'
@@ -445,20 +446,72 @@ function GalleryView({ dbId, db, view, rows }: { dbId: string; db: DbSchema; vie
   )
 }
 
+function listFields(db: DbSchema, view: DbView, except?: string): DbProp[] {
+  return db.props.filter(p => p.id !== except && (view.cardProps ?? []).includes(p.id))
+}
+
+function DatabaseListRow({ row, fields }: { row: Page; fields: DbProp[] }): JSX.Element {
+  return <button type="button" className="db-list-row" onClick={e => openPageTab(row.id, e.altKey)}>
+    <span className="db-list-title">{row.icon ? <Glyph value={row.icon} size={14} /> : <Icon name="note" size={14} />} <span className="ellipsis">{row.title || 'Untitled'}</span></span>
+    <span className="spacer" />
+    {fields.map(p => <PropView key={p.id} prop={p} v={cellValue(getData(), row, p)} />)}
+  </button>
+}
+
 function ListView({ dbId, db, view, rows }: { dbId: string; db: DbSchema; view: DbView; rows: Page[] }): JSX.Element {
-  const shown = db.props.filter((p) => (view.cardProps ?? []).includes(p.id))
+  const fields = listFields(db, view)
   return (
     <div className="db-list glass">
-      {rows.map((r) => (
-        <button key={r.id} className="db-list-row" onClick={e => openPageTab(r.id, e.altKey)}>
-          <span className="db-list-title">{r.icon || <Icon name="note" size={14} />} <span className="ellipsis">{r.title || 'Untitled'}</span></span>
-          <span className="spacer" />
-          {shown.map((p) => <PropView key={p.id} prop={p} v={cellValue(getData(), r, p)} />)}
-        </button>
-      ))}
+      {rows.map(row => <DatabaseListRow key={row.id} row={row} fields={fields} />)}
       <button className="db-new-row" onClick={() => addRow(dbId, defaultsFromFilters(view))}><Icon name="plus" size={14} /> New</button>
     </div>
   )
+}
+
+function checkboxOf(db: DbSchema, view: DbView): DbProp | undefined {
+  const boxes = db.props.filter(prop => prop.type === 'checkbox')
+  return boxes.find(prop => prop.id === view.checkProp) ?? boxes[0]
+}
+
+function ChecklistView({ dbId, db, view, rows, viewing }: { dbId: string; db: DbSchema; view: DbView; rows: Page[]; viewing: boolean }): JSX.Element {
+  const check = checkboxOf(db, view)
+  const fields = listFields(db, view, check?.id)
+  return <div className="db-list glass db-checklist">
+    {!check && <div className="row wrap gap-sm pad"><span className="muted small">Add a checkbox property to mark records complete.</span>
+      {!viewing && <Button small icon="plus" onClick={() => addProp(dbId, 'checkbox', 'Done')}>Add checkbox</Button>}
+    </div>}
+    {rows.map(row => <div key={row.id} className="db-checklist-row">
+      {check && <input type="checkbox" aria-label={`${check.name} for ${row.title || 'Untitled'}`} checked={!!row.props?.[check.id]} onChange={e => setRowProp(row.id, check.id, e.target.checked)} />}
+      <DatabaseListRow row={row} fields={fields} />
+    </div>)}
+    <button type="button" className="db-new-row" onClick={() => addRow(dbId, defaultsFromFilters(view))}><Icon name="plus" size={14} /> New</button>
+  </div>
+}
+
+function SectionsView({ dbId, db, view, rows }: { dbId: string; db: DbSchema; view: DbView; rows: Page[] }): JSX.Element {
+  const group = db.props.find(p => p.id === view.groupBy && (p.type === 'status' || p.type === 'select'))
+  if (!group) return <ListView dbId={dbId} db={db} view={view} rows={rows} />
+  const fields = listFields(db, view, group.id)
+  const options = group.options ?? []
+  const buckets = new Map<string, Page[]>(options.map(option => [option.id, []]))
+  const uncategorized: Page[] = []
+  for (const row of rows) {
+    const items = buckets.get(row.props?.[group.id]) ?? uncategorized
+    items.push(row)
+  }
+  return <div className="db-sections">
+    {[...options, { id: '', name: 'Uncategorized' }].map(option => {
+      const items = buckets.get(option.id) ?? uncategorized
+      if (!items.length && !option.id) return null
+      return <details className="db-section" key={option.id} open>
+        <summary><Icon name="chevron-right" size={14} /><strong>{option.name}</strong><span className="muted small">{items.length}</span></summary>
+        <div className="db-list">
+          {items.map(row => <DatabaseListRow key={row.id} row={row} fields={fields} />)}
+          <button type="button" className="db-new-row" onClick={() => addRow(dbId, { ...defaultsFromFilters(view), [group.id]: option.id || null })}><Icon name="plus" size={14} /> New</button>
+        </div>
+      </details>
+    })}
+  </div>
 }
 
 const dayDiff = (a: string, b: string): number => Math.round((parseDay(a).getTime() - parseDay(b).getTime()) / 86400000)
@@ -706,7 +759,9 @@ function ToolbarPop({ icon, label, active, children }: { icon: string; label: st
 
 // ---------- the database ----------
 /** A database with its views. Used as a page and inside dashboard widgets. */
-export function DatabaseView({ dbId, viewId, embedded, layoutReadOnly }: { dbId: string; viewId?: string; embedded?: boolean; layoutReadOnly?: boolean }): JSX.Element {
+export function DatabaseView({ dbId, viewId, embedded, layoutReadOnly, hideToolbar, compact }: {
+  dbId: string; viewId?: string; embedded?: boolean; layoutReadOnly?: boolean; hideToolbar?: boolean; compact?: boolean
+}): JSX.Element {
   const page = useData((d) => d.pages[dbId])
   const all = useData((d) => d.pages)
   const rows = useMemo(() => Object.values(all).filter((p) => p.rowOf === dbId && !p.deletedAt && !p.template).sort((a, b) => (a.rowOrder ?? a.createdAt) - (b.rowOrder ?? b.createdAt)), [all, dbId])
@@ -718,7 +773,7 @@ export function DatabaseView({ dbId, viewId, embedded, layoutReadOnly }: { dbId:
   const renaming = useRef<string | null>(null)
   const [, force] = useState(0)
   const db = page?.db
-  if (!page || !db) return <div className="muted pad">This database no longer exists.</div>
+  if (!page || page.deletedAt || !db) return <div className="muted pad">This database no longer exists.</div>
   const activeId: string = viewId ?? page.view?.activeView ?? db.views[0]?.id
   const view = db.views.find((v) => v.id === activeId) ?? db.views[0]
   const shown = viewRows(rows, db, view, q)
@@ -727,7 +782,7 @@ export function DatabaseView({ dbId, viewId, embedded, layoutReadOnly }: { dbId:
     { label: 'Rename', icon: 'edit', onClick: () => { renaming.current = v.id; force((n) => n + 1) } },
     ...VIEW_TYPES.filter(t => t.type !== 'list').map((t) => ({ label: `Layout: ${t.name}`, checked: v.type === t.type, onClick: () => updateView(dbId, v.id, (x) => {
       x.type = t.type
-      if (t.type === 'board' && !x.groupBy) x.groupBy = (db.props.find((p) => p.type === 'status') ?? db.props.find((p) => p.type === 'select'))?.id ?? null
+      if ((t.type === 'board' || t.type === 'sections') && !x.groupBy) x.groupBy = (db.props.find((p) => p.type === 'status') ?? db.props.find((p) => p.type === 'select'))?.id ?? null
       if ((t.type === 'calendar' || t.type === 'timeline') && !x.dateProp) x.dateProp = db.props.find((p) => p.type === 'date')?.id ?? null
       if (t.type === 'chart' && !x.chart) x.chart = { kind: 'bar', by: (db.props.find((p) => p.type === 'status') ?? db.props.find((p) => p.type === 'select'))?.id ?? null, value: null, fn: 'count' }
       if (!x.cardProps) x.cardProps = db.props.slice(0, 3).map((p) => p.id)
@@ -754,6 +809,7 @@ export function DatabaseView({ dbId, viewId, embedded, layoutReadOnly }: { dbId:
     }} />
   )
   const groupable = db.props.filter((p) => p.type === 'select' || p.type === 'status')
+  const checkboxes = view.type === 'checklist' ? db.props.filter(p => p.type === 'checkbox') : []
   const dates = db.props.filter((p) => p.type === 'date')
   const viewing = parentViewing || layoutReadOnly || !!page.locked
   const appearance = view.appearance ?? {}
@@ -762,9 +818,9 @@ export function DatabaseView({ dbId, viewId, embedded, layoutReadOnly }: { dbId:
   }
   return (
     <div className={'db' + (embedded ? ' embedded' : '') + (appearance.stripe ? ' db-striped' : '')}
-      data-db-border={appearance.border === false ? 'off' : 'on'} data-db-density={appearance.density ?? 'comfortable'}
+      data-db-border={appearance.border === false ? 'off' : 'on'} data-db-density={compact ? 'compact' : appearance.density ?? 'comfortable'}
       style={appearance.corners === undefined ? undefined : { '--db-rounding': appearance.corners + 'px' } as React.CSSProperties}>
-      <div className="db-toolbar">
+      {!hideToolbar && <div className="db-toolbar">
         {!viewId && (
           <div className="db-tabs">
             {compactTabs ? <>
@@ -815,12 +871,15 @@ export function DatabaseView({ dbId, viewId, embedded, layoutReadOnly }: { dbId:
             {view.sort && <select className="input input-sm" value={view.sort.dir} onChange={(e) => updateView(dbId, view.id, (v) => { if (v.sort) v.sort.dir = e.target.value as 'asc' | 'desc' })}><option value="asc">Ascending</option><option value="desc">Descending</option></select>}
           </div>
         </ToolbarPop>
-        {view.type === 'board' && (
+        {(view.type === 'board' || view.type === 'sections') && (
           <select className="input input-sm db-select" title="Group by" value={view.groupBy ?? ''} onChange={(e) => updateView(dbId, view.id, (v) => { v.groupBy = e.target.value || null })}>
             <option value="">Group by…</option>
             {groupable.map((p) => <option key={p.id} value={p.id}>Group: {p.name}</option>)}
           </select>
         )}
+        {checkboxes.length > 1 && <select className="input input-sm db-select" aria-label="Completion property" value={checkboxOf(db, view)?.id ?? ''} onChange={e => updateView(dbId, view.id, v => { v.checkProp = e.target.value })}>
+          {checkboxes.map(p => <option key={p.id} value={p.id}>Complete with {p.name}</option>)}
+        </select>}
         {view.type === 'calendar' && (
           <select className="input input-sm db-select" title="Date property" value={view.dateProp ?? ''} onChange={(e) => updateView(dbId, view.id, (v) => { v.dateProp = e.target.value || null })}>
             <option value="">Date property…</option>
@@ -844,11 +903,13 @@ export function DatabaseView({ dbId, viewId, embedded, layoutReadOnly }: { dbId:
           <Button small kind="primary" icon="plus" onClick={() => { const id = addRow(dbId, defaultsFromFilters(view)); if (view.type !== 'table') openPage(id) }}>New</Button>
           <Button small kind="primary" icon="down" title="Templates" onClick={(e) => setTplEl(e.currentTarget as HTMLElement)} />
         </span>
-      </div>
+      </div>}
       {view.type === 'table' && <TableView dbId={dbId} db={db} view={view} rows={shown} viewing={viewing} />}
       {view.type === 'board' && <BoardView dbId={dbId} db={db} view={view} rows={shown} />}
       {view.type === 'gallery' && <GalleryView dbId={dbId} db={db} view={view} rows={shown} />}
       {view.type === 'list' && <ListView dbId={dbId} db={db} view={view} rows={shown} />}
+      {view.type === 'checklist' && <ChecklistView dbId={dbId} db={db} view={view} rows={shown} viewing={viewing} />}
+      {view.type === 'sections' && <SectionsView dbId={dbId} db={db} view={view} rows={shown} />}
       {view.type === 'calendar' && <CalendarView dbId={dbId} db={db} view={view} rows={shown} />}
       {view.type === 'timeline' && <TimelineView dbId={dbId} db={db} view={view} rows={shown} />}
       {view.type==='form'&&<EntryForm key={dbId+view.id} dbId={dbId} db={db} view={view}/>}
@@ -869,6 +930,48 @@ export function DatabaseView({ dbId, viewId, embedded, layoutReadOnly }: { dbId:
 
 export function DatabasePage({ pageId }: { pageId: string }): JSX.Element {
   return <DatabaseView dbId={pageId} />
+}
+
+export function DesktopDatabasePanel({ dbId, viewId, display, preview }: {
+  dbId: string; viewId?: string; display?: unknown; preview?: boolean
+}): JSX.Element {
+  const [expanded, setExpanded] = useState(false)
+  const page = useData(d => d.pages[dbId])
+  if (!page?.db || page.deletedAt) return <div className="w-missing">Database unavailable.</div>
+  const options = databaseDisplay(display)
+  const selected = [options.viewId, viewId].find(id => page.db?.views.some(view => view.id === id))
+  const title = page.title || 'Database'
+  const external = options.mode === 'on-click' && !preview
+  const visible = options.mode === 'inline' || (expanded && !external)
+  const open = (): void => {
+    if (!external) { setExpanded(value => !value); return }
+    setOverlay('databasePreview', { dbId, display: { ...options, viewId: selected } })
+    void api.showMain().catch(() => {})
+  }
+  return <div className="desktop-db-shell" data-expanded={visible}>
+    {options.mode !== 'inline' && <button type="button" className="desktop-db-trigger"
+      aria-expanded={external ? undefined : visible} aria-haspopup={external ? 'dialog' : undefined}
+      data-widget-action={external ? 'Open database' : visible ? 'Collapse database' : 'Expand database'}
+      onClick={open}>
+      <Icon name="database" size={18} /><strong className="ellipsis">{title}</strong>
+      <Icon name={external ? 'external-link' : visible ? 'chevron-up' : 'chevron-down'} size={15} />
+    </button>}
+    {visible && <div className="w-scroll"><DatabaseView dbId={dbId} viewId={selected} embedded compact={options.compact} hideToolbar={options.hideToolbar} /></div>}
+  </div>
+}
+
+export function DatabasePreviewDialog(): JSX.Element | null {
+  const args = useApp(s => s.overlayArg)
+  const page = useData(d => d.pages[args?.dbId])
+  if (!args?.dbId) return null
+  const options = databaseDisplay(args.display)
+  const viewId = page?.db?.views.some(view => view.id === options.viewId) ? options.viewId : undefined
+  return <Modal title={page?.title || 'Database'} width={1000} className="database-preview" onClose={() => setOverlay(null)}>
+    <div className="database-preview-body">
+      <DatabaseView dbId={args.dbId} viewId={viewId} embedded layoutReadOnly compact={options.compact} hideToolbar={options.hideToolbar} />
+    </div>
+    {page && !page.deletedAt && <div className="modal-foot"><Button small icon="external-link" onClick={() => { setOverlay(null); openPageTab(page.id) }}>Open database page</Button></div>}
+  </Modal>
 }
 
 /** Properties panel shown at the top of a row opened as a page. */

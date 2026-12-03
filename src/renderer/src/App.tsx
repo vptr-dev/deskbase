@@ -22,7 +22,7 @@ import { AppMenu } from './components/AppMenu'
 import { ToolBody } from './pages/ToolBody'
 import { DocPage, BlockEditor, QuickPageNote } from './pages/DocPage'
 import { FocusMini, focusActions } from './pages/FocusPage'
-import { RowProps } from './pages/DatabasePage'
+import { DatabasePreviewDialog, RowProps } from './pages/DatabasePage'
 import { DesktopPage } from './pages/DesktopPage'
 import { SincePage } from './pages/SincePage'
 import { TimePage } from './pages/TimePage'
@@ -615,6 +615,7 @@ function MainApp(): JSX.Element {
       {overlay === 'quickAdd' && <QuickAddDialog />}
       {overlay === 'values' && <ValuesDialog />}
       {overlay === 'history' && <HistoryDialog />}
+      {overlay === 'databasePreview' && <DatabasePreviewDialog />}
       {pageArt && page && page.id === pageArt.id && <Modal title={pageArt.kind === 'icon' ? 'Page icon' : 'Page cover'} width={380} onClose={() => setPageArt(null)}>
         <div className="modal-body">{pageArt.kind === 'icon' ?
           <IconPicker color={page.iconColor} onColor={color => updatePage(page.id, p => { p.iconColor = color || undefined })} onPick={icon => { updatePage(page.id, p => { p.icon = icon; setPageHeaderPart(p, 'icon', true) }); setPageArt(null) }} /> :

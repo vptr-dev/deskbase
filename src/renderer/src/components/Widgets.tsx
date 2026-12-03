@@ -40,7 +40,8 @@ import { focusActions, fmtClock, remainingSecs, useFocus } from '../pages/FocusP
 import { goalProgress } from '../pages/GoalsPage'
 import { goalQuantitySummary } from '../lib/goalQuantity'
 import { nextDate, streakStats, timeAt } from '../lib/timeTracking'
-import { DatabaseView } from '../pages/DatabasePage'
+import { DatabaseView, DesktopDatabasePanel } from '../pages/DatabasePage'
+import { PhotoSlideshow, ScreenTimePanel, WordPanel, photoFoldersOf } from './DesktopMediaPanels'
 import { DashboardGrid } from '../pages/DashboardPage'
 import { pickImageData } from '../lib/image'
 import { api } from '../lib/api'
@@ -113,13 +114,15 @@ export const WIDGETS: { type: WidgetType; name: string; icon: string; desc: stri
   { type: 'clock', name: 'Clock', icon: 'clock', desc: 'Ring, analog, digital, flip, bars, words or a sun dial; any time zone', w: 3, h: 2, group: 'More', config: { seconds: false, style: 'ring' } },
   { type: 'worldclock', name: 'World clock', icon: 'globe', desc: 'The time in several cities', w: 3, h: 3, group: 'More', config: { style: 'list' } },
   { type: 'moon', name: 'Moon', icon: 'moonStar', desc: "Tonight's moon phase and the next full moon", w: 3, h: 2, group: 'More', config: {} },
-  { type: 'quote', name: 'Words', icon: 'quote', desc: 'A line to keep in mind, from your own list or built in', w: 4, h: 2, group: 'More', config: { every: 'day', look: 'plain' } },
+  { type: 'quote', name: 'Quotes', icon: 'quote', desc: 'Rotate through built-in quotes or your own collection', w: 4, h: 2, group: 'More', config: { every: 'day', look: 'plain' } },
+  { type: 'word-definition', name: 'Words & definitions', icon: 'book-open', desc: 'Learn a new word with an offline definition or use your own word list', w: 4, h: 2, group: 'More', config: { wordEvery: 'day' } },
+  { type: 'screen-time', name: 'Screen time', icon: 'clock', desc: 'Time spent in active Windows apps today or over the last seven days', w: 4, h: 3, group: 'More', config: { screenPeriod: 'day' } },
   { type: 'weather', name: 'Weather', icon: 'cloudSun', desc: 'Now and the next days where you are', w: 5, h: 3, group: 'More', config: { days: 4 } },
   { type: 'daylight', name: 'Daylight', icon: 'sunrise', desc: "The sun's path today, with sunrise and sunset", w: 3, h: 2, group: 'More', config: {} },
   { type: 'calculator', name: 'Calculator', icon: 'calculator', desc: 'Sums as you type, with keys and your last answers', w: 3, h: 4, group: 'More', config: { keys: true } },
   { type: 'recent', name: 'Recent pages', icon: 'history', desc: 'Favorites and the pages you opened last', w: 3, h: 3, group: 'Work', config: { count: 8, favorites: true } },
   { type: 'text', name: 'Heading', icon: 'type', desc: 'A title, rule or reminder in big type', w: 4, h: 2, group: 'More', config: { text: '', size: 28, weight: 650 } },
-  { type: 'image', name: 'Picture', icon: 'image', desc: 'A reference image or photo', w: 3, h: 3, group: 'More', config: { src: null, fit: 'cover' } },
+  { type: 'image', name: 'Photos', icon: 'image', desc: 'One picture or a shuffled slideshow from your photo folders', w: 3, h: 3, group: 'More', config: { src: null, fit: 'cover' } },
   ...Object.entries(WORKFLOW_BLOCKS).map(([type, block]) => ({
     type: type as WorkflowType, name: type==='custom-tracker'?'Workflow':block.name, icon: block.icon, desc: block.description, w: 5, h: 5, group: 'Blocks' as const
   })),
@@ -507,7 +510,10 @@ function DesktopModePanel(): JSX.Element {
   return <div className="desktop-mode-panel"><ModeSwitch scope="Desktop" editing={editing} onChange={setDeskEditing} /></div>
 }
 
-type WidgetBodyProps = { w: AnyWidget; setConfig: SetConfig; locked?: boolean; desktop?: boolean; preview?: boolean; patchConfig?: (edit: (config: Record<string, any>) => void) => void }
+type WidgetBodyProps = {
+  w: AnyWidget; setConfig: SetConfig; locked?: boolean; desktop?: boolean; preview?: boolean; databaseDisplay?: unknown
+  patchConfig?: (edit: (config: Record<string, any>) => void) => void
+}
 
 const RenderingWidgets = createContext<string[]>([])
 
@@ -536,7 +542,7 @@ function ScopedWidgetBody(props: WidgetBodyProps): JSX.Element {
   return <RenderingWidgets.Provider value={[...ancestors,props.w.id]}><WidgetScope.Provider value={scope}><WidgetContent {...props} /></WidgetScope.Provider></RenderingWidgets.Provider>
 }
 
-function WidgetContent({ w, setConfig, locked, desktop, preview, patchConfig }: WidgetBodyProps): JSX.Element {
+function WidgetContent({ w, setConfig, locked, desktop, preview, databaseDisplay, patchConfig }: WidgetBodyProps): JSX.Element {
   const c = w.config
   if (isDesktopLauncher(w.type)) return desktop && patchConfig
     ? <DesktopLauncher key={w.id + ':' + w.type} kind={w.type === 'game-launcher' ? 'games' : 'apps'} config={c} patchConfig={patchConfig} />
@@ -554,7 +560,9 @@ function WidgetContent({ w, setConfig, locked, desktop, preview, patchConfig }: 
     case 'stat': return <StatWidget cfg={c} />
     case 'tasks': return <TasksWidget cfg={c} />
     case 'habits': return <HabitsWidget id={c.pageId} />
-    case 'database': return c.dbId ? <div className="w-scroll"><DatabaseView dbId={c.dbId} viewId={c.viewId || undefined} embedded /></div> : <Missing text="Choose a database in the panel settings." />
+    case 'database': return !c.dbId ? <Missing text="Choose a database in the panel settings." />
+      : desktop ? <DesktopDatabasePanel key={c.dbId} dbId={c.dbId} viewId={c.viewId || undefined} display={databaseDisplay} preview={preview} />
+        : <div className="w-scroll"><DatabaseView dbId={c.dbId} viewId={c.viewId || undefined} embedded /></div>
     case 'calendar': return <MonthWidget cfg={c} />
     case 'clock': return c.style === 'ring' ? <RingClock cfg={c} /> : !c.style || c.style === 'digital' || c.style === 'big' ? <ClockWidget cfg={c} /> : <ClockStyles cfg={c} />
     case 'weather': return !c.style || c.style === 'standard' ? <WeatherWidget cfg={c} /> : <WeatherStyles cfg={c} />
@@ -573,6 +581,8 @@ function WidgetContent({ w, setConfig, locked, desktop, preview, patchConfig }: 
     case 'launcher': return <LauncherWidget cfg={c} id={w.id} />
     case 'search': return <SearchWidget cfg={c} />
     case 'quote': return <QuoteWidget cfg={c} setConfig={setConfig} />
+    case 'word-definition': return <WordPanel config={c} set={setConfig} />
+    case 'screen-time': return <ScreenTimePanel config={c} preview={preview} />
     case 'battery': return <BatteryWidget cfg={c} />
     case 'network': return <NetworkWidget cfg={c} />
     case 'dbchart': return <DbChartWidget cfg={c} />
@@ -598,7 +608,7 @@ function WidgetContent({ w, setConfig, locked, desktop, preview, patchConfig }: 
     case 'pageview': return <PageViewWidget cfg={c} />
     case 'checklist': return <ChecklistWidget cfg={c} />
     case 'dashboard': return <DashboardWidget cfg={c} />
-    case 'image': return <ImageWidget cfg={c} setConfig={setConfig} />
+    case 'image': return photoFoldersOf(c).length ? <PhotoSlideshow config={c} /> : <ImageWidget cfg={c} setConfig={setConfig} />
     case 'text': return <TextWidget cfg={c} />
     case 'agenda': return <AgendaWidget cfg={c} />
     case 'week': return <WeekWidget />
@@ -616,7 +626,7 @@ export function widgetTitle(w: AnyWidget, d: AppData, desktop = false): string {
     case 'value': case 'progress': case 'stat': case 'clock': case 'countdown': case 'quickadd': case 'page': case 'focus': case 'image': case 'text': case 'dashboard': case 'week':
     case 'calendar': case 'weather': case 'daylight': case 'system': case 'timer':
     case 'desktop-mode': case 'workspaces': case 'worldclock': case 'stopwatch': case 'timeleft': case 'moon': case 'search': case 'quote': case 'battery': case 'launcher': case 'network': case 'calculator': return ''
-    case 'button': case 'tracker': return ''
+    case 'button': case 'tracker': case 'word-definition': case 'screen-time': return ''
     case 'wishlist': return d.pages[w.config.pageId]?.title || 'Wishlist'
     case 'sections': return w.config.section || d.pages[w.config.pageId]?.title || 'Progress'
     case 'dbchart': return d.pages[w.config.dbId]?.title || 'Chart'

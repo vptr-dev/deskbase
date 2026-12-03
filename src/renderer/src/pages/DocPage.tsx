@@ -39,12 +39,13 @@ import {
 } from '../components/Blocks'
 
 interface SlashItem { type: BlockType; label: string; icon: string; hint: string; cols?: number; tool?: PageType; creative?: string; category?: string; keywords?: string; panel?: WidgetType; choices?: SlashItem[] }
+const blockCategory = (item: SlashItem): string => item.category ?? 'Essentials'
 
 function groupedBlockItems(items: SlashItem[], choose: (item: SlashItem) => void): MenuItem[] {
-  const categories = [...new Set(items.map(item => item.category || 'Essentials'))]
+  const categories = [...new Set(items.map(blockCategory))]
   return categories.flatMap(category => [
     {label:category, heading:true},
-    ...items.filter(item => (item.category || 'Essentials') === category)
+    ...items.filter(item => blockCategory(item) === category)
       .map(item => ({label:item.label,icon:item.icon,hint:item.hint,onClick:() => choose(item)}))
   ])
 }
@@ -102,31 +103,52 @@ const SLASH: SlashItem[] = [
   { type: 'button', label: 'Button', icon: 'pointer', hint: '' }
 ]
 
-const blockMatches = (item:SlashItem,query:string):boolean => item.label.toLowerCase().includes(query) ||
-  item.type.includes(query) || !!item.keywords?.includes(query) || !!item.choices?.some(choice=>blockMatches(choice,query))
+function blockMatches(item: SlashItem, query: string): boolean {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const searchable = (block: SlashItem): string => [block.label, block.type, block.hint, block.keywords, block.category].join(' ').toLowerCase()
+  const text = searchable(item)
+  return terms.every(term => text.includes(term)) || !!item.choices?.some(choice =>
+    terms.every(term => `${text} ${searchable(choice)}`.includes(term)))
+}
+
+function exactBlockChoice(item: SlashItem, query: string): SlashItem | undefined {
+  const term = query.trim().toLowerCase()
+  if (term) return item.choices?.find(choice => [choice.label.toLowerCase(), choice.type, choice.hint].includes(term))
+}
 
 function BlockLibrary({ catalog, close, choose, templates }: {
-  catalog: SlashItem[]; close: () => void; choose: (item: SlashItem) => void; templates?: () => void
+  catalog: SlashItem[]; close: () => void; choose: (item: SlashItem, query: string) => void; templates?: () => void
 }): JSX.Element {
   const pins = useData(d => d.settings.blockPins)
-  const items: CatalogEntry[] = catalog.flatMap(parent => (parent.choices ?? [parent]).map(item => {
-    const id = [item.type, item.tool, item.panel, item.creative, item.cols].filter(Boolean).join(':')
+  const [family, setFamily] = useState<SlashItem | null>(null)
+  const entry = (item: SlashItem, group = blockCategory(item)): CatalogEntry => {
+    const key = [item.type, item.tool, item.panel, item.creative, item.cols].filter(Boolean).join(':')
+    const id = item.choices ? `family:${key}` : key
     return {
-      id, label: item.label, icon: item.icon, group: item.category || parent.category || 'Essentials',
-      description: item.hint.length > 4 ? item.hint : undefined,
-      keywords: [parent.label, item.keywords, item.type, item.hint].filter(Boolean).join(' '),
-      choose: () => choose(item), pinned: pins?.includes(id),
+      id, label: item.label, icon: item.icon, group, description: item.hint || undefined,
+      matchesQuery: query => blockMatches(item, query),
+      choose: query => {
+        const exact = exactBlockChoice(item, query)
+        if (item.choices && !exact) setFamily(item)
+        else choose(exact ?? item, query)
+      }, pinned: pins?.includes(id),
       togglePin: () => act(d => {
         const current = d.settings.blockPins ?? []
         d.settings.blockPins = current.includes(id) ? current.filter(key => key !== id) : [...current, id]
       }, { history: false })
     }
-  }))
-  const pinned = items.filter(item => item.pinned).map(item => ({ ...item, id: 'pin:' + item.id, group: 'Pinned' }))
-  const groups = [...new Set([...pinned, ...items].map(item => item.group))]
+  }
+  const entries = family?.choices ? family.choices.map(item => entry(item, item.category ?? family.label)) : catalog.map(item => entry(item))
+  const pinned = family ? [] : [...entries, ...catalog.flatMap(item => item.choices ?? []).map(item => entry(item))]
+    .filter(item => item.pinned).map(item => ({ ...item, id: 'pin:' + item.id, group: 'Pinned' }))
+  const items = [...pinned, ...entries]
+  const groups = [...new Set(items.map(item => item.group))]
   return <Modal title="Insert a block" width={820} className="creation-dialog" onClose={close}>
-    <CatalogBrowser items={[...pinned, ...items]} groups={groups} searchLabel="Search blocks" empty="No matching blocks." focusSearch />
-    {templates && <div className="modal-foot"><Button small kind="ghost" icon="copy" onClick={templates}>Block templates</Button></div>}
+    {family && <div className="block-picker-path"><Button small kind="ghost" icon="chevron-left" onClick={() => setFamily(null)}>All blocks</Button>
+      <strong>{family.label}</strong></div>}
+    <CatalogBrowser key={family?.label ?? 'root'} items={items} groups={groups}
+      searchLabel={family ? 'Search ' + family.label.toLowerCase() : 'Search blocks'} empty="No matching blocks." focusSearch />
+    {!family && templates && <div className="modal-foot"><Button small kind="ghost" icon="copy" onClick={templates}>Block templates</Button></div>}
   </Modal>
 }
 
@@ -442,7 +464,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
   const applySlash = (id: string, s: SlashItem, query = ''): void => {
     if (locked || !catalog.some(item=>item===s || item.choices?.includes(s))) return
     if (s.choices) {
-      const exact=s.choices.find(choice=>[choice.label.toLowerCase(),choice.type].includes(query.trim().toLowerCase()))
+      const exact = exactBlockChoice(s, query)
       if(exact)applySlash(id,exact)
       else setVariants({id,item:s})
       return
@@ -503,9 +525,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
   }
 
   const slashMatches = (q: string): SlashItem[] => {
-    const ql = q.toLowerCase().trim()
-    if (!ql) return catalog.filter(item => !item.category || item.label === 'Panel')
-    return catalog.filter(s => blockMatches(s,ql))
+    return catalog.filter(item => blockMatches(item, q))
   }
 
   const pickMention = (insert: string): void => {
@@ -652,7 +672,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
     setBlock(b.id, (x) => { x.text = v }, 'type:' + b.id)
     const caret = el?.selectionStart ?? v.length
     const before = v.slice(0, caret)
-    const m = before.match(/(?:^|\s)\/([\w ]*)$/)
+    const m = before.match(/(?:^|\s)\/([^/\r\n]*)$/)
     if (m && el && b.type !== 'code') setSlash({ id: b.id, el, q: m[1] })
     else if (slash) setSlash(null)
     const link = before.match(/\[\[([^\]\n]{0,60})$/)
@@ -824,7 +844,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
         else if(request.id==='')bs.push(...copies)
       })} replace={replacement=>{edit(bs=>{const i=bs.findIndex(x=>x.id===request.id);if(i>=0)bs.splice(i,1,replacement)});lineAfter(replacement.id)}}/>}
         {insertMenu && <BlockLibrary catalog={catalog} close={() => setInsertMenu(null)}
-          choose={item => {
+          choose={(item, query) => {
             setInsertMenu(null)
             batchButtonEdits(() => {
               const tail = current().at(-1)
@@ -837,7 +857,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
                 })
                 id = placeholder.id
               }
-              applySlash(id, item)
+              applySlash(id, item, query)
             })
           }}
           templates={compatibleOnly || insertMenu.above ? undefined : () => {

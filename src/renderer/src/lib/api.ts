@@ -11,6 +11,7 @@ import type { ImportResult, NotionPageInfo } from '../../../shared/import-types'
 import type { BrightnessReading } from '../../../shared/brightness'
 import type { AudioDirection, AudioLevel, SystemSetting, WifiState } from '../../../shared/system-controls'
 import type { DesktopGrid } from '../../../shared/desktop-grid'
+import type { PhotoFile, PhotoFolder, ScreenTimeReading } from '../../../shared/desktop-media'
 
 export interface AppInfo {
   version: string
@@ -74,6 +75,15 @@ export interface Bridge {
   launcherFiles: {
     pick(mode: LauncherPickMode): Promise<string|null>
     list(directory:string, mode:'browse'|'recent'|'shortcuts', excluded:string[]): Promise<LauncherFile[]>
+  }
+  photoFolders: {
+    pick(): Promise<PhotoFolder | null>
+    list(id: string): Promise<PhotoFile[]>
+    read(folder: string, name: string): Promise<string | null>
+  }
+  screenTime: {
+    read(days: number): Promise<ScreenTimeReading>
+    enable(enabled: boolean): Promise<boolean>
   }
   launch(target: string): Promise<boolean>
   /** Title, description, site name and icon of a web page, for bookmarks. */
@@ -349,6 +359,8 @@ const browserBridge: Bridge = {
     set: async () => ({ monitors: [], error: 'Brightness control requires the Windows app.' })
   },
   launcherFiles: {pick:async()=>null,list:async()=>[]},
+  photoFolders: { pick: async () => null, list: async () => [], read: async () => null },
+  screenTime: { read: async () => ({ available: false, enabled: false, total: 0, apps: [], days: [] }), enable: async () => false },
   launch: async (t) => { if (/^https?:/i.test(t)) window.open(t, '_blank'); return true },
   linkInfo: async (u) => { try { const h = new URL(u).hostname; return { site: h.replace(/^www\./, ''), icon: `https://${h}/favicon.ico` } } catch { return {} } },
   win: { control: async () => {}, isMax: async () => false, onMax: () => () => {} },

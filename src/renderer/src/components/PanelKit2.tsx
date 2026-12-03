@@ -769,10 +769,12 @@ export function QuoteWidget({ cfg, setConfig }: { cfg: Cfg; setConfig: SetConfig
   const list = own.length ? (cfg.builtIn ? [...own, ...LINES] : own) : LINES
   const step = cfg.every === 'hour' ? Math.floor(now / 3600e3) : Math.floor((now - new Date().getTimezoneOffset() * 60e3) / 864e5)
   const idx = ((step + (Number(cfg.shift) || 0)) % list.length + list.length) % list.length
+  const [quote, author] = (list[idx] ?? list[0]).split(' | ', 2)
   return (
     <button data-widget-action="Next quote" className={`pk pk-quote ${cfg.look ?? 'plain'}`} onClick={() => setConfig('shift', (Number(cfg.shift) || 0) + 1)} title="Next">
       {cfg.look === 'mark' && <Icon name="quote" size={22} className="pk-quote-mark" />}
-      <span className="pk-quote-text">{list[idx]}</span>
+      <span className="pk-quote-text">{quote}</span>
+      {author && <span className="quote-author">{author}</span>}
     </button>
   )
 }

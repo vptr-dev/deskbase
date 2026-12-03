@@ -5,6 +5,7 @@ import { PanelViewPicker } from './PanelViewPicker'
 import { BrightnessFields } from './BrightnessPanel'
 import { SystemFields } from './SystemControls'
 import { LauncherLibrarySettings } from './LauncherLibrarySettings'
+import { photoFoldersOf } from './DesktopMediaPanels'
 import { isWorkflowType, workflowLayout } from '../lib/workflowBlocks'
 import { WorkflowBlockSettings } from './WorkflowBlock'
 import { api, isDesktop } from '../lib/api'
@@ -281,7 +282,7 @@ function PanelConfigFields({ w, set, patch, selfPageId, section }: ConfigProps):
       {(isService(w.type) || w.type === 'events' || w.type === 'feed' || w.type === 'github' || w.type === 'mail' || w.type === 'todoist') && <ConnFields type={w.type} c={c} set={set} />}
       {w.type === 'media' && <>
         <Field label="Look"><Segmented small value={c.look ?? 'card'} onChange={(v) => set('look', v)} options={[{ value: 'card', label: 'Cover' }, { value: 'big', label: 'Big cover' }, { value: 'line', label: 'Text only' }]} /></Field>
-        <Field label="Show"><Chip on={c.progress !== false} label="Progress" onChange={(v) => set('progress', v)} /><Chip on={c.app !== false} label="App name" onChange={(v) => set('app', v)} /></Field>
+        <Field label="Show" layout><Chip on={c.progress !== false} label="Progress" onChange={(v) => set('progress', v)} /><Chip on={c.app !== false} label="App name" onChange={(v) => set('app', v)} /><Chip on={c.mediaControls !== false} label="Playback controls" onChange={(v) => set('mediaControls', v)} /></Field>
       </>}
       {w.type === 'database' && <>{dbPicker(false)}
         {db && (
@@ -461,8 +462,16 @@ function PanelConfigFields({ w, set, patch, selfPageId, section }: ConfigProps):
       {w.type === 'quote' && <>
         <Field label="Look"><Segmented small value={c.look ?? 'plain'} onChange={(v) => set('look', v)} options={[{ value: 'plain', label: 'Plain' }, { value: 'mark', label: 'Quote mark' }, { value: 'serif', label: 'Serif' }, { value: 'big', label: 'Big' }]} /></Field>
         <Field label="Change"><Segmented small value={c.every ?? 'day'} onChange={(v) => set('every', v)} options={[{ value: 'day', label: 'Daily' }, { value: 'hour', label: 'Hourly' }]} /></Field>
-        <Field label="Your lines" sub="One per line; click the panel for the next one"><textarea className="input input-area grow" rows={4} value={c.lines ?? ''} onChange={(e) => set('lines', e.target.value)} placeholder="Leave empty for the built-in lines" /></Field>
-        {String(c.lines ?? '').trim() && <Field label="Mix in built-in lines"><Toggle checked={!!c.builtIn} onChange={(v) => set('builtIn', v)} /></Field>}
+        <Field label="Your quotes" sub="One per line. Use Quote | Author to add an attribution."><textarea className="input input-area grow" rows={4} value={c.lines ?? ''} onChange={(e) => set('lines', e.target.value)} placeholder="Leave empty for the built-in quotes" /></Field>
+        {String(c.lines ?? '').trim() && <Field label="Mix in built-in quotes"><Toggle checked={!!c.builtIn} onChange={(v) => set('builtIn', v)} /></Field>}
+      </>}
+      {w.type === 'word-definition' && <>
+        <Field label="Change"><Segmented small value={c.wordEvery ?? 'day'} onChange={v => set('wordEvery', v)} options={[{value:'day',label:'Daily'}, {value:'hour',label:'Hourly'}, {value:'manual',label:'On click'}]} /></Field>
+        <Field label="Your words" sub="One per line in Word | Definition format."><textarea className="input input-area grow" rows={5} value={c.words ?? ''} onChange={e => set('words', e.target.value)} placeholder="Leave empty for the built-in vocabulary" /></Field>
+      </>}
+      {w.type === 'screen-time' && <>
+        <Field label="Period"><Segmented small value={c.screenPeriod ?? 'day'} onChange={v => set('screenPeriod', v)} options={[{value:'day',label:'Today'}, {value:'week',label:'Last 7 days'}]} /></Field>
+        <Field label="Layout"><Segmented small value={c.screenLook ?? 'apps'} onChange={v => set('screenLook', v)} options={[{value:'apps',label:'App breakdown'}, {value:'total',label:'Total only'}]} /></Field>
       </>}
       {w.type==='workspaces'&&<Field label="Switch with"><Segmented small value={c.look??'cycle'} onChange={v=>set('look',v)} options={[{value:'tabs',label:'Tabs'},{value:'picker',label:'Dropdown'},{value:'cycle',label:'Stepper'}]}/></Field>}
       {isDesktopLauncher(w.type) && section!=='layout' && <LauncherLibrarySettings key={w.id + w.type} hideLayout={section==='content'}
@@ -589,10 +598,32 @@ function PanelConfigFields({ w, set, patch, selfPageId, section }: ConfigProps):
         <Field label="Glass text"><Toggle checked={c.glass !== false} onChange={(v) => set('glass', v)} /></Field>
       </>}
       {w.type === 'image' && <>
-        <Field label="Picture">
-          <Button small icon="image" onClick={async () => { const src = await pickImageData(); if (src) set('src', src) }}>{c.src ? 'Replace…' : 'Choose…'}</Button>
-          {c.src && <Button small kind="ghost" onClick={() => set('src', null)}>Remove</Button>}
+        <Field label="Single photo">
+          <Button small icon="image" onClick={async () => {
+            const src = await pickImageData()
+            if (src) patch(panel => { panel.config.src = src; delete panel.config.photoFolders })
+          }}>{c.src && !photoFoldersOf(c).length ? 'Replace photo' : 'Choose photo'}</Button>
+          {c.src && !photoFoldersOf(c).length && <Button small kind="ghost" onClick={() => set('src', null)}>Remove</Button>}
         </Field>
+        {isDesktop && <Field label="Photo folders">
+          <Button small icon="folder" onClick={async () => {
+            const folder = await api.photoFolders.pick().catch(() => null)
+            if (folder) patch(panel => {
+              const folders = photoFoldersOf(panel.config)
+              if (!folders.some(item => item.id === folder.id)) panel.config.photoFolders = [...folders, folder]
+            })
+          }}>Add folder</Button>
+          {photoFoldersOf(c).map(folder => <Button key={folder.id} small kind="ghost" icon="x" title={`Remove ${folder.name}`} onClick={() => patch(panel => {
+            panel.config.photoFolders = photoFoldersOf(panel.config).filter(item => item.id !== folder.id)
+          })}>{folder.name}</Button>)}
+        </Field>}
+        {photoFoldersOf(c).length > 0 && <>
+          <Field label="Advance"><select className="input input-sm" aria-label="Photo rotation interval" value={c.photoInterval ?? 30} onChange={e => set('photoInterval', Number(e.target.value))}>
+            {[[0,'On click'],[5,'5 seconds'],[15,'15 seconds'],[30,'30 seconds'],[60,'1 minute'],[300,'5 minutes'],[900,'15 minutes'],[3600,'1 hour']].map(([seconds, label]) => <option key={seconds} value={seconds}>{label}</option>)}
+          </select></Field>
+          <Field label="Shuffle"><Toggle checked={c.shuffle !== false} onChange={v => set('shuffle', v)} /></Field>
+          <Field label="Show filenames" layout><Toggle checked={!!c.photoNames} onChange={v => set('photoNames', v)} /></Field>
+        </>}
         <Field label="Fit"><Segmented small value={c.fit ?? 'cover'} onChange={(v) => set('fit', v)} options={[{ value: 'cover', label: 'Fill' }, { value: 'contain', label: 'Fit' }]} /></Field>
       </>}
     </div>

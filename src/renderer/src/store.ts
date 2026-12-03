@@ -7,13 +7,13 @@ import { create } from 'zustand'
 import { applyPatches, enablePatches, type Patch, produceWithPatches } from 'immer'
 import type { AppData, Page, PageType, Task } from './types'
 import { api } from './lib/api'
-import { freshData, newPage, normalize, typeInfo } from './lib/defaults'
+import { freshData, newDatabase, newPage, normalize, typeInfo, type DatabaseStarter } from './lib/defaults'
 import { applyRules, revertRules, type ValueEvent } from './lib/values'
 import { addDays, dayKey, friendlyDay, parseDay, today, uid } from './lib/util'
 
 enablePatches()
 
-export type Overlay = null | 'search' | 'newPage' | 'shortcuts' | 'notionImport' | 'movePage' | 'quickAdd' | 'values' | 'history'
+export type Overlay = null | 'search' | 'newPage' | 'shortcuts' | 'notionImport' | 'movePage' | 'quickAdd' | 'values' | 'history' | 'databasePreview'
 
 export interface Toast { id: string; text: string; icon?: string; kind?: 'xp' | 'info' | 'level' | 'achievement' | 'error'; undo?: boolean }
 
@@ -257,6 +257,15 @@ export function createPage(type: PageType, parentId: string | null = null, title
   return insertPage(page, index)
 }
 
+export function createSidebarPage(parentId: string | null, sectionId?: string): void {
+  const data = getData()
+  if (parentId && (!data.pages[parentId] || data.pages[parentId].deletedAt || data.pages[parentId].locked)) return
+  const page = newPage('doc', '', parentId)
+  if (!parentId && data.settings.sidebarSections?.some(section => section.id === sectionId)) page.sidebarSection = sectionId
+  ;(window as any).__lastCreated = page.id
+  insertPage(page)
+}
+
 export function createFolder(parentId: string | null, title?: string, tags?: string[]): string {
   const folder = newPage('doc', title?.trim() || 'New folder', parentId)
   folder.icon = 'folder'
@@ -267,11 +276,12 @@ export function createFolder(parentId: string | null, title?: string, tags?: str
 }
 
 /** A tool created from New page starts inside an editable document. */
-export function createToolDocument(type: PageType, parentId: string | null, title?: string, tags?: string[]): string {
+export function createToolDocument(type: PageType, parentId: string | null, title?: string, tags?: string[], databaseStarter?: DatabaseStarter): string {
   if (type === 'doc') return createPage(type, parentId, title, undefined, tags)
   const info = typeInfo(type)
   const page = newPage('doc', title || info.name, parentId)
   const source = newPage(type, page.title, page.id, getData().settings.defaultCurrency)
+  if (type === 'database' && databaseStarter) source.db = newDatabase(databaseStarter)
   if (tags?.length) page.tags = tags
   source.inlineTool = true
   page.icon = info.icon
@@ -309,6 +319,8 @@ function insertPage(page: Page, index?: number, source?: Page, navigate = true):
     if (index === undefined) list.push(page.id)
     else list.splice(index, 0, page.id)
     if (parentId) d.pages[parentId].expanded = true
+    const section = d.settings.sidebarSections?.find(section => section.id === page.sidebarSection)
+    if (section?.collapsed) section.collapsed = false
   })
   if (navigate) openPage(page.id)
   return page.id
@@ -502,11 +514,12 @@ export function duplicatePage(id: string): void {
 }
 
 /** Move page `id` to be a child of `parentId` (null = root) at `index`. */
-export function movePage(id: string, parentId: string | null, index: number): void {
+export function movePage(id: string, parentId: string | null, index: number, sidebarSection?: string | null): void {
   act((d) => {
     if (id === parentId) return
     if (parentId && descendants(d, id).includes(parentId)) return
     const p = d.pages[id]
+    if (!p || p.deletedAt || (parentId && (!d.pages[parentId] || d.pages[parentId].deletedAt))) return
     p.rowOf = null
     const fromList = p.parentId ? d.pages[p.parentId].children : d.rootOrder
     const fromIdx = fromList.indexOf(id)
@@ -516,7 +529,16 @@ export function movePage(id: string, parentId: string | null, index: number): vo
     if (fromList === toList && fromIdx >= 0 && fromIdx < index) i -= 1
     toList.splice(Math.max(0, Math.min(i, toList.length)), 0, id)
     p.parentId = parentId
-    if (parentId) d.pages[parentId].expanded = true
+    if (parentId) {
+      d.pages[parentId].expanded = true
+      delete p.sidebarSection
+    } else if (sidebarSection !== undefined) {
+      const section = d.settings.sidebarSections?.find(section => section.id === sidebarSection)
+      if (section) {
+        p.sidebarSection = section.id
+        if (section.collapsed) section.collapsed = false
+      } else delete p.sidebarSection
+    }
   })
 }
 

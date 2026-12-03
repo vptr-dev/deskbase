@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.7.0 — 2026-12-03
+
+- Added screen time, photo slideshows, quotes with authors, and offline words and definitions under Desktop → Media & display. Now playing can hide its playback controls.
+- Added Checklist and Sections database views and Checklist, Directory, and Schedule starters. Desktop databases can stay visible, start collapsed, or open in a larger view when clicked.
+- Added custom sidebar sections and quick blank-page creation. The block browser now shares options with the slash menu, and the panel picker puts essentials first.
+
 ## 1.6.0 - 2026-12-03
 
 - Added side-by-side tabs with independent scrolling and navigation. Database rows open in tabs and can open beside the current tab.

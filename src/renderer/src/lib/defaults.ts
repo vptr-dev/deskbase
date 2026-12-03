@@ -19,10 +19,11 @@ import { currencyCode, DEFAULT_CURRENCY, emptyMoney } from './money'
 import { cleanTags } from './tags'
 import { normalizeCatalogTags } from './catalogTags'
 import { normalizePageHeader } from './pageHeader'
+import { normalizeSidebarSections } from './sidebarSections'
 import { blockAlignments, validBlockWidth } from './blockLayout'
 
 /** Matches CURRENT_SCHEMA in src/main/migrations.ts (saving stamps that value anyway). */
-export const SCHEMA = 54
+export const SCHEMA = 56
 
 export const PAGE_TYPES: { type: PageType; name: string; icon: string; desc: string }[] = [
   { type: 'doc', name: 'Page', icon: 'file-text', desc: 'Notes and documents' },
@@ -200,8 +201,16 @@ export const DEFAULT_SETTINGS: Settings = {
   quickAddHotkey: true
 }
 
-export function newDatabase(): DbSchema {
-  return {
+export const databaseStarters = [
+  { id:'checklist', name:'Checklist database', icon:'list-todo', description:'Track items with a completion checkbox and due date' },
+  { id:'directory', name:'Directory database', icon:'folder', description:'Organize resources by category with links and notes' },
+  { id:'schedule', name:'Schedule database', icon:'calendar', description:'Plan dated items in calendar and table views' }
+] as const
+
+export type DatabaseStarter = (typeof databaseStarters)[number]['id']
+
+export function newDatabase(starter?: DatabaseStarter): DbSchema {
+  const db: DbSchema = {
     props: [
       { id: uid(), name: 'Status', type: 'status', options: [
         { id: uid(), name: 'Not started', color: '#8e8e93' },
@@ -213,6 +222,24 @@ export function newDatabase(): DbSchema {
     ],
     views: [{ id: uid(), name: 'Table', type: 'table', filters: [], hidden: [] }]
   }
+  if (starter === 'checklist') {
+    const check = { id:uid(), name:'Done', type:'checkbox' as const }
+    db.props = [check, db.props[2], db.props[1]]
+    db.views.unshift({ id:uid(), name:'Checklist', type:'checklist', checkProp:check.id, cardProps:[db.props[1].id] })
+  }
+  if (starter === 'directory') {
+    const category = { id:uid(), name:'Category', type:'select' as const, options:[
+      { id:uid(), name:'Resources', color:COLORS[0] }, { id:uid(), name:'Reference', color:COLORS[3] }
+    ] }
+    const url = { id:uid(), name:'Link', type:'url' as const }
+    db.props = [category, url, { id:uid(), name:'Notes', type:'text' }]
+    db.views.unshift({ id:uid(), name:'By category', type:'sections', groupBy:category.id, cardProps:[url.id] })
+  }
+  if (starter === 'schedule') {
+    db.props.push({ id:uid(), name:'Location', type:'text' })
+    db.views.unshift({ id:uid(), name:'Calendar', type:'calendar', dateProp:db.props[2].id })
+  }
+  return db
 }
 
 export function newPage(type: PageType, title?: string, parentId: string | null = null, defaultCurrency?: string): Page {
@@ -556,6 +583,7 @@ export function normalize(raw: any): AppData {
       const db = obj(p.db)
       p.db = { props: Array.isArray(db.props) ? db.props.filter((x: any) => x && x.id) : [], views: Array.isArray(db.views) ? db.views.filter((x: any) => x && x.id) : [] }
       for (const view of p.db?.views ?? []) {
+        if (view.checkProp && !p.db.props.some(prop => prop.id === view.checkProp && prop.type === 'checkbox')) delete view.checkProp
         if (!view.appearance) continue
         const a = obj(view.appearance)
         view.appearance = {
@@ -590,8 +618,10 @@ export function normalize(raw: any): AppData {
   // Repair the tree: drop missing ids and rows, re-attach orphans at the root.
   const inTree = (id: string): boolean => Boolean(d.pages[id]) && !d.pages[id].rowOf
   d.rootOrder = [...new Set(d.rootOrder.filter(inTree))]
+  const sidebarSections = new Set(d.settings.sidebarSections?.map(section => section.id))
   for (const p of Object.values(d.pages)) {
     p.children = p.children.filter(inTree)
+    if (p.parentId || p.rowOf || p.inlineTool || !p.sidebarSection || !sidebarSections.has(p.sidebarSection)) delete p.sidebarSection
     if (p.rowOf) continue
     if (p.parentId && !inTree(p.parentId)) p.parentId = null
     if (!p.parentId && !d.rootOrder.includes(p.id)) d.rootOrder.push(p.id)
@@ -739,6 +769,7 @@ function normalizeSettings(raw: any): Settings {
   delete s.widget
   s.defaultCurrency = currencyCode(s.defaultCurrency)
   s.catalogTags = normalizeCatalogTags(s.catalogTags)
+  s.sidebarSections = normalizeSidebarSections(s.sidebarSections)
   s.blockPins = Array.isArray(s.blockPins) ? [...new Set(s.blockPins.filter(id => typeof id === 'string'))] : undefined
   if (s.accent !== 'windows' && (typeof s.accent !== 'string' || !/^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i.test(s.accent))) s.accent = DEFAULT_SETTINGS.accent
   s.submenuSide=s.submenuSide==='left'?'left':'right'

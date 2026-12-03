@@ -1,5 +1,5 @@
 import type { PageType } from '../types'
-import { PAGE_TYPES } from './defaults'
+import { PAGE_TYPES, typeInfo } from './defaults'
 import { creativeNames, isCreativeDatabase } from './creativeProjects'
 
 const groups = {
@@ -29,10 +29,14 @@ export const creativeOptions = creativeNames.map(name => ({
   tagKey: `page-preset:${name}`
 }))
 
+const pageTypeEntry = (item: (typeof PAGE_TYPES)[number]) => ({
+  ...item, group: pageGroup(item.type), tagKey: `page-type:${item.type}`, keywords: item.type, creative: false as const
+})
+
+export const databaseStarter = pageTypeEntry(typeInfo('database'))
+
 export const pageCatalog = [
-  ...PAGE_TYPES.filter(item => item.type !== 'database' && item.type !== 'reading').map(item => ({
-    ...item, group: pageGroup(item.type), tagKey: `page-type:${item.type}`, keywords: item.type, creative: false as const
-  })),
+  ...PAGE_TYPES.filter(item => item.type !== 'database' && item.type !== 'reading').map(pageTypeEntry),
   ...creativeOptions.map(item => ({ ...item, creative: true as const }))
 ]
 

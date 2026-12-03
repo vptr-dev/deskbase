@@ -2,6 +2,7 @@ import { isDesktopLauncher } from '../../../shared/desktop-launcher'
 import { brightnessSizes } from '../../../shared/brightness'
 import { isSystemPanel } from '../../../shared/system-controls'
 import { isStandaloneDesktopPanel } from '../../../shared/page-panel-sources'
+import { databaseDisplay, type DatabaseDisplay } from '../../../shared/database-display'
 import { LayoutViewContext, ModeSwitch } from '../components/ModeSwitch'
 import { linkedPanel, editLinkedPanel, namedPagePanels, openPanelSource, panelSourceKey, type NamedPanel, type WidgetSource } from '../lib/widgetSources'
 import { confirmAction } from '../lib/confirmation'
@@ -255,7 +256,7 @@ function DesktopPanelContent({ w, patch }: { w: DeskWidget; patch: Patch }): JSX
     if (link) act(d => editLinkedPanel(d, link, edit), { key })
     else patch(widget => edit(widget.config), key)
   }
-  return <WidgetBody desktop preview w={source ? { ...w, ...source } : w} patchConfig={patchConfig}
+  return <WidgetBody desktop preview w={source ? { ...w, ...source } : w} databaseDisplay={w.config.databaseDisplay} patchConfig={patchConfig}
     setConfig={(key, value) => patchConfig(config => { config[key] = value }, 'dcfg:' + w.id + key)} />
 }
 
@@ -301,6 +302,11 @@ function LookFields({ w, patch }: { w: DeskWidget; patch: Patch }): JSX.Element 
     else patch(x=>recipe(x.config))
   }
   const own = Object.keys(w.style).length > 0
+  const display = databaseDisplay(w.config.databaseDisplay)
+  const dbViews = panel.type === 'database' ? data.pages[panel.config.dbId]?.db?.views ?? [] : []
+  const setDisplay = (next: Partial<DatabaseDisplay>): void => patch(widget => {
+    widget.config.databaseDisplay = { ...databaseDisplay(widget.config.databaseDisplay), ...next }
+  })
   return <>
     <div className="row gap-sm wrap">
       <Button small kind="ghost" disabled={!own} onClick={() => patch(x=>{x.style={}})}>Reset to shared style</Button>
@@ -313,6 +319,21 @@ function LookFields({ w, patch }: { w: DeskWidget; patch: Patch }): JSX.Element 
           options={[{value:'compact',label:'Compact'},{value:'balanced',label:'Balanced'},{value:'roomy',label:'Roomy'}]}/>
       </label>
       <label className="row gap-xs small"><input type="checkbox" checked={st.header} onChange={e=>set({header:e.target.checked})}/>Show title</label>
+      {panel.type === 'database' && <>
+        <label className="panel-view-control">Display
+          <Segmented small value={display.mode} onChange={mode => setDisplay({ mode })} options={[
+            { value:'inline', label:'Always show' }, { value:'collapsed', label:'Start collapsed' }, { value:'on-click', label:'Open on click' }
+          ]} />
+        </label>
+        {!!dbViews.length && <label className="panel-view-control">Database view
+          <select className="input input-sm" value={dbViews.some(view => view.id === display.viewId) ? display.viewId : ''} onChange={e => setDisplay({ viewId: e.target.value || undefined })}>
+            <option value="">Use source view</option>
+            {dbViews.map(view => <option key={view.id} value={view.id}>{view.name}</option>)}
+          </select>
+        </label>}
+        <label className="row gap-xs small"><input type="checkbox" checked={display.compact} onChange={e => setDisplay({ compact: e.target.checked })} />Compact rows</label>
+        <label className="row gap-xs small"><input type="checkbox" checked={!display.hideToolbar} onChange={e => setDisplay({ hideToolbar: !e.target.checked })} />Show database toolbar</label>
+      </>}
       {(panel.type==='brightness'||panel.type==='volume') && <Field label="Footprint"><div className="row wrap gap-xs">
         {brightnessSizes.map(size=><Button small key={size.name} onClick={()=>patch(item=>{item.w=size.width;item.h=size.height})}>{size.name}</Button>)}
       </div></Field>}
@@ -628,10 +649,11 @@ function PanelRow({ w, open, displays, editing }: { w: DeskWidget; open: boolean
 
 // ---------- adding panels ----------
 
-type Cat = 'Page panels' | 'System controls' | 'Utilities' | 'Launchers' | 'Sets'
+type Cat = 'Page panels' | 'System controls' | 'Media & display' | 'Utilities' | 'Launchers' | 'Sets'
 const CATS: { id: Cat; icon: string }[] = [
   { id: 'Page panels', icon: 'file-text' },
   { id: 'System controls', icon: 'sliders-horizontal' },
+  { id: 'Media & display', icon: 'image' },
   { id: 'Utilities', icon: 'shapes' },
   { id: 'Launchers', icon: 'rocket' },
   { id: 'Sets', icon: 'layout' }
@@ -663,7 +685,8 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
   const available = WIDGETS.filter(w => isStandaloneDesktopPanel(w.type) &&
     (w.name + ' ' + w.desc + ' ' + (panelFamily(w.type,true)?.name ?? '')).toLowerCase().includes(term))
   const categoryOf = (w: (typeof WIDGETS)[number]): Cat =>
-    isSystemPanel(w.type) || w.type==='network' ? 'System controls' : isDesktopLauncher(w.type) || w.type === 'launcher' ? 'Launchers' : 'Utilities'
+    isSystemPanel(w.type) || w.type==='network' ? 'System controls' : isDesktopLauncher(w.type) || w.type === 'launcher' ? 'Launchers'
+      : ['media', 'image', 'quote', 'word-definition', 'screen-time'].includes(w.type) ? 'Media & display' : 'Utilities'
   const sourceItems=useMemo(()=>namedPagePanels(data.pages,panel=>widgetTitle(panel,data)?.trim() || widgetDef(panel.type).name,data.connections),[data])
   const sources=sourceItems.filter(item=>(item.name+' '+item.pageName+' '+widgetDef(item.type).name).toLowerCase().includes(term))
   const list = available.filter(w => categoryOf(w) === cat)

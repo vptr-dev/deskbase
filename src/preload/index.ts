@@ -43,6 +43,15 @@ const api = {
     pick: (mode: LauncherPickMode) => ipcRenderer.invoke('launcher:pick', mode),
     list: (directory: string, mode: string, excluded: string[]) => ipcRenderer.invoke('launcher:list',directory,mode,excluded)
   },
+  photoFolders: {
+    pick: () => ipcRenderer.invoke('photo-folders:pick'),
+    list: (id: string) => ipcRenderer.invoke('photo-folders:list', id),
+    read: (folder: string, name: string) => ipcRenderer.invoke('photo-folders:read', { folder, name })
+  },
+  screenTime: {
+    read: (days: number) => ipcRenderer.invoke('screen-time:read', days),
+    enable: (enabled: boolean) => ipcRenderer.invoke('screen-time:enable', enabled)
+  },
   launch: (target: string) => ipcRenderer.invoke('app:launch', target),
   linkInfo: (url: string) => ipcRenderer.invoke('net:linkInfo', url),
   displays: () => ipcRenderer.invoke('app:displays'),

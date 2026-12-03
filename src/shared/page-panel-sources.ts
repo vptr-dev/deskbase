@@ -6,11 +6,12 @@ export interface WidgetSource { page: string | null; id: string; block?: boolean
 
 const standalone = new Set<WidgetType>([
   'desktop-mode','clock','worldclock','timeleft','moon','weather','daylight','system','battery','brightness','network','media',
-  'focus','timer','stopwatch','calculator','search','launcher','game-launcher','app-launcher','workspaces','text','image','quote','countdown','volume','wifi','accessibility','button'
+  'focus','timer','stopwatch','calculator','search','launcher','game-launcher','app-launcher','workspaces','text','image','quote','countdown','volume','wifi','accessibility','button',
+  'screen-time','word-definition'
 ])
 export const isStandaloneDesktopPanel = (type: WidgetType): boolean => standalone.has(type)
 export const isDesktopOnlyPanel = (type: WidgetType): boolean =>
-  type === 'desktop-mode' || isDesktopLauncher(type) || isSystemPanel(type)
+  type === 'desktop-mode' || type === 'screen-time' || isDesktopLauncher(type) || isSystemPanel(type)
 
 export function pagePanel(page: Page): Widget | undefined {
   const map: Partial<Record<Page['type'], WidgetType>> = {
@@ -43,10 +44,10 @@ export function ensureDesktopPanelSource(data: Pick<AppData,'pages'|'rootOrder'>
   const base=panel.title?.trim() || name?.trim() || panel.type.split('-').map(word=>word[0].toUpperCase()+word.slice(1)).join(' ')
   let title=base
   for(let index=2;widgets.some(widget=>widget.title===title);index++)title=base+' '+index
-  const { pinnedEverywhere, visibleInSpaces, displayId, clickThrough, ...content }=panel.config ?? {}
+  const { pinnedEverywhere, visibleInSpaces, displayId, clickThrough, databaseDisplay, ...content }=panel.config ?? {}
   const y=widgets.reduce((max,widget)=>Math.max(max,widget.y+widget.h),0)
   widgets.push({id,type:panel.type,config:content,title,x:0,y,w:5,h:4})
-  panel.config={pinnedEverywhere,visibleInSpaces,displayId,clickThrough,deskLink:{page:page.id,id}}
+  panel.config={pinnedEverywhere,visibleInSpaces,displayId,clickThrough,...(databaseDisplay ? { databaseDisplay } : {}),deskLink:{page:page.id,id}}
 }
 
 const legacyGameFields = [

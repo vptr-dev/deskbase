@@ -513,7 +513,7 @@ class NotionReader {
     const viewIds: string[] = json(r.view_ids, [])
     const views: DbView[] = []
     let manual: string[] = []
-    const VIEW: Record<string, ViewType> = { table: 'table', board: 'board', gallery: 'gallery', list: 'list', calendar: 'calendar', timeline: 'timeline', form:'form' }
+    const VIEW: Partial<Record<string, Exclude<ViewType, 'checklist' | 'sections'>>> = { table: 'table', board: 'board', gallery: 'gallery', list: 'list', calendar: 'calendar', timeline: 'timeline', form:'form' }
     for (const vid of Array.isArray(viewIds) ? viewIds : []) {
       const v: Row | undefined = this.db.prepare('select * from collection_view where id = ? and alive = 1').get(vid)
       if (!v) continue

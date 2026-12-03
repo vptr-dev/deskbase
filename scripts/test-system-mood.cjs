@@ -11,19 +11,21 @@ async function test() {
     stdin:{contents:[
       "export * from './src/shared/mood-board'",
       "export * from './src/shared/system-controls'",
+      "export * from './src/shared/desktop-media'",
+      "export * from './src/shared/database-display'",
       "export { editLinkedPanel, linkedPanel, namedPagePanels } from './src/renderer/src/lib/widgetSources'",
       "export { creativeBlock } from './src/renderer/src/lib/creativeProjects'",
       "export { normalize } from './src/renderer/src/lib/defaults'",
       "export { MoodBoard } from './src/renderer/src/components/MoodBoard'",
       "export { CreativeStudio } from './src/renderer/src/components/CreativeStudio'",
       "export { BlockEditor } from './src/renderer/src/pages/DocPage'",
-      "export { act, getData, redo, undo, useApp } from './src/renderer/src/store'",
+      "export { act, getData, movePage, redo, undo, useApp } from './src/renderer/src/store'",
       "export { splitAtHeading } from './src/renderer/src/lib/documentTools'",
       "export { EmbeddedWidget, embeddablePanels } from './src/renderer/src/components/EmbeddedWidget'",
       "export { WidgetBody, widgetTitle } from './src/renderer/src/components/Widgets'",
       "export { nextWorkflowDate, startWorkflowRun, workflowLayout } from './src/renderer/src/lib/workflowBlocks'",
       "export { makeChecklistTask } from './src/renderer/src/lib/checklistTasks'",
-      "export { newPage } from './src/renderer/src/lib/defaults'",
+      "export { newPage, newDatabase } from './src/renderer/src/lib/defaults'",
       "export * from './src/shared/panel-families'",
       "export { panelMinimum } from './src/shared/panelBounds'",
       "export { panelDock, joinedPanelEdges } from './src/shared/panel-joins'",
@@ -51,6 +53,25 @@ async function test() {
   entry.require=require
   entry._compile(bundle.outputFiles[0].text,'system-mood-qa.cjs')
   const {boardCard,boardUrl,boardSettings,boardStrings,wrapBoardAngle,normalize,creativeBlock,linkedPanel,namedPagePanels,MoodBoard,CreativeStudio,BlockEditor,useApp,VolumePanel,NetworkControls,systemPanelTypes}=entry.exports
+  const { photoOrder, screenTimeSummary, databaseDisplay, newDatabase } = entry.exports
+  const photos = ['first.jpg', 'second.png', 'third.webp']
+  assert.deepEqual(photoOrder(photos, false), photos)
+  for (let i = 0; i < 10; i++) {
+    const shuffled = photoOrder(photos, true, photos[0])
+    assert.notEqual(shuffled[0], photos[0])
+    assert.deepEqual([...shuffled].sort(), [...photos].sort())
+  }
+  const history = { '2026-12-02': { Editor: 95, Browser: 20 }, '2026-12-03': { Editor: 10, Browser: 50 }, '2026-11-20': { Editor: 720 } }
+  const date = new Date(2026, 11, 3, 12)
+  assert.equal(screenTimeSummary(history, 1, date).total, 60)
+  assert.deepEqual(screenTimeSummary(history, 7, date).apps, [{ name:'Editor', seconds:105 }, { name:'Browser', seconds:70 }])
+  assert.deepEqual(databaseDisplay({ mode:'invalid', showTools:true }), { mode:'inline', viewId:undefined, compact:false, hideToolbar:false })
+  const checklist = newDatabase('checklist')
+  assert.equal(checklist.props.find(prop => prop.id === checklist.views[0].checkProp).type, 'checkbox')
+  const directory = newDatabase('directory')
+  assert.equal(directory.props.find(prop => prop.id === directory.views[0].groupBy).type, 'select')
+  const scheduleStarter = newDatabase('schedule')
+  assert.equal(scheduleStarter.props.find(prop => prop.id === scheduleStarter.views[0].dateProp).type, 'date')
   assert.deepEqual(boardCard({x:101,y:-20,width:55,height:0,angle:800}),{x:45,y:0,width:55,height:8,angle:180})
   assert.equal(wrapBoardAngle(195),-165)
   assert.equal(boardCard({x:13},true).x,14)
@@ -209,6 +230,7 @@ async function test() {
   testWorkspaces(entry.exports)
   testDesktopGrid(entry.exports)
   testPageTools(entry.exports)
+  testSidebarSections(entry.exports)
   testColumnLayout(entry.exports)
   console.log('System controls and named mood-board mirrors passed.')
 }
@@ -227,7 +249,7 @@ function testWorkspaces({ migrate, normalize, addSpace, switchAppWorkspace, swit
       { ...panel, id: 'pinned', config: { pinnedEverywhere: true } }
     ] } }
   const { data: migrated } = migrate(prior)
-  assert.equal(migrated.schema, 54)
+  assert.equal(migrated.schema, 56)
   assert.equal(migrated.desktop.workspaces[0].lastDesktop, 'second')
   const original = normalize(migrated)
   useApp.setState({ data: original })
@@ -413,6 +435,26 @@ function testPageTools({ migrate, normalize, newPage, expenseCategories, baseExp
   assert.deepEqual(source.tags, ['Client', 'Planning'])
   console.log('Default currency, legacy amounts, picker tag assignments and reload, connection sources, shared catalog and project tools passed.')
 }
+function testSidebarSections({ migrate, normalize, newPage, movePage, getData, useApp, undo, redo }) {
+  const notes = newPage('doc', 'Notes')
+  const work = newPage('doc', 'Work')
+  const saved = normalize(migrate({ schema: 54, pages: { [notes.id]: notes, [work.id]: work }, rootOrder: [notes.id, work.id] }).data)
+  assert.equal(saved.pages[notes.id].sidebarSection, undefined)
+  saved.settings.sidebarSections = [{ id: 'projects', title: ' Projects ', collapsed: true }]
+  useApp.setState({ data: normalize(saved) })
+  movePage(work.id, null, 0, 'projects')
+  assert.equal(getData().pages[work.id].sidebarSection, 'projects')
+  assert.equal(getData().settings.sidebarSections[0].collapsed, false)
+  undo()
+  assert.equal(getData().pages[work.id].sidebarSection, undefined)
+  redo()
+  assert.equal(normalize(JSON.parse(JSON.stringify(getData()))).pages[work.id].sidebarSection, 'projects')
+  movePage(work.id, notes.id, 0)
+  assert.equal(getData().pages[work.id].sidebarSection, undefined)
+  assert.deepEqual(getData().pages[notes.id].children, [work.id])
+  console.log('Sidebar section migration, movement, undo and reload passed.')
+}
+
 function testColumnLayout({ blockDropAt, placeBeside, resizeColumns }) {
   const box = { left: 0, right: 400, top: 0, bottom: 40, width: 400, height: 40 }
   assert.equal(blockDropAt(box, 25, 20), 'left')
