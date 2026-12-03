@@ -11,7 +11,7 @@ import { emojiToIcon, isEmoji } from '../shared/emoji-icons'
 import { migratePagePanels } from '../shared/page-panel-sources'
 import type { AppData } from '../renderer/src/types'
 
-export const CURRENT_SCHEMA = 56
+export const CURRENT_SCHEMA = 58
 
 type Raw = Record<string, any>
 
@@ -367,6 +367,15 @@ migrations[54] = d => d
 
 // Desktop media preferences and database views are optional for existing records.
 migrations[55] = d => d
+
+// Startup follows the last opened page. Sidebar heading visibility defaults to shown.
+migrations[56] = d => {
+  if (d.settings && typeof d.settings === 'object') delete d.settings.startPage
+  return d
+}
+
+// App workspace icon backgrounds are optional. Existing workspaces use the neutral default.
+migrations[57] = d => d
 
 export function migrate(input: Raw): { data: Raw; from: number; changed: boolean } {
   let data: Raw = input && typeof input === 'object' ? input : {}

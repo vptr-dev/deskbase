@@ -156,11 +156,13 @@ const ACCESS_NAME = { none: 'Sees nothing', read: 'Can read', ask: 'Asks before 
 export function ChatView({ chatId, wide }: { chatId: string; wide?: boolean }): JSX.Element {
   const chat = useData((d) => chatOf(d, chatId))
   const access = useData((d) => d.assistant.settings.access)
+  const hasNotion = useData(d => d.connections.some(connection => connection.kind === 'notion' && !connection.off))
   const current = useApp((s) => s.current)
   const pageTitle = useData((d) => (current && !current.startsWith('@') ? d.pages[current]?.title ?? null : null))
   const run = useRun((s) => s.runs[chatId])
   const cfg = useAiConfig()
   const [input, setInput] = useState('')
+  const [applying, setApplying] = useState<string | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   useEffect(() => { setTimeout(() => inputRef.current?.focus(), 50) }, [chatId])
@@ -171,6 +173,18 @@ export function ChatView({ chatId, wide }: { chatId: string; wide?: boolean }): 
   const ready = !!cfg && hasModel && usable(cfg, p)
   const busy = !!run?.stream
   const go = (text: string): void => { if (!text.trim() || busy) return; setInput(''); void send(chatId, text) }
+  const apply = async (messageId: string, actions: Parameters<typeof applyActions>[2], indices?: number[]): Promise<void> => {
+    if (applying) return
+    setApplying(messageId)
+    try {
+      const count = await applyActions(chatId, messageId, actions, indices)
+      if (count) toast(count === 1 ? 'Done' : `Made ${count} changes`, { undo: true })
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not apply the changes.', { kind: 'error' })
+    } finally {
+      setApplying(null)
+    }
+  }
   const visible = chat.messages.filter((m) => !m.tool)
   return (
     <div className={`chat ${wide ? 'wide' : ''}`}>
@@ -206,13 +220,15 @@ export function ChatView({ chatId, wide }: { chatId: string; wide?: boolean }): 
                     return (
                       <div key={i} className={`action-row ${done ? 'done' : ''}`}>
                         <Glyph value={dsc.icon} size={15} /><span className="grow ellipsis">{dsc.text}</span>
-                        {done ? <Icon name="check" size={14} className="accent" /> : access === 'none' || access === 'read' ? null : <button className="link small" onClick={() => { applyActions(chatId, m.id, actions, [i]); toast('Done', { undo: true }) }}>Do it</button>}
+                        {done ? <Icon name="check" size={14} className="accent" /> : access === 'none' || access === 'read' ? null :
+                          <button className="link small" disabled={!!applying} onClick={() => void apply(m.id, actions, [i])}>Do it</button>}
                       </div>
                     )
                   })}
                   {actions.length > 1 && !actions.every((_, i) => m.applied?.includes(i)) && (access === 'ask' || access === 'auto') && (
-                    <Button small kind="primary" onClick={() => { const n = applyActions(chatId, m.id, actions); toast(`Made ${n} changes`, { undo: true }) }}>Do all {actions.length}</Button>
+                    <Button small kind="primary" disabled={!!applying} onClick={() => void apply(m.id, actions)}>Do all {actions.length}</Button>
                   )}
+                  {applying === m.id && <div className="muted small" role="status">Applying changes…</div>}
                 </div>
               )}
             </div>
@@ -231,6 +247,8 @@ export function ChatView({ chatId, wide }: { chatId: string; wide?: boolean }): 
         <textarea ref={inputRef} rows={2} placeholder={ready ? 'Ask anything, or tell me what to do' : 'Connect a model to start'} value={input} disabled={!ready}
           onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(input) } }} />
         <div className="row gap-sm">
+          {hasNotion && ready && access !== 'none' && !input && !busy && <button type="button" className="link small"
+            onClick={() => { setInput('List the Notion pages I can read'); inputRef.current?.focus() }}>Find Notion pages</button>}
           {visible.length > 1 && !busy && <button className="link small muted" onClick={() => retry(chatId)}>Answer again</button>}
           <div className="spacer" />
           {busy ? <Button small icon="stop" onClick={() => stop(chatId)}>Stop</Button> : <Button small kind="primary" icon="right" disabled={!input.trim() || !ready} onClick={() => go(input)}>Send</Button>}

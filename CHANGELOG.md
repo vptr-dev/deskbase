@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 1.8.0 - 2026-12-03
+
+- Aligned the sidebar action buttons, added a keyboard-accessible resize handle, and made workspace icon size and colours independent of the app accent.
+- The assistant can search connected feeds, read linked Trello boards, and read or recreate Notion pages as local Deskbase copies.
+- Removed the startup page picker and the duplicate Desktop section in Settings. Startup opens the most recently used page.
+- Sidebar headings use the same controls. The default Pages heading is optional, and ungrouped pages stay visible when it is removed.
+- The slash menu lists essential document blocks. Right-click empty space to insert a panel, or open the full block picker to browse essential panels and grouped presets.
+
 ## 1.7.0 — 2026-12-03
 
 - Added screen time, photo slideshows, quotes with authors, and offline words and definitions under Desktop → Media & display. Now playing can hide its playback controls.

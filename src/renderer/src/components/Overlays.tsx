@@ -48,7 +48,7 @@ export function QuickAddDialog(): JSX.Element {
 
 // ---------- New page ----------
 export function NewPageDialog(): JSX.Element {
-  const arg = useApp((s) => s.overlayArg) as { parentId: string | null; folder?: boolean } | null
+  const arg = useApp((s) => s.overlayArg) as { parentId: string | null; folder?: boolean; sectionId?: string | null } | null
   const [title, setTitle] = useState('')
   const [mode, setMode] = useState<TemplateMode>('linked')
   const [nameError, setNameError] = useState('')
@@ -61,17 +61,17 @@ export function NewPageDialog(): JSX.Element {
   const connections = useData(d => d.connections)
   const make = (type: (typeof PAGE_TYPES)[number]['type']): void => {
     if (rejectDuplicate(type)) return
-    const id = createToolDocument(type, arg?.parentId ?? null, title.trim() || undefined)
+    const id = createToolDocument(type, arg?.parentId ?? null, title.trim() || undefined, undefined, undefined, arg?.sectionId)
     ;(window as any).__lastCreated = id
     setOverlay(null)
   }
   const fromTemplate = (tplId: string): void => {
-    const id = createFromPageLayout(tplId, arg?.parentId ?? null, title.trim() || undefined, mode)
+    const id = createFromPageLayout(tplId, arg?.parentId ?? null, title.trim() || undefined, mode, undefined, arg?.sectionId)
     openPage(id)
     setOverlay(null)
   }
   const makeFolder = (): void => {
-    createFolder(arg?.parentId ?? null, title)
+    createFolder(arg?.parentId ?? null, title, undefined, arg?.sectionId)
     setOverlay(null)
   }
   if (arg?.folder) return <Modal title="New folder" width={400} onClose={() => setOverlay(null)}>
@@ -82,12 +82,12 @@ export function NewPageDialog(): JSX.Element {
     </form>
   </Modal>
   const withConnection = (id?: string, name = 'Connection'): void => {
-    createConnectionPage(id, title.trim() || name, arg?.parentId ?? null)
+    createConnectionPage(id, title.trim() || name, arg?.parentId ?? null, true, undefined, arg?.sectionId)
     setOverlay(null)
   }
   const items = pageCatalog.map(item => pageCatalogEntry(item, () => {
     if (!item.creative) { make(item.type); return }
-    createCreativePage(item.name, arg?.parentId ?? null, title)
+    createCreativePage(item.name, arg?.parentId ?? null, title, undefined, arg?.sectionId)
     setOverlay(null)
   }))
   items.push({ id: 'folder', tagKey: 'page-type:folder', group: 'Writing', icon: 'folder', label: 'Folder',
@@ -98,7 +98,7 @@ export function NewPageDialog(): JSX.Element {
     id: 'database-' + starter.id, tagKey:'page-preset:database-' + starter.id, group:'Databases', icon:starter.icon,
     label:starter.name, description:starter.description, choose:() => {
       if (rejectDuplicate('database')) return
-      createToolDocument('database', arg?.parentId ?? null, title.trim() || starter.name, undefined, starter.id)
+      createToolDocument('database', arg?.parentId ?? null, title.trim() || starter.name, undefined, starter.id, arg?.sectionId)
       setOverlay(null)
     }
   })))

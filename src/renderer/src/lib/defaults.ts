@@ -23,7 +23,7 @@ import { normalizeSidebarSections } from './sidebarSections'
 import { blockAlignments, validBlockWidth } from './blockLayout'
 
 /** Matches CURRENT_SCHEMA in src/main/migrations.ts (saving stamps that value anyway). */
-export const SCHEMA = 56
+export const SCHEMA = 58
 
 export const PAGE_TYPES: { type: PageType; name: string; icon: string; desc: string }[] = [
   { type: 'doc', name: 'Page', icon: 'file-text', desc: 'Notes and documents' },
@@ -180,7 +180,6 @@ export const DEFAULT_SETTINGS: Settings = {
   place: null,
   defaultCurrency: DEFAULT_CURRENCY,
   fahrenheit: false,
-  startPage: 'last',
   lastPage: null,
   focusMinutes: 25,
   breakMinutes: 5,
@@ -765,11 +764,15 @@ export function normalizeLook(raw: any): Look {
 }
 
 function normalizeSettings(raw: any): Settings {
-  const s = { ...DEFAULT_SETTINGS, ...obj(raw) } as Settings & { widget?: unknown }
+  const s = { ...DEFAULT_SETTINGS, ...obj(raw) } as Settings & { widget?: unknown; startPage?: unknown }
   delete s.widget
+  delete s.startPage
   s.defaultCurrency = currencyCode(s.defaultCurrency)
   s.catalogTags = normalizeCatalogTags(s.catalogTags)
   s.sidebarSections = normalizeSidebarSections(s.sidebarSections)
+  const pagesHeading = obj(s.sidebarPages)
+  const hidden = pagesHeading.hidden === true
+  s.sidebarPages = hidden ? { hidden: true } : pagesHeading.collapsed === true ? { collapsed: true } : undefined
   s.blockPins = Array.isArray(s.blockPins) ? [...new Set(s.blockPins.filter(id => typeof id === 'string'))] : undefined
   if (s.accent !== 'windows' && (typeof s.accent !== 'string' || !/^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i.test(s.accent))) s.accent = DEFAULT_SETTINGS.accent
   s.submenuSide=s.submenuSide==='left'?'left':'right'
@@ -898,6 +901,7 @@ function normalizeDesktop(raw: any): Desktop {
       id: s.id, name: typeof s.name === 'string' && s.name.trim() ? s.name : 'Workspace',
       icon: s.icon === '' ? '' : emojiToIcon(s.icon, 'layout'),
       iconColor: typeof s.iconColor === 'string' ? s.iconColor : undefined,
+      iconBackground: typeof s.iconBackground === 'string' && /^#[\da-f]{6}$/i.test(s.iconBackground) ? s.iconBackground : undefined,
       lastDesktop: typeof s.lastDesktop === 'string' ? s.lastDesktop : undefined
     }))
   if (!workspaces.length) workspaces.push({ ...MAIN_WORKSPACE })

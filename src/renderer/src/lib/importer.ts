@@ -4,6 +4,7 @@ import type { AppData, Block, DbSchema, Page } from '../types'
 import { act, getData, openPage, toast } from '../store'
 import { api } from './api'
 import { newPage, typeInfo } from './defaults'
+import { availablePageTitle } from './pageNames'
 import { uid } from './util'
 
 const iconFor = (ip: ImportPage): string => (ip.icon ? emojiToIcon(ip.icon, typeInfo(ip.type).icon) : ip.type === 'doc' ? 'file-text' : typeInfo(ip.type).icon)
@@ -14,6 +15,16 @@ function renew(blocks: Block[]): Block[] {
 }
 
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x))
+
+interface ImportCopy {
+  pages: Set<string>
+  notionIds: Map<string, string>
+}
+
+function recordCopy(copy: ImportCopy, id: string, notionId?: string): void {
+  copy.pages.add(id)
+  if (notionId) copy.notionIds.set(notionId, id)
+}
 
 function addTasks(d: AppData, pageId: string, ip: ImportPage): void {
   ;(ip.tasks ?? []).forEach((t, i) => {
@@ -27,7 +38,7 @@ function addTasks(d: AppData, pageId: string, ip: ImportPage): void {
   })
 }
 
-function addRow(d: AppData, dbId: string, r: ImportRow, order: number): void {
+function addRow(d: AppData, dbId: string, r: ImportRow, order: number, copy?: ImportCopy): void {
   const now = Date.now()
   const id = uid()
   d.pages[id] = {
@@ -35,26 +46,29 @@ function addRow(d: AppData, dbId: string, r: ImportRow, order: number): void {
     createdAt: now, updatedAt: now, deletedAt: null, blocks: r.blocks.length ? renew(r.blocks) : [{ id: uid(), type: 'p', text: '' }],
     expanded: false, view: {}, rowOf: dbId, props: { ...r.props }, rowOrder: order,
     ...(r.cover ? { cover: r.cover } : {}), ...(r.fullWidth ? { fullWidth: true } : {}),
-    ...(r.notionId ? { source: { kind: 'notion' as const, id: r.notionId, syncedAt: now, ...(r.via ? { via: r.via } : {}) } } : {})
+    ...(r.notionId && !copy ? { source: { kind: 'notion' as const, id: r.notionId, syncedAt: now, ...(r.via ? { via: r.via } : {}) } } : {})
   }
+  if (copy) recordCopy(copy, id, r.notionId)
 }
 
-function addPage(d: AppData, ip: ImportPage, parent: string | null, at?: number): string {
+function addPage(d: AppData, ip: ImportPage, parent: string | null, at?: number, copy?: ImportCopy): string {
   const p: Page = newPage(ip.type, ip.title, parent)
+  if (copy) p.title = availablePageTitle(d.pages, p)
   p.icon = iconFor(ip)
   p.blocks = ip.blocks.length ? renew(ip.blocks) : p.blocks
   p.expanded = false
   if (ip.cover) p.cover = ip.cover
   if (ip.fullWidth) p.fullWidth = true
-  if (ip.notionId) p.source = { kind: 'notion', id: ip.notionId, syncedAt: Date.now(), ...(ip.via ? { via: ip.via } : {}) }
+  if (ip.notionId && !copy) p.source = { kind: 'notion', id: ip.notionId, syncedAt: Date.now(), ...(ip.via ? { via: ip.via } : {}) }
   if (ip.type === 'database' && ip.db) p.db = clone(ip.db)
   d.pages[p.id] = p
+  if (copy) recordCopy(copy, p.id, ip.notionId)
   const list = parent ? d.pages[parent].children : d.rootOrder
   if (at !== undefined && at >= 0 && at <= list.length) list.splice(at, 0, p.id)
   else list.push(p.id)
   addTasks(d, p.id, ip)
-  ;(ip.rows ?? []).forEach((r, i) => addRow(d, p.id, r, i))
-  for (const c of ip.children) addPage(d, c, p.id)
+  ;(ip.rows ?? []).forEach((r, i) => addRow(d, p.id, r, i, copy))
+  for (const c of ip.children) addPage(d, c, p.id, undefined, copy)
   return p.id
 }
 
@@ -75,9 +89,11 @@ function trash(d: AppData, id: string): void {
  * Notion links and inline databases point at Notion ids until the pages they name are here; then
  * they point at those pages. A link to a page that wasn't imported reads as a [[page link]].
  */
-function resolveNotionRefs(d: AppData): void {
+function resolveNotionRefs(d: AppData, copy?: ImportCopy): void {
   const bySource = new Map<string, string>()
   for (const p of Object.values(d.pages)) if (p.source?.id && !p.deletedAt) bySource.set(p.source.id, p.id)
+  for (const [notionId, id] of copy?.notionIds ?? []) bySource.set(notionId, id)
+  const pages = copy ? [...copy.pages].map(id => d.pages[id]) : Object.values(d.pages)
   const fix = (list: Block[]): void => {
     for (const b of list) {
       if (b.ref?.startsWith('notion:')) {
@@ -95,7 +111,7 @@ function resolveNotionRefs(d: AppData): void {
     }
   }
   // Relations: the linked database and the linked rows.
-  for (const p of Object.values(d.pages)) {
+  for (const p of pages) {
     if (p.deletedAt) continue
     for (const pr of p.db?.props ?? []) if (pr.type === 'relation' && pr.relation?.startsWith('notion:')) pr.relation = bySource.get(pr.relation.slice(7)) ?? null
     if (p.rowOf && p.props) {
@@ -109,7 +125,7 @@ function resolveNotionRefs(d: AppData): void {
       }
     }
   }
-  for (const p of Object.values(d.pages)) if (!p.deletedAt && p.blocks.some(function has(b: Block): boolean { return Boolean(b.ref?.startsWith('notion:')) || Boolean(b.cols?.some((c) => c.some(has))) })) fix(p.blocks)
+  for (const p of pages) if (!p.deletedAt && p.blocks.some(function has(b: Block): boolean { return Boolean(b.ref?.startsWith('notion:')) || Boolean(b.cols?.some((c) => c.some(has))) })) fix(p.blocks)
 }
 
 /**
@@ -127,6 +143,22 @@ export function applyImport(result: ImportResult, parentId: string | null = null
       if (!first) first = id
     }
     resolveNotionRefs(d)
+  })
+  if (first) openPage(first)
+  return first
+}
+
+/** Creates local copies and keeps links between copied pages and database rows. */
+export function applyNotionCopy(result: ImportResult, title?: string): string | null {
+  let first: string | null = null
+  act(d => {
+    const copy: ImportCopy = { pages: new Set(), notionIds: new Map() }
+    for (const page of result.pages) {
+      const requested = !first && typeof title === 'string' ? title.trim().slice(0, 160) : ''
+      const id = addPage(d, { ...page, title: requested || page.title + ' copy' }, null, undefined, copy)
+      first ??= id
+    }
+    if (first) resolveNotionRefs(d, copy)
   })
   if (first) openPage(first)
   return first

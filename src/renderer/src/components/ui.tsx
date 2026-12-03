@@ -356,17 +356,26 @@ export function IconPicker({ onPick, onRemove, color, onColor }: { onPick: (name
   )
 }
 
-export function IconPickerButton({ value, onChange, size = 'md', placeholder = 'file-text', color, onColor }: { value: string; onChange: (v: string) => void; size?: 'sm' | 'md' | 'lg'; placeholder?: string; color?: string; onColor?: (c: string) => void }): JSX.Element {
+export function IconPickerButton({ value, onChange, size = 'md', placeholder = 'file-text', color, onColor, background, onBackground }: {
+  value: string; onChange: (v: string) => void; size?: 'sm' | 'md' | 'lg'; placeholder?: string
+  color?: string; onColor?: (c: string) => void
+  background?: string; onBackground?: (color?: string) => void
+}): JSX.Element {
   const [el, setEl] = useState<HTMLElement | null>(null)
   const px = size === 'lg' ? 34 : size === 'sm' ? 15 : 20
   return (
     <>
-      <button className={`icon-pick icon-pick-${size} ${value ? '' : 'empty'}`} onClick={(e) => setEl(e.currentTarget)} title="Change icon">
+      <button type="button" className={`icon-pick icon-pick-${size} ${value ? '' : 'empty'}`} onClick={(e) => setEl(e.currentTarget)}
+        title="Change icon" aria-expanded={!!el} style={{ backgroundColor: background }}>
         <Glyph value={value || placeholder} size={px} color={color || undefined} />
       </button>
       {el && (
         <Popover anchor={el} onClose={() => setEl(null)} width={340}>
-          <IconPicker color={color} onColor={onColor} onPick={(n) => { onChange(n); setEl(null) }} onRemove={() => { onChange(''); setEl(null) }} />
+          {onBackground && <div className="workspace-icon-colors">
+            {onColor && <div><span>Icon colour</span><OptionalColor label="Workspace icon colour" value={color} onChange={value => onColor(value ?? '')} /></div>}
+            <div><span>Background</span><OptionalColor label="Workspace icon background" value={background} onChange={onBackground} /></div>
+          </div>}
+          <IconPicker color={color} onColor={onBackground ? undefined : onColor} onPick={(n) => { onChange(n); setEl(null) }} onRemove={() => { onChange(''); setEl(null) }} />
         </Popover>
       )}
     </>

@@ -5,8 +5,8 @@ const React = require('react')
 const { renderToStaticMarkup } = require('react-dom/server')
 
 async function test() {
-  global.window = { addEventListener() {}, removeEventListener() {} }
-  global.document = { documentElement: { dataset: {} } }
+  global.window = { addEventListener() {}, removeEventListener() {}, setTimeout }
+  global.document = { documentElement: { dataset: {} }, hasFocus: () => true }
   const bundle = await esbuild.build({
     stdin:{contents:[
       "export * from './src/shared/mood-board'",
@@ -16,6 +16,9 @@ async function test() {
       "export { editLinkedPanel, linkedPanel, namedPagePanels } from './src/renderer/src/lib/widgetSources'",
       "export { creativeBlock } from './src/renderer/src/lib/creativeProjects'",
       "export { normalize } from './src/renderer/src/lib/defaults'",
+      "export { applyNotionCopy } from './src/renderer/src/lib/importer'",
+      "export { loadAssistantNotionPage, lookupAssistantConnection } from './src/renderer/src/lib/assistantConnections'",
+      "export { api } from './src/renderer/src/lib/api'",
       "export { MoodBoard } from './src/renderer/src/components/MoodBoard'",
       "export { CreativeStudio } from './src/renderer/src/components/CreativeStudio'",
       "export { BlockEditor } from './src/renderer/src/pages/DocPage'",
@@ -232,6 +235,7 @@ async function test() {
   testPageTools(entry.exports)
   testSidebarSections(entry.exports)
   testColumnLayout(entry.exports)
+  await testAssistantNotion(entry.exports)
   console.log('System controls and named mood-board mirrors passed.')
 }
 
@@ -249,7 +253,7 @@ function testWorkspaces({ migrate, normalize, addSpace, switchAppWorkspace, swit
       { ...panel, id: 'pinned', config: { pinnedEverywhere: true } }
     ] } }
   const { data: migrated } = migrate(prior)
-  assert.equal(migrated.schema, 56)
+  assert.equal(migrated.schema, 58)
   assert.equal(migrated.desktop.workspaces[0].lastDesktop, 'second')
   const original = normalize(migrated)
   useApp.setState({ data: original })
@@ -406,7 +410,7 @@ function testPageTools({ migrate, normalize, newPage, expenseCategories, baseExp
   assert.match(catalog, /Filter by tag/)
   assert.match(catalog, /Manage tags/)
   assert.match(catalog, /Team feed/)
-  assert.match(catalog, /<details class="creation-group catalog-collapsible">/)
+  assert.match(catalog, /<details class="creation-group catalog-collapsible" aria-label="Connections">/)
   assert.match(catalog, /class="catalog-card-tags".*class="catalog-tag-label">Client<\/span>.*class="catalog-tag-label">Planning<\/span>/)
   const money = renderToStaticMarkup(React.createElement(MoneyPage, { page: savedLedger }))
   assert.match(money, /Money tracker settings/)
@@ -440,8 +444,15 @@ function testSidebarSections({ migrate, normalize, newPage, movePage, getData, u
   const work = newPage('doc', 'Work')
   const saved = normalize(migrate({ schema: 54, pages: { [notes.id]: notes, [work.id]: work }, rootOrder: [notes.id, work.id] }).data)
   assert.equal(saved.pages[notes.id].sidebarSection, undefined)
+  assert.equal(saved.settings.sidebarPages, undefined)
+  const oldStartup = migrate({ schema: 56, settings: { startPage: work.id, lastPage: notes.id } }).data.settings
+  assert.equal(oldStartup.startPage, undefined)
+  assert.equal(oldStartup.lastPage, notes.id)
   saved.settings.sidebarSections = [{ id: 'projects', title: ' Projects ', collapsed: true }]
+  saved.settings.sidebarPages = { hidden: true, collapsed: true }
   useApp.setState({ data: normalize(saved) })
+  assert.deepEqual(getData().settings.sidebarPages, { hidden: true })
+  assert.ok(getData().rootOrder.includes(notes.id))
   movePage(work.id, null, 0, 'projects')
   assert.equal(getData().pages[work.id].sidebarSection, 'projects')
   assert.equal(getData().settings.sidebarSections[0].collapsed, false)
@@ -473,5 +484,54 @@ function testColumnLayout({ blockDropAt, placeBeside, resizeColumns }) {
   assert.deepEqual(resizeColumns([230, 230, 200], 0, 150), [330, 130, 200])
   assert.deepEqual(resizeColumns([200, 200], 0, -35), [165, 235])
   console.log('Column drop directions, nested toggle moves and resize bounds passed.')
+}
+
+async function testAssistantNotion({ api, normalize, newPage, useApp, getData, applyNotionCopy, loadAssistantNotionPage, lookupAssistantConnection }) {
+  const notionId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+  const nestedId = 'bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee'
+  const original = newPage('doc', 'Project plan')
+  original.source = { kind: 'notion', id: notionId, via: 'notion-work' }
+  const result = {
+    pages: [{
+      notionId, title: 'Project plan', icon: '', type: 'doc',
+      blocks: [{ id: 'linked', type: 'link', text: 'Notes', ref: 'notion:' + nestedId }],
+      children: [{ notionId: nestedId, title: 'Notes', icon: '', type: 'doc', blocks: [], children: [] }]
+    }],
+    warnings: []
+  }
+  useApp.setState({ data: normalize({
+    pages: { [original.id]: original }, rootOrder: [original.id],
+    desktop: { workspaces: [{ id: 'main', name: 'Main', icon: '', iconBackground: '#537055' }] },
+    connections: [{ id: 'notion-work', name: 'Work', kind: 'notion', url: '', repos: [] }]
+  }) })
+  assert.equal(getData().desktop.workspaces[0].icon, '')
+  assert.equal(getData().desktop.workspaces[0].iconBackground, '#537055')
+  const savedList = api.conn.notionList
+  const savedImport = api.conn.notionImport
+  try {
+    api.conn.notionList = async () => [{ id: notionId, title: 'Project plan', icon: '', kind: 'page', parent: '' }]
+    api.conn.notionImport = async (connection, ids) => {
+      assert.equal(connection, 'notion-work')
+      assert.deepEqual(ids, [notionId])
+      return result
+    }
+    const listed = await lookupAssistantConnection(getData(), { name: 'list_notion_pages', args: { connection: 'Work', query: 'project' } })
+    assert.match(listed, /Project plan/)
+    const lookup = await loadAssistantNotionPage('Work', 'https://www.notion.so/Project-plan-' + notionId.replace(/-/g, ''))
+    const localId = applyNotionCopy(lookup, 'Copy of project plan')
+    assert.ok(localId)
+    const copy = getData().pages[localId]
+    assert.equal(copy.title, 'Copy of project plan')
+    assert.equal(copy.source, undefined)
+    assert.equal(copy.blocks[0].ref, copy.children[0])
+    assert.equal(getData().pages[copy.children[0]].source, undefined)
+    assert.equal(getData().pages[original.id].title, 'Project plan')
+    assert.equal(getData().pages[original.id].source.id, notionId)
+    await assert.rejects(() => loadAssistantNotionPage('Work', 'https://example.com/' + notionId), /not found/)
+  } finally {
+    api.conn.notionList = savedList
+    api.conn.notionImport = savedImport
+  }
+  console.log('Assistant Notion lookup, independent copies and internal links passed.')
 }
 test().catch(error=>{console.error(error);process.exitCode=1})

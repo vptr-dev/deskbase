@@ -17,6 +17,10 @@ import { WidgetConfigFields } from './WidgetConfig'
 import { WIDGETS, WidgetBody, widgetDef, widgetTitle } from './Widgets'
 
 const excludedFromInlinePicker = new Set(['dashboard', 'pageview', 'media', 'workspaces', 'network', 'battery', 'system', 'reading', 'mood-board'])
+export function inlineWidgetChoices(): typeof WIDGETS {
+  return WIDGETS.filter(({ type }) => !excludedFromInlinePicker.has(type) && !isDesktopOnlyPanel(type) &&
+    (!isWorkflowType(type) || type === 'custom-tracker'))
+}
 const panelStarters = [...pageCatalog, databaseStarter]
 const essentialsOrder = [
   'page-type:list', 'page-type:database', 'page-type:tasks', 'page-type:calendar',
@@ -39,8 +43,7 @@ export function InlinePanel({ block, pageId, locked, patch, createBlock }: {
       patch(b => { b.panelType = panel.type; b.panelConfig = structuredClone(panel.config ?? {}) })
       setChoosing(false)
     }
-    const panels = choosing ? WIDGETS.filter(({ type }) => !excludedFromInlinePicker.has(type) && !isDesktopOnlyPanel(type) &&
-      (!isWorkflowType(type) || type === 'custom-tracker')) : []
+    const panels = choosing ? inlineWidgetChoices() : []
     const items: CatalogEntry[] = choosing ? panelStarters.map(item => pageCatalogEntry(item, () => {
       if (!item.creative && item.type === 'doc') choosePanel(widgetDef('pageview'))
       else { setChoosing(false); createBlock(item) }
@@ -67,14 +70,14 @@ export function InlinePanel({ block, pageId, locked, patch, createBlock }: {
     const essentials = essentialsOrder.flatMap(id => {
       const item = byId.get(id)
       if (!item) return []
-      return [{ ...item, group: 'Essentials', ...(id === 'page-type:doc' ? { description: 'Show an existing page here' } : {}) }]
+      return [{ ...item, group: 'Essential panels', ...(id === 'page-type:doc' ? { description: 'Show an existing page here' } : {}) }]
     })
     const custom = items.filter(item => !essentialsOrder.includes(item.id))
     return <div className="widget inline-panel inline-panel-empty">
       {locked ? 'Panel unavailable' : <Button small icon="layout" onClick={() => setChoosing(true)}>Choose a panel</Button>}
       {choosing && !locked && <Modal title="Choose a panel" width={820} className="creation-dialog" onClose={() => setChoosing(false)}>
-        <CatalogBrowser items={[...essentials, ...custom]} groups={['Essentials', ...pageGroups, 'Connections', 'Panel views', 'Panel tools']}
-          searchLabel="Search panels" empty="No panels match." secondarySection={{ after: 'Essentials', title: 'Custom panels' }} filterTags focusSearch />
+        <CatalogBrowser items={[...essentials, ...custom]} groups={['Essential panels', ...pageGroups, 'Connections', 'Panel views', 'Panel tools']}
+          searchLabel="Search panels" empty="No panels match." secondarySection={{ after: 'Essential panels', title: 'Custom panels' }} filterTags focusSearch />
       </Modal>}
     </div>
   }

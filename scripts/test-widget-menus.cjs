@@ -226,7 +226,7 @@ if (!process.versions.electron) {
     await setInput(main, '#folder-title', 'Private projects')
     await evaluate(main, `[...document.querySelectorAll('button')].find(button => button.innerText === 'Create folder').click()`)
     await waitFor('folder in the sidebar', () => evaluate(main, `[...document.querySelectorAll('.tree-row')].some(row => row.innerText.trim() === 'Private projects')`))
-    await evaluate(main, `[...document.querySelectorAll('.tree-row')].find(row => row.innerText.trim() === 'Private projects').querySelector('[title="More"]').click()`)
+    await evaluate(main, `[...document.querySelectorAll('.tree-row')].find(row => row.innerText.trim() === 'Private projects').querySelector('[title="Page options"]').click()`)
     const location = await waitFor('sidebar menu positioned beside its row', () => evaluate(main, `(() => {
       const menu = document.querySelector('.sidebar-context-menu')
       const row = document.querySelector('.tree-row.menu-open')
@@ -274,18 +274,51 @@ if (!process.versions.electron) {
     await waitFor('word count hidden in page settings', () => evaluate(main, `!document.querySelector('.doc-foot') && __desk.getData().pages['native-linked-planner'].view?.wordCount === false`))
     console.log('Sidebar menu anchoring, folder creation and page word-count settings passed.')
 
+    await evaluate(main, `__desk.act(d => { d.pages['native-linked-planner'].blocks.push({ id: 'slash-scope-test', type: 'p', text: '' }) })`)
+    await waitFor('slash test line', () => evaluate(main, `!!document.querySelector('[data-block="slash-scope-test"] textarea')`))
+    await evaluate(main, `(() => {
+      const input = document.querySelector('[data-block="slash-scope-test"] textarea')
+      input.focus()
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, '/')
+      input.setSelectionRange(1, 1)
+      input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: '/' }))
+    })()`)
+    await waitFor('the slash menu offers document blocks only', () => evaluate(main, `(() => {
+      const choices = [...document.querySelectorAll('.slash-menu .menu-label')].map(item => item.textContent)
+      return choices.includes('Heading') && choices.includes('Table') &&
+        ['Database', 'Task planner', 'Workflow templates', 'Linked panel', 'Connection'].every(label => !choices.includes(label))
+    })()`))
+    await evaluate(main, `(() => {
+      document.querySelector('[data-block="slash-scope-test"] textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      __desk.act(d => { const page = d.pages['native-linked-planner']; page.blocks = page.blocks.filter(block => block.id !== 'slash-scope-test') })
+    })()`)
     await evaluate(main, `document.querySelector('.blocks-tail').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`)
     const blockBrowser = '[role="dialog"][aria-label="Insert a block"]'
     const blockSearch = blockBrowser + ' input[type="search"]'
     const blockNames = `[...document.querySelectorAll(${JSON.stringify(blockBrowser + ' .type-card strong')})].map(label => label.textContent)`
     await waitFor('block picker search', () => evaluate(main, `document.activeElement === document.querySelector(${JSON.stringify(blockSearch)})`))
+    await waitFor('essential blocks and panels are separate from custom panels', () => evaluate(main, `(() => {
+      const picker = document.querySelector(${JSON.stringify(blockBrowser)})
+      return !!picker.querySelector('.creation-group[aria-label="Essential blocks"]') &&
+        !!picker.querySelector('.creation-group[aria-label="Essential panels"]') &&
+        picker.querySelector('.catalog-secondary-heading')?.textContent === 'Custom panels'
+    })()`))
     await setInput(main, blockSearch, 'database')
     await waitFor('new and existing databases in the block catalog', () => evaluate(main, `(${blockNames}).includes('Database') && (${blockNames}).includes('Existing database')`))
     await setInput(main, blockSearch, 'game asset register')
     await waitFor('unmatched search shows the empty state', () => evaluate(main, `document.querySelector(${JSON.stringify(blockBrowser + ' .catalog-empty')})?.innerText.includes('No matching blocks')`))
-    await setInput(main, blockSearch, 'Meeting brief')
-    await waitFor('workflow found by template name', () => evaluate(main, `(${blockNames}).includes('Workflow')`))
-    await evaluate(main, `[...document.querySelectorAll(${JSON.stringify(blockBrowser + ' .type-card')})].find(button => button.querySelector('strong')?.textContent === 'Workflow').click()`)
+    await evaluate(main, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`)
+    await evaluate(main, `document.querySelector('.blocks-tail').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`)
+    await evaluate(main, `[...document.querySelectorAll('[role="menuitem"]')].find(button => button.querySelector('.menu-label')?.textContent === 'Insert a panel').click()`)
+    const panelBrowser = '[role="dialog"][aria-label="Insert a panel"]'
+    await waitFor('panel-only picker', () => evaluate(main, `(() => {
+      const picker = document.querySelector(${JSON.stringify(panelBrowser)})
+      return !!picker?.querySelector('.creation-group[aria-label="Essential panels"]') &&
+        !picker.querySelector('.creation-group[aria-label="Essential blocks"]')
+    })()`))
+    await setInput(main, panelBrowser + ' input[type="search"]', 'Meeting brief')
+    await waitFor('workflow found by template name', () => evaluate(main, `[...document.querySelectorAll(${JSON.stringify(panelBrowser + ' .type-card strong')})].some(label => label.textContent === 'Workflow templates')`))
+    await evaluate(main, `[...document.querySelectorAll(${JSON.stringify(panelBrowser + ' .type-card')})].find(button => button.querySelector('strong')?.textContent === 'Workflow templates').click()`)
     await waitFor('meeting brief inserted with its settings closed', () => evaluate(main, `
       document.querySelector('.inline-panel.wt-custom-tracker .widget-head strong')?.textContent === 'Meeting brief' &&
       !document.querySelector('.inline-panel-settings')`))

@@ -196,6 +196,7 @@ export type AiAction =
   | {type:'set_routine';page:string;panel?:string;title?:string;steps:{kind:'task'|'addValue'|'setValue'|'toggle'|'page';target?:string;page?:string;title?:string;amount?:number;when?:'weekday'|'weekend'|'travel'}[]}
   | { type: 'add_task'; title: string; due?: string; time?: string; priority?: number; tags?: string[]; difficulty?: string; notes?: string; subtasks?: string[] }
   | { type: 'create_page'; title: string; pageType?: string; icon?: string; markdown?: string }
+  | { type: 'copy_notion_page'; connection: string; page: string; title?: string }
   | { type: 'append_to_page'; markdown: string; page?: string }
   | { type: 'add_habit'; name: string; icon?: string; kind?: 'good' | 'bad' }
   | { type: 'add_goal'; title: string; milestones?: string[]; deadline?: string }

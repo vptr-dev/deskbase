@@ -461,7 +461,7 @@ export interface DeskWidget {
   createdAt: number
 }
 /** App workspaces group desktop layouts. The page library is shared. */
-export interface AppWorkspace { id: string; name: string; icon: string; iconColor?: string; lastDesktop?: string }
+export interface AppWorkspace { id: string; name: string; icon: string; iconColor?: string; iconBackground?: string; lastDesktop?: string }
 export interface PanelPlacement { x: number; y: number; w: number; h: number }
 export interface WorkspaceArrangement { id: string; name: string; positions: Record<string, PanelPlacement> }
 export interface WorkspaceSwitchRule { id: string; time: string; days: number[]; zone?: string }
@@ -783,10 +783,10 @@ export interface Settings {
   font: 'system' | 'serif' | 'mono'
   sidebarWidth: number
   sidebarSections?: import('./lib/sidebarSections').SidebarSection[]
+  sidebarPages?: { hidden?: boolean; collapsed?: boolean }
   sidebarCollapsed: boolean
   weekStart: 0 | 1
   use24h: boolean
-  startPage: string
   lastPage: string | null
   focusMinutes: number
   focusStyle?: 'ring' | 'bar' | 'segments' | 'numbers'

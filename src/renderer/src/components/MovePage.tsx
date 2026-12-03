@@ -31,7 +31,7 @@ export function MovePageDialog(): JSX.Element | null {
       .slice(0, 40)
       .map((p) => ({ key: `page:${p.id}`, id: p.id, title: p.title || 'Untitled', icon: p.icon || typeInfo(p.type).icon, path: pagePath(data, p.id) }))
     const page = data.pages[id]
-    const roots = [{ id: null, title: data.settings.look.pagesSubtitle?.trim() || 'Pages' }, ...data.settings.sidebarSections ?? []]
+    const roots = [{ id: null, title: data.settings.sidebarPages?.hidden ? 'Ungrouped pages' : data.settings.look.pagesSubtitle?.trim() || 'Pages' }, ...data.settings.sidebarSections ?? []]
       .filter(section => (page?.parentId || section.id !== (page?.sidebarSection ?? null)) &&
         section.title.toLowerCase().includes(q.trim().toLowerCase()))
       .map(section => ({ key: `section:${section.id}`, id: null, section: section.id, title: section.title, icon: 'layers', path: 'Sidebar section' }))

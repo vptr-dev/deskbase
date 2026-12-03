@@ -12,8 +12,8 @@ import { exportAll, tasksToCsv } from '../lib/exporters'
 import { today } from '../lib/util'
 import { CurrencySelect } from '../components/CurrencySelect'
 import { cleanTag, renameTag, tagChoices, TAG_COLOR } from '../lib/tags'
-import { desktopSpaceName, desktopSpaces, panelInWorkspace } from '../lib/workspaces'
-import { Button, Modal, IconPickerButton, PreferenceGroup, Segmented, SideIndex, SourceSelect, Toggle, useSectionIndex } from '../components/ui'
+import { desktopSpaceName } from '../lib/workspaces'
+import { Button, Modal, IconPickerButton, PreferenceGroup, Segmented, SideIndex, Toggle, useSectionIndex } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { PROVIDERS, type AiConfig } from '../../../shared/ai-core'
 import { PlaceSearch } from '../components/PanelKit'
@@ -21,18 +21,6 @@ import { useAssistant } from '../lib/assistant'
 
 function Row({ label, sub, children }: { label: string; sub?: string; children: React.ReactNode }): JSX.Element {
   return <div className="set-row"><div className="set-label"><div>{label}</div>{sub && <div className="muted small">{sub}</div>}</div><div className="set-control">{children}</div></div>
-}
-
-function DesktopSettings(): JSX.Element {
-  const desk = useData((d) => d.desktop)
-  const visible = desk.widgets.filter(w => !w.hidden && panelInWorkspace(w, desk.active)).length
-  const layouts = desktopSpaces(desk).length
-  return <>
-    <h3>Desktop</h3>
-    <p className="muted small set-intro">Each app workspace can have several layouts for its Windows desktop panels.</p>
-    <Row label="Show panels on the desktop"><Toggle checked={desk.enabled} onChange={(v) => act((d) => { d.desktop.enabled = v })} /></Row>
-    <Row label="Panels" sub={`${visible} on this layout · ${layouts} desktop layout${layouts === 1 ? '' : 's'}`}><Button small icon="monitor" onClick={() => openView('@desktop')}>Open Desktop</Button></Row>
-  </>
 }
 
 function StartWithWindows({ sub }: { sub?: string }): JSX.Element {
@@ -131,13 +119,11 @@ function StorageCleanup(): JSX.Element {
 
 export function SettingsPage(): JSX.Element {
   const s = useData((d) => d.settings)
-  const pages = useData((d) => d.pages)
   const [protectedFiles,setProtectedFiles]=useState(false)
   useEffect(()=>{if(isDesktop)void api.vaultStatus().then(s=>setProtectedFiles(s.enabled))},[])
   const target = useApp((st) => st.settingsTarget)
   const SECTIONS = [
     { id: 'general', label: 'General', icon: 'settings' },
-    ...(isDesktop ? [{ id: 'widget', label: 'Desktop', icon: 'monitor' }] : []),
     { id: 'assistant', label: 'Assistant', icon: 'sparkles' },
     { id: 'data', label: 'Data & backups', icon: 'database' },
     { id: 'updates', label: 'Updates', icon: 'download' },
@@ -206,12 +192,6 @@ export function SettingsPage(): JSX.Element {
         <div className="settings-content" ref={body}>
           <section className="set-section glass" data-section="general">
             <h3>General</h3>
-            <Row label="Open on start">
-              <SourceSelect label="Open on start" value={pages[s.startPage] && !pages[s.startPage].deletedAt ? s.startPage : 'last'} onChange={id => set(x => { x.startPage = id })}
-                options={[{ value: 'last', label: 'Last opened page' }, ...Object.values(pages)
-                  .filter(page => !page.deletedAt && !page.rowOf && !page.template)
-                  .map(page => ({ value: page.id, label: page.title || 'Untitled' }))]} />
-            </Row>
             <Row label="Weather location" sub={s.place?.name || 'For weather and daylight panels'}><PlaceSearch compact /></Row>
             <Row label="Default currency" sub="Used when you create a money tracker">
               <CurrencySelect label="Default currency" value={s.defaultCurrency} onChange={code => set(x => { x.defaultCurrency = code })} />
@@ -233,7 +213,6 @@ export function SettingsPage(): JSX.Element {
             {isDesktop && <Row label="Quick add hotkey" sub="Add a task from anywhere"><Toggle checked={s.quickAddHotkey} onChange={(v) => set((x) => { x.quickAddHotkey = v })} /></Row>}
             </PreferenceGroup>
           </section>
-          {isDesktop && <section className="set-section glass" data-section="widget"><DesktopSettings /></section>}
           <section className="set-section glass" data-section="assistant"><AssistantSettings /></section>
           <section className="set-section glass" data-section="data">
             <h3>Data &amp; backups</h3>
@@ -427,7 +406,7 @@ function AssistantSettings(): JSX.Element {
       <PreferenceGroup label="Providers and models">
         {!cfg ? <div className="muted small">Loading…</div> : <div className="provider-list">{PROVIDERS.map(p => <ProviderRow key={p.id} p={p} cfg={cfg} onSaved={setCfg} />)}</div>}
       </PreferenceGroup>
-      <Row label="Access" sub={{ none: 'Only what you type in the chat', read: 'Reads your pages, tasks and databases; changes nothing', ask: 'Reads, and suggests changes for you to approve', auto: 'Reads and makes changes right away (you can undo)' }[st.access]}>
+      <Row label="Access" sub={{ none: 'Only what you type in the chat', read: 'Read your workspace and enabled connections', ask: 'Read your sources and review suggested workspace changes', auto: 'Read your sources and apply workspace changes with undo' }[st.access]}>
         <Segmented small value={st.access} onChange={(v) => set((s) => { s.access = v })} options={[{ value: 'none', label: 'Nothing' }, { value: 'read', label: 'Read' }, { value: 'ask', label: 'Ask first' }, { value: 'auto', label: 'Do it' }]} />
       </Row>
       <PreferenceGroup label="Response preferences">

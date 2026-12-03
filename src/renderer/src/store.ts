@@ -1,3 +1,4 @@
+import { placePageInSidebar } from './lib/sidebarSections'
 import { confirmAction } from './lib/confirmation'
 import { availablePageTitle, sourceNameTaken, titledSource } from './lib/pageNames'
 import { renameLinks } from './lib/links'
@@ -83,7 +84,7 @@ export async function boot(): Promise<void> {
   const res = await api.load()
   const data = normalize(res.data)
   const s = data.settings
-  let current = s.startPage !== 'last' && data.pages[s.startPage] ? s.startPage : s.lastPage
+  let current = s.lastPage
   if (!current || !data.pages[current] || data.pages[current].deletedAt) current = data.rootOrder.find((id) => !data.pages[id]?.deletedAt) ?? null
   useApp.setState({ data, ready: true, current, loadError: res.error ?? null })
   if (!res.data) await api.save(data)
@@ -251,33 +252,32 @@ export function reopenOverlay(): boolean {
 }
 
 // ---------- pages ----------
-export function createPage(type: PageType, parentId: string | null = null, title?: string, index?: number, tags?: string[]): string {
+export function createPage(type: PageType, parentId: string | null = null, title?: string, index?: number, tags?: string[], sectionId?: string | null): string {
   const page = newPage(type, title, parentId, getData().settings.defaultCurrency)
   if (tags?.length) page.tags = tags
-  return insertPage(page, index)
+  return insertPage(page, index, undefined, true, sectionId)
 }
 
-export function createSidebarPage(parentId: string | null, sectionId?: string): void {
+export function createSidebarPage(parentId: string | null, sectionId?: string | null): void {
   const data = getData()
   if (parentId && (!data.pages[parentId] || data.pages[parentId].deletedAt || data.pages[parentId].locked)) return
   const page = newPage('doc', '', parentId)
-  if (!parentId && data.settings.sidebarSections?.some(section => section.id === sectionId)) page.sidebarSection = sectionId
   ;(window as any).__lastCreated = page.id
-  insertPage(page)
+  insertPage(page, undefined, undefined, true, sectionId)
 }
 
-export function createFolder(parentId: string | null, title?: string, tags?: string[]): string {
+export function createFolder(parentId: string | null, title?: string, tags?: string[], sectionId?: string | null): string {
   const folder = newPage('doc', title?.trim() || 'New folder', parentId)
   folder.icon = 'folder'
   folder.view = { folder: true, wordCount: false }
   folder.expanded = true
   if (tags?.length) folder.tags = tags
-  return insertPage(folder, undefined, undefined, false)
+  return insertPage(folder, undefined, undefined, false, sectionId)
 }
 
 /** A tool created from New page starts inside an editable document. */
-export function createToolDocument(type: PageType, parentId: string | null, title?: string, tags?: string[], databaseStarter?: DatabaseStarter): string {
-  if (type === 'doc') return createPage(type, parentId, title, undefined, tags)
+export function createToolDocument(type: PageType, parentId: string | null, title?: string, tags?: string[], databaseStarter?: DatabaseStarter, sectionId?: string | null): string {
+  if (type === 'doc') return createPage(type, parentId, title, undefined, tags, sectionId)
   const info = typeInfo(type)
   const page = newPage('doc', title || info.name, parentId)
   const source = newPage(type, page.title, page.id, getData().settings.defaultCurrency)
@@ -287,25 +287,25 @@ export function createToolDocument(type: PageType, parentId: string | null, titl
   page.icon = info.icon
   page.children.push(source.id)
   page.blocks.unshift({ id: uid(), type: type === 'database' ? 'database' : 'tool', text: '', ref: source.id })
-  return insertPage(page, undefined, source)
+  return insertPage(page, undefined, source, true, sectionId)
 }
 
-export function createCreativePage(kind: string, parentId: string | null, title: string, tags?: string[]): string {
+export function createCreativePage(kind: string, parentId: string | null, title: string, tags?: string[], sectionId?: string | null): string {
   const {page,source} = creativeProject(kind,title,parentId)
   if (tags?.length) page.tags = tags
-  return insertPage(page,undefined,source)
+  return insertPage(page, undefined, source, true, sectionId)
 }
 
-export function createConnectionPage(connectionId: string | undefined, title: string, parentId: string | null = null, navigate = true, tags?: string[]) {
+export function createConnectionPage(connectionId: string | undefined, title: string, parentId: string | null = null, navigate = true, tags?: string[], sectionId?: string | null) {
   const page = newPage('doc', title.trim() || 'Connection', parentId)
   const id = uid()
   page.icon = 'plug'
   page.blocks.unshift({ id, type: 'connection', text: connectionId ? title.trim() : '', connectionId })
   if (tags?.length) page.tags = tags
-  return { page: insertPage(page, undefined, undefined, navigate), id, block: true as const }
+  return { page: insertPage(page, undefined, undefined, navigate, sectionId), id, block: true as const }
 }
 
-function insertPage(page: Page, index?: number, source?: Page, navigate = true): string {
+function insertPage(page: Page, index?: number, source?: Page, navigate = true, sectionId?: string | null): string {
   const parentId = page.parentId
   act((d) => {
     if (source) {
@@ -313,14 +313,13 @@ function insertPage(page: Page, index?: number, source?: Page, navigate = true):
       source.title = availablePageTitle(d.pages, source)
       if (matchingTitle) page.title = source.title
     } else page.title = availablePageTitle(d.pages, page)
+    placePageInSidebar(d.settings, page, sectionId)
     d.pages[page.id] = page
     if (source) d.pages[source.id] = source
     const list = parentId ? d.pages[parentId].children : d.rootOrder
     if (index === undefined) list.push(page.id)
     else list.splice(index, 0, page.id)
     if (parentId) d.pages[parentId].expanded = true
-    const section = d.settings.sidebarSections?.find(section => section.id === page.sidebarSection)
-    if (section?.collapsed) section.collapsed = false
   })
   if (navigate) openPage(page.id)
   return page.id
@@ -532,13 +531,7 @@ export function movePage(id: string, parentId: string | null, index: number, sid
     if (parentId) {
       d.pages[parentId].expanded = true
       delete p.sidebarSection
-    } else if (sidebarSection !== undefined) {
-      const section = d.settings.sidebarSections?.find(section => section.id === sidebarSection)
-      if (section) {
-        p.sidebarSection = section.id
-        if (section.collapsed) section.collapsed = false
-      } else delete p.sidebarSection
-    }
+    } else if (sidebarSection !== undefined) placePageInSidebar(d.settings, p, sidebarSection)
   })
 }
 

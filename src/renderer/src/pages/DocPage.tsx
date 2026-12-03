@@ -5,7 +5,8 @@ import { addDesktopWidget, showPageOnDesktop } from '../lib/desktop'
 import { isMoodBoard } from '../../../shared/mood-board'
 import { pagePanel } from '../../../shared/page-panel-sources'
 import { WORKFLOW_BLOCKS, isWorkflowType, workflowFields, type WorkflowType } from '../lib/workflowBlocks'
-import { InlinePanel } from '../components/InlinePanel'
+import { InlinePanel, inlineWidgetChoices } from '../components/InlinePanel'
+import { panelCategory } from '../components/NamedSources'
 import { InlineConnection } from '../components/InlineConnection'
 import { confirmAction } from '../lib/confirmation'
 import { creativeBlock } from '../lib/creativeProjects'
@@ -20,13 +21,13 @@ import { blockTextColor } from '../lib/look'
 import { blockAlignment, blockWidth } from '../lib/blockLayout'
 import { blockDropAt, placeBeside } from '../lib/columnLayout'
 import { ResizableColumns } from '../components/ResizableColumns'
-import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { act, batchButtonEdits, getData, openPage, toast, updatePage, useApp, useData } from '../store'
 import { blocksToText, clearSelection, useSelection, type ColumnRef } from '../lib/selection'
 import type { Block, BlockType, Page, PageType, WidgetType } from '../types'
 import { uid } from '../lib/util'
-import { newPage, typeInfo } from '../lib/defaults'
+import { databaseStarters, newDatabase, newPage, typeInfo, type DatabaseStarter } from '../lib/defaults'
 import { openFromClick } from '../lib/tabs'
 import { blockRefs as refs, blockTextInput, focusBlock } from '../lib/links'
 import { AutoText, Button, Checkbox, OptionalColor, IconPickerButton, Menu, MenuButton, Modal, Popover, SourceSelect, useDropHighlight, type MenuItem } from '../components/ui'
@@ -38,8 +39,8 @@ import {
   blockLink, findBlock, imageFromFile, mentionOptions, parseBlockLink, type MentionState
 } from '../components/Blocks'
 
-interface SlashItem { type: BlockType; label: string; icon: string; hint: string; cols?: number; tool?: PageType; creative?: string; category?: string; keywords?: string; panel?: WidgetType; choices?: SlashItem[] }
-const blockCategory = (item: SlashItem): string => item.category ?? 'Essentials'
+interface SlashItem { type: BlockType; label: string; icon: string; hint: string; cols?: number; tool?: PageType; creative?: string; category?: string; keywords?: string; panel?: WidgetType; panelConfig?: Record<string, any>; databaseStarter?: DatabaseStarter; tagKey?: string; choices?: SlashItem[] }
+const blockCategory = (item: SlashItem): string => item.category ?? 'Essential blocks'
 
 function groupedBlockItems(items: SlashItem[], choose: (item: SlashItem) => void): MenuItem[] {
   const categories = [...new Set(items.map(blockCategory))]
@@ -50,7 +51,7 @@ function groupedBlockItems(items: SlashItem[], choose: (item: SlashItem) => void
   ])
 }
 
-const SLASH: SlashItem[] = [
+const DOCUMENT_BLOCKS: SlashItem[] = [
   { type: 'p', label: 'Text', icon: 'type', hint: '' },
   { type:'h1', label:'Heading', icon:'heading1', hint:'Plain or collapsible', choices:[
     { type:'h1', label:'Heading 1', icon:'heading1', hint:'#' },
@@ -75,33 +76,58 @@ const SLASH: SlashItem[] = [
     {type:'tabs',label:'Tabs',icon:'tabs',hint:''},
     ...[2,3,4,5,6,8,12].map(cols=>({type:'columns' as const,label:cols+' columns',icon:'columns',hint:'',cols}))
   ] },
-  ...pageCatalog.flatMap<SlashItem>(item => {
-    if (item.creative) return [{ type: item.name === 'Mood board' ? 'mood-board' : 'studio', creative: item.name,
-      label: item.name, icon: item.icon, hint: item.desc, category: item.group, keywords: item.keywords }]
-    if (item.type === 'doc') return []
-    return [{ type: 'tool', tool: item.type, label: item.type === 'calendar' ? 'Planner calendar' : item.name,
-      icon: item.icon, hint: item.desc, category: item.group, keywords: item.keywords }]
-  }),
-  {type:'panel',label:'Workflow',icon:'workflow',hint:'Custom fields and templates',choices:Object.entries(WORKFLOW_BLOCKS).map(([type, block]) => ({
-    type: 'panel' as const, panel: type as WorkflowType, label: block.name, icon: block.icon,
-    hint: '', category: block.group, keywords: block.description.toLowerCase()
-  }))},
-  { type: 'tool', label: 'Existing tool', icon: 'pageLink', hint: 'Linked view', category: 'Utilities' },
-  { type: 'tool', tool: 'database', label: 'Database', icon: 'database', hint: 'Create a table with custom fields', category: 'Tracking' },
-  { type: 'database', label: 'Existing database', icon: 'database', hint: 'Link a database you already use', category: 'Tracking' },
   { type: 'toc', label: 'Table of contents', icon: 'toc', hint: '' },
   { type: 'link', label: 'Link to page', icon: 'pageLink', hint: '' },
   { type:'bookmark', label:'Web content', icon:'bookmark', hint:'Bookmark or embed', choices:[
     {type:'bookmark',label:'Bookmark',icon:'bookmark',hint:''},{type:'embed',label:'Embed',icon:'embed',hint:''}
   ] },
   { type: 'image', label: 'Image', icon: 'image', hint: '' },
-  { type: 'widget', label: 'Linked panel', icon: 'layout', hint: 'Show a named panel here', category: 'Utilities', keywords: 'source embed widget' },
-  { type: 'panel', label: 'Panel', icon: 'layout', hint: 'Tasks, lists, and more', category: 'Utilities', keywords: 'widget timer tracker' },
-  { type: 'panel', panel: 'calendar', label: 'Calendar panel', icon: 'calendar', hint: 'Compact calendar', category: 'Planning', keywords: 'month widget' },
-  { type: 'connection', label: 'Connection', icon: 'plug', hint: 'Live feed', category: 'Connections', keywords: 'calendar rss github mail trello slack youtube account' },
   { type: 'equation', label: 'Equation', icon: 'sigma', hint: '$$' },
   { type: 'button', label: 'Button', icon: 'pointer', hint: '' }
 ]
+
+const ESSENTIAL_PANELS = 'Essential panels'
+const BASE_PANEL_TOOLS = new Set<PageType>(['list', 'tasks', 'calendar'])
+const PANEL_BLOCKS: SlashItem[] = [
+  { type: 'tool', tool: 'database', label: 'Database', icon: 'database', hint: 'Create a database with custom fields', category: ESSENTIAL_PANELS, tagKey: 'page-type:database' },
+  ...pageCatalog.flatMap<SlashItem>(item => {
+    if (item.creative) return [{ type: item.name === 'Mood board' ? 'mood-board' : 'studio', creative: item.name,
+      label: item.name, icon: item.icon, hint: item.desc, category: item.group, keywords: item.keywords, tagKey: item.tagKey }]
+    if (item.type === 'doc') return []
+    return [{ type: 'tool', tool: item.type, label: item.type === 'calendar' ? 'Planner calendar' : item.name,
+      icon: item.icon, hint: item.desc, category: BASE_PANEL_TOOLS.has(item.type) ? ESSENTIAL_PANELS : item.group, keywords: item.keywords, tagKey: item.tagKey }]
+  }),
+  { type: 'panel', panel: 'custom-tracker', label: 'Custom tracker', icon: 'activity', hint: 'Build a workflow from your own fields', category: ESSENTIAL_PANELS, keywords: 'workflow', tagKey: 'panel-type:custom-tracker' },
+  { type: 'database', label: 'Existing database', icon: 'database', hint: 'Show a database you already use', category: ESSENTIAL_PANELS },
+  { type: 'widget', label: 'Linked panel', icon: 'layout', hint: 'Show a named panel from another page', category: ESSENTIAL_PANELS, keywords: 'source embed widget' },
+  { type: 'tool', label: 'Existing tool', icon: 'pageLink', hint: 'Show an existing page tool', category: 'Utilities' },
+  ...databaseStarters.map<SlashItem>(preset => ({
+    type: 'tool', tool: 'database', databaseStarter: preset.id, label: preset.name, icon: preset.icon,
+    hint: preset.description, category: 'Database presets', tagKey: 'page-preset:database-' + preset.id
+  })),
+  { type: 'panel', label: 'Workflow templates', icon: 'workflow', hint: 'Ready-made forms with editable fields', category: 'Workflows',
+    choices: Object.entries(WORKFLOW_BLOCKS).filter(([type]) => type !== 'custom-tracker').map(([type, block]) => ({
+      type: 'panel', panel: type as WorkflowType, label: block.name, icon: block.icon,
+      hint: block.description, category: block.group, keywords: block.description.toLowerCase(), tagKey: 'panel-type:' + type
+    })) },
+  { type: 'connection', label: 'Connection', icon: 'plug', hint: 'Live feed', category: 'Connections', keywords: 'calendar rss github mail trello slack youtube account', tagKey: 'page-type:connection' }
+]
+
+function inlinePanelBlocks(): SlashItem[] {
+  return inlineWidgetChoices().filter(({ type }) => type !== 'custom-tracker').map(panel => {
+    const starter = pageCatalog.find(item => !item.creative && item.type === panel.type)
+    return {
+      type: 'panel', panel: panel.type, label: panel.type === 'database' ? 'Database view' : starter ? panel.name + ' panel' : panel.name,
+      icon: panel.icon, hint: panel.desc,
+      category: panel.type === 'checklist' || panel.type === 'button' ? ESSENTIAL_PANELS :
+        panelCategory(panel.type, panel.group) === 'Connections' ? 'Connections' :
+          panel.group === 'Plan' ? 'Planning' : panel.group === 'Track' ? 'Tracking' : 'Utilities',
+      tagKey: starter?.tagKey ?? 'panel-type:' + panel.type,
+      panelConfig: panel.config
+    }
+  })
+}
+
 
 function blockMatches(item: SlashItem, query: string): boolean {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
@@ -116,16 +142,16 @@ function exactBlockChoice(item: SlashItem, query: string): SlashItem | undefined
   if (term) return item.choices?.find(choice => [choice.label.toLowerCase(), choice.type, choice.hint].includes(term))
 }
 
-function BlockLibrary({ catalog, close, choose, templates }: {
-  catalog: SlashItem[]; close: () => void; choose: (item: SlashItem, query: string) => void; templates?: () => void
+function BlockLibrary({ catalog, panelsOnly, close, choose, templates }: {
+  catalog: SlashItem[]; panelsOnly?: boolean; close: () => void; choose: (item: SlashItem, query: string) => void; templates?: () => void
 }): JSX.Element {
   const pins = useData(d => d.settings.blockPins)
   const [family, setFamily] = useState<SlashItem | null>(null)
   const entry = (item: SlashItem, group = blockCategory(item)): CatalogEntry => {
-    const key = [item.type, item.tool, item.panel, item.creative, item.cols].filter(Boolean).join(':')
+    const key = [item.type, item.tool, item.panel, item.creative, item.cols, item.databaseStarter].filter(Boolean).join(':')
     const id = item.choices ? `family:${key}` : key
     return {
-      id, label: item.label, icon: item.icon, group, description: item.hint || undefined,
+      id, label: item.label, icon: item.icon, group, description: item.hint || undefined, tagKey: item.tagKey,
       matchesQuery: query => blockMatches(item, query),
       choose: query => {
         const exact = exactBlockChoice(item, query)
@@ -142,12 +168,14 @@ function BlockLibrary({ catalog, close, choose, templates }: {
   const pinned = family ? [] : [...entries, ...catalog.flatMap(item => item.choices ?? []).map(item => entry(item))]
     .filter(item => item.pinned).map(item => ({ ...item, id: 'pin:' + item.id, group: 'Pinned' }))
   const items = [...pinned, ...entries]
-  const groups = [...new Set(items.map(item => item.group))]
-  return <Modal title="Insert a block" width={820} className="creation-dialog" onClose={close}>
-    {family && <div className="block-picker-path"><Button small kind="ghost" icon="chevron-left" onClick={() => setFamily(null)}>All blocks</Button>
+  const groups = [...new Set(['Pinned', 'Essential blocks', ESSENTIAL_PANELS, ...items.map(item => item.group)])]
+  return <Modal title={panelsOnly ? 'Insert a panel' : 'Insert a block'} width={820} className="creation-dialog" onClose={close}>
+    {family && <div className="block-picker-path"><Button small kind="ghost" icon="chevron-left" onClick={() => setFamily(null)}>{panelsOnly ? 'All panels' : 'All blocks'}</Button>
       <strong>{family.label}</strong></div>}
     <CatalogBrowser key={family?.label ?? 'root'} items={items} groups={groups}
-      searchLabel={family ? 'Search ' + family.label.toLowerCase() : 'Search blocks'} empty="No matching blocks." focusSearch />
+      searchLabel={family ? 'Search ' + family.label.toLowerCase() : panelsOnly ? 'Search panels' : 'Search blocks'}
+      empty={panelsOnly ? 'No matching panels.' : 'No matching blocks.'}
+      secondarySection={family ? undefined : { after: ESSENTIAL_PANELS, title: 'Custom panels', collapse: true }} filterTags={panelsOnly} focusSearch />
     {!family && templates && <div className="modal-foot"><Button small kind="ghost" icon="copy" onClick={templates}>Block templates</Button></div>}
   </Modal>
 }
@@ -172,7 +200,7 @@ const SHORTCUTS: [RegExp, BlockType][] = [
 const TEXT_TYPES = new Set<BlockType>(['p', 'h1', 'h2', 'h3', 'todo', 'bullet', 'number', 'quote', 'callout', 'code', 'toggle', 'toggle-h1', 'toggle-h2', 'toggle-h3'])
 const TOGGLES = new Set<BlockType>(['toggle', 'toggle-h1', 'toggle-h2', 'toggle-h3'])
 /** Blocks with no text line of their own: a new empty line follows them when they are added. */
-const OBJECT_TYPES = new Set<BlockType>(['divider', 'table', 'columns', 'tabs', 'database', 'toc', 'link', 'bookmark', 'image', 'embed', 'connection', 'panel','mood-board'])
+const OBJECT_TYPES = new Set<BlockType>(['divider', 'table', 'columns', 'tabs', 'database', 'toc', 'link', 'bookmark', 'image', 'embed', 'connection', 'panel', 'widget', 'mood-board'])
 
 const DIVIDERS = [['line', 'Line'], ['dashed', 'Dashed'], ['dotted', 'Dotted'], ['thick', 'Thick'], ['fade', 'Fade'], ['space', 'Space only']] as const
 
@@ -283,7 +311,11 @@ const INLINE_COLORS = ['red', 'orange', 'green', 'blue', 'purple', 'gray']
 const BlockRow = memo(function BlockRow({ render }: { b: Block; deps: string; render: () => JSX.Element }): JSX.Element { return render() }, (a, z) => a.b === z.b && a.deps === z.deps)
 
 export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: string; locked?: boolean; col?: ColumnRef; compatibleOnly?: boolean }): JSX.Element {
-  const catalog = compatibleOnly ? SLASH.filter(item => TEXT_TYPES.has(item.type) || ['table','divider','image','bookmark','link','columns','mood-board'].includes(item.type)) : SLASH
+  const slashCatalog = compatibleOnly
+    ? DOCUMENT_BLOCKS.filter(item => TEXT_TYPES.has(item.type) || ['table', 'divider', 'image', 'bookmark', 'link', 'columns'].includes(item.type))
+    : DOCUMENT_BLOCKS
+  const panelCatalog = useMemo(() => compatibleOnly ? PANEL_BLOCKS.filter(item => item.type === 'mood-board')
+    : [...PANEL_BLOCKS, ...inlinePanelBlocks()], [compatibleOnly])
   const blocks = useData((d) => listOf(d.pages[pageId], col) ?? EMPTY)
   const spell = useData((d) => d.settings.spellcheck)
   const [move, setMove] = useState<{ids:string[]; index:number; before:boolean; side?: 'left' | 'right'} | null>(null)
@@ -330,10 +362,29 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
     return () => { window.removeEventListener('blur', cancel); cancel() }
   }, [pageId, col?.block, col?.index])
   const selectionAnchor = useRef<string | null>(null)
-  const [insertMenu, setInsertMenu] = useState<{ near?: string; above?: boolean } | null>(null)
+  const [insertMenu, setInsertMenu] = useState<{ near?: string; above?: boolean; panelsOnly?: boolean; emptyLine?: string } | null>(null)
+  const [insertContext, setInsertContext] = useState<{ anchor: HTMLElement | { x: number; y: number }; emptyLine?: string } | null>(null)
+  useEffect(() => {
+    if (locked || col) return
+    const documentPage = editor.current?.parentElement
+    if (!documentPage?.classList.contains('doc')) return
+    const page = documentPage.closest('.page-doc')
+    const scroll = page?.closest('.scroll')
+    if (!page || !scroll) return
+    const onBackground = (event: Event): void => {
+      if (event.defaultPrevented || !(event instanceof MouseEvent)) return
+      if (event.target !== scroll && event.target !== page && event.target !== documentPage) return
+      event.preventDefault()
+      setSlash(null)
+      setInsertContext({ anchor: { x: event.clientX, y: event.clientY } })
+    }
+    scroll.addEventListener('contextmenu', onBackground)
+    return () => scroll.removeEventListener('contextmenu', onBackground)
+  }, [locked, col])
   useEffect(() => {
     if (!locked) return
     setInsertMenu(null)
+    setInsertContext(null)
     setHandleMenu(null)
     setSlash(null)
     setMention(null)
@@ -461,11 +512,11 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
   /** The + beside a block: a new line below (or above) with the block menu open. */
   const addNear = (id: string, above: boolean): void => { clearSelection(); openBlockPicker(id, above) }
 
-  const applySlash = (id: string, s: SlashItem, query = ''): void => {
-    if (locked || !catalog.some(item=>item===s || item.choices?.includes(s))) return
+  const applyInsert = (id: string, s: SlashItem, query = ''): void => {
+    if (locked || ![...slashCatalog, ...panelCatalog].some(item => item === s || item.choices?.includes(s))) return
     if (s.choices) {
       const exact = exactBlockChoice(s, query)
-      if(exact)applySlash(id,exact)
+      if(exact)applyInsert(id,exact)
       else setVariants({id,item:s})
       return
     }
@@ -475,7 +526,8 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
       const preset=s.creative==='Mood board' && (term==='pegboard'||term==='peg board')?'Pegboard':
         s.creative==='Mood board'&&term==='reference sheet'?'Reference sheet':s.creative
       const creative = preset ? creativeBlock(preset, pageId) : undefined
-      const tool = creative?.source ?? (s.tool ? newPage(s.tool, undefined, pageId, getData().settings.defaultCurrency) : undefined)
+      const tool = creative?.source ?? (s.tool ? newPage(s.tool, s.databaseStarter ? s.label : undefined, pageId, getData().settings.defaultCurrency) : undefined)
+      if (tool?.db && s.databaseStarter) tool.db = newDatabase(s.databaseStarter)
       let nextId = ''
       act(d => {
         const page = d.pages[pageId]
@@ -514,18 +566,29 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
     }
     setBlock(id, (x) => {
       x.text = x.text.replace(/\/[^/]*$/, '')
-      if (s.panel) x.panelType = s.panel
+      if (s.panel) {
+        x.panelType = s.panel
+        x.panelConfig = structuredClone(s.panelConfig ?? {})
+      }
     })
     changeType(id, s.type, s.cols)
   }
 
   const openBlockPicker = (near?: string, above?: boolean): void => {
     setSlash(null)
+    setInsertContext(null)
     setInsertMenu({ near, above })
   }
 
+  const showInsertContext = (event: React.MouseEvent, emptyLine?: string): void => {
+    event.preventDefault()
+    event.stopPropagation()
+    setSlash(null)
+    setInsertContext({ anchor: { x: event.clientX, y: event.clientY }, emptyLine })
+  }
+
   const slashMatches = (q: string): SlashItem[] => {
-    return catalog.filter(item => blockMatches(item, q))
+    return slashCatalog.filter(item => blockMatches(item, q))
   }
 
   const pickMention = (insert: string): void => {
@@ -574,7 +637,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
       if (e.key === 'Escape') setSlash(null)
       else if (e.key === 'Enter') {
         const match = slashMatches(slash.q)[0]
-        if (match) applySlash(b.id, match,slash.q)
+        if (match) applyInsert(b.id, match,slash.q)
         setSlash(null)
       } else {
         const choices = slashMenu.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
@@ -813,9 +876,11 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
     <div ref={editor} onBlurCapture={e=>{
       const el=e.target
       if(el instanceof HTMLTextAreaElement && editor.current?.contains(el)) caret.current={el,start:el.selectionStart,end:el.selectionEnd}
+    }} onContextMenu={event => {
+      if (!locked && event.target === event.currentTarget) showInsertContext(event)
     }} data-column-owner={col?.block} data-column-index={col?.index} className={`blocks ${locked ? 'locked' : ''} ${col ? 'nested' : ''}`}>
       {variants && !locked && <BlockVariants item={variants.item} close={()=>{setVariants(null);focusBlock(variants.id)}} choose={option=>{
-        setVariants(null);applySlash(variants.id,option)
+        setVariants(null);applyInsert(variants.id,option)
       }} />}
       {move && <div ref={moveControl} tabIndex={0} autoFocus className="block-move-picker" onKeyDown={e=>{
         if(e.key==='Escape'){e.preventDefault();setMove(null);return}
@@ -843,21 +908,29 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
         if(index>=0)bs.splice(index+1,0,...copies)
         else if(request.id==='')bs.push(...copies)
       })} replace={replacement=>{edit(bs=>{const i=bs.findIndex(x=>x.id===request.id);if(i>=0)bs.splice(i,1,replacement)});lineAfter(replacement.id)}}/>}
-        {insertMenu && <BlockLibrary catalog={catalog} close={() => setInsertMenu(null)}
+        {insertContext && !locked && <Popover anchor={insertContext.anchor} onClose={() => setInsertContext(null)}>
+          <Menu autoFocus onClose={() => setInsertContext(null)} items={[
+            { label: 'Insert a block', icon: 'plus', onClick: () => setInsertMenu({ emptyLine: insertContext.emptyLine }) },
+            { label: 'Insert a panel', icon: 'layout', onClick: () => setInsertMenu({ panelsOnly: true, emptyLine: insertContext.emptyLine }) }
+          ]} />
+        </Popover>}
+        {insertMenu && !locked && <BlockLibrary catalog={insertMenu.panelsOnly ? panelCatalog : [...slashCatalog, ...panelCatalog]}
+          panelsOnly={insertMenu.panelsOnly} close={() => setInsertMenu(null)}
           choose={(item, query) => {
             setInsertMenu(null)
             batchButtonEdits(() => {
               const tail = current().at(-1)
-              let id = insertMenu.near ? undefined : tail?.type === 'p' && !tail.text ? tail.id : undefined
+              const emptyLine = current().find(block => block.id === insertMenu.emptyLine && block.type === 'p' && !block.text)
+              let id = emptyLine?.id ?? (insertMenu.near || insertMenu.emptyLine ? undefined : tail?.type === 'p' && !tail.text ? tail.id : undefined)
               if (!id) {
                 const placeholder: Block = { id: uid(), type: 'p', text: '' }
                 edit(bs => {
-                  const index = bs.findIndex(b => b.id === insertMenu.near)
+                  const index = bs.findIndex(b => b.id === (insertMenu.near ?? insertMenu.emptyLine))
                   bs.splice(index < 0 ? bs.length : index + (insertMenu.above ? 0 : 1), 0, placeholder)
                 })
                 id = placeholder.id
               }
-              applySlash(id, item, query)
+              applyInsert(id, item, query)
             })
           }}
           templates={compatibleOnly || insertMenu.above ? undefined : () => {
@@ -895,8 +968,8 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
           case 'studio': case 'mood-board': content = <CreativeStudio block={b} locked={locked} set={set}/>; break
           case 'connection': content = <InlineConnection block={b} locked={locked} patch={set} />; break
           case 'panel': content = <InlinePanel block={b} pageId={pageId} locked={locked} patch={set} createBlock={item => {
-            const choice = SLASH.find(entry => item.creative ? entry.creative === item.name : entry.tool === item.type)
-            if (choice) applySlash(b.id, choice)
+            const choice = panelCatalog.find(entry => item.creative ? entry.creative === item.name : entry.tool === item.type)
+            if (choice) applyInsert(b.id, choice)
           }} />; break
           case 'widget': content = <EmbeddedWidget block={b} pageId={pageId} locked={locked} select={source => set(x => { x.widgetSource = source })} />; break
           case 'embed': content = <EmbedBlock block={b} locked={locked} set={set} />; break
@@ -945,6 +1018,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
               const target = e.target as HTMLElement
               if (locked || e.defaultPrevented || !e.currentTarget.contains(target) || target.closest('[data-block]') !== e.currentTarget) return
               if (target.closest('.inline-tool-body, .inline-db, .embedded-widget, a, button, select, input, iframe')) return
+              if (b.type === 'p' && !b.text) { showInsertContext(e, b.id); return }
               e.preventDefault()
               e.stopPropagation()
               setHandleMenu({ id: b.id, el: { x: e.clientX, y: e.clientY } })
@@ -1012,13 +1086,14 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
         }} />
       })}
       {!locked && <div className="blocks-tail" role="button" tabIndex={0} aria-label="Insert a block"
-        onContextMenu={e => {
-          e.preventDefault(); e.stopPropagation()
-          openBlockPicker()
-        }} onKeyDown={e => {
-          if (!['Enter', ' ', 'ContextMenu', 'F10'].includes(e.key) || (e.key === 'F10' && !e.shiftKey)) return
-          e.preventDefault()
-          openBlockPicker()
+        onContextMenu={event => showInsertContext(event)} onKeyDown={event => {
+          if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+            event.preventDefault()
+            setInsertContext({ anchor: event.currentTarget })
+          } else if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            openBlockPicker()
+          }
         }} onClick={() => {
           const last = blocks[blocks.length - 1]
           if (!last || last.text || last.type !== 'p') insertAfter(last?.id ?? '')
@@ -1030,7 +1105,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
           <div className="slash-menu" ref={slashMenu}>
             <Menu
               onClose={() => setSlash(null)}
-              items={groupedBlockItems(slashMatches(slash.q), item => applySlash(slash.id, item,slash.q))}
+              items={groupedBlockItems(slashMatches(slash.q), item => applyInsert(slash.id, item,slash.q))}
             />
           </div>
         </Popover>
@@ -1095,7 +1170,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
                 <div className="turn-into">
                   <div className="color-label">Turn into</div>
                   <div className="turn-grid">
-                    {SLASH.flatMap(s=>s.choices??[s]).filter((s) => TEXT_TYPES.has(s.type)).map((s) => (
+                    {DOCUMENT_BLOCKS.flatMap(s=>s.choices??[s]).filter((s) => TEXT_TYPES.has(s.type)).map((s) => (
                       <button key={s.label} className={`turn-btn ${s.type === b.type ? 'active' : ''}`} title={s.label} onClick={() => { [...ts].forEach((t) => changeType(t, s.type)); setHandleMenu(null) }}>
                         <Icon name={s.icon} size={15} />
                       </button>

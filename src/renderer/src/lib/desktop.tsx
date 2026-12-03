@@ -145,7 +145,7 @@ export function addSpace(name: string, source?: string, appWorkspace = false): v
     let id: string
     if (appWorkspace) {
       desktop.workspaces.find(w => w.id === owner.id)!.lastDesktop = desktop.active
-      desktop.workspaces.push({ id: workspaceId, name: name.trim(), icon: originalOwner?.icon ?? 'layout', iconColor: originalOwner?.iconColor })
+      desktop.workspaces.push({ id: workspaceId, name: name.trim(), icon: originalOwner?.icon ?? 'layout', iconColor: originalOwner?.iconColor, iconBackground: originalOwner?.iconBackground })
     }
     if (appWorkspace && originalOwner) {
       const sourceSpaces = desktopSpaces(before, originalOwner.id)

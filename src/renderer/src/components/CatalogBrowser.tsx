@@ -47,7 +47,7 @@ export function connectionCatalog(connections: Connection[], choose: (id?: strin
 export function CatalogBrowser({ items, groups, searchLabel, empty, filterTags, focusSearch, groupContent, secondarySection }: {
   items: CatalogEntry[]; groups: string[]; searchLabel: string; empty: string
   filterTags?: boolean; focusSearch?: boolean; groupContent?: (group: string) => ReactNode
-  secondarySection?: { after: string; title: string }
+  secondarySection?: { after: string; title: string; collapse?: boolean }
 }): JSX.Element {
   const [category, setCategory] = useState('')
   const [query, setQuery] = useState('')
@@ -69,8 +69,8 @@ export function CatalogBrowser({ items, groups, searchLabel, empty, filterTags, 
     return (!currentCategory || item.group === currentCategory) && matchesTag &&
       (item.matchesQuery ? item.matchesQuery(query) : terms.every(term => text.includes(term)))
   })
-  const firstSecondaryGroup = secondarySection && groups.slice(groups.indexOf(secondarySection.after) + 1)
-    .find(group => visible.some(({ item }) => item.group === group))
+  const secondaryGroups = secondarySection ? groups.slice(groups.indexOf(secondarySection.after) + 1) : []
+  const firstSecondaryGroup = secondaryGroups.find(group => visible.some(({ item }) => item.group === group))
   return <div className="modal-body creation-browser">
     <nav className="creation-categories" aria-label="Categories">
       {['', ...availableGroups].map(group => <button type="button" className="chip-btn" key={group} aria-pressed={currentCategory === group}
@@ -138,11 +138,11 @@ export function CatalogBrowser({ items, groups, searchLabel, empty, filterTags, 
         </>
         return <Fragment key={group}>
           {secondarySection && group === firstSecondaryGroup && <h3 className="catalog-secondary-heading">{secondarySection.title}</h3>}
-          {collapsedGroups.has(group) ? <details className="creation-group catalog-collapsible"
+          {(collapsedGroups.has(group) || (secondarySection?.collapse && secondaryGroups.includes(group))) ? <details className="creation-group catalog-collapsible" aria-label={group}
             open={currentCategory === group || terms.length > 0 || !!selectedTag}>
             <summary><Icon name="chevron-right" size={14} />{group}</summary>
             {content}
-          </details> : <section className="creation-group"><h4>{group}</h4>{content}</section>}
+          </details> : <section className="creation-group" aria-label={group}><h4>{group}</h4>{content}</section>}
         </Fragment>
       })}
       {!visible.length && <div className="catalog-empty muted small"><Icon name="search" size={17} />{empty}</div>}
