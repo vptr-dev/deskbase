@@ -284,8 +284,8 @@ if (!process.versions.electron) {
     await setInput(main, blockSearch, 'game asset register')
     await waitFor('unmatched search shows the empty state', () => evaluate(main, `document.querySelector(${JSON.stringify(blockBrowser + ' .catalog-empty')})?.innerText.includes('No matching blocks')`))
     await setInput(main, blockSearch, 'Meeting brief')
-    await waitFor('workflow found by template name', () => evaluate(main, `(${blockNames}).includes('Meeting brief')`))
-    await evaluate(main, `[...document.querySelectorAll(${JSON.stringify(blockBrowser + ' .type-card')})].find(button => button.querySelector('strong')?.textContent === 'Meeting brief').click()`)
+    await waitFor('workflow found by template name', () => evaluate(main, `(${blockNames}).includes('Workflow')`))
+    await evaluate(main, `[...document.querySelectorAll(${JSON.stringify(blockBrowser + ' .type-card')})].find(button => button.querySelector('strong')?.textContent === 'Workflow').click()`)
     await waitFor('meeting brief inserted with its settings closed', () => evaluate(main, `
       document.querySelector('.inline-panel.wt-custom-tracker .widget-head strong')?.textContent === 'Meeting brief' &&
       !document.querySelector('.inline-panel-settings')`))
