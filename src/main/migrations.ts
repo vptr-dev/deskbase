@@ -11,7 +11,7 @@ import { emojiToIcon, isEmoji } from '../shared/emoji-icons'
 import { migratePagePanels } from '../shared/page-panel-sources'
 import type { AppData } from '../renderer/src/types'
 
-export const CURRENT_SCHEMA = 59
+export const CURRENT_SCHEMA = 61
 
 type Raw = Record<string, any>
 
@@ -379,6 +379,26 @@ migrations[57] = d => d
 
 // Panel layouts and stack switcher preferences are optional and keep the old defaults.
 migrations[58] = d => d
+
+// Existing contents blocks become the page outline.
+migrations[59] = d => {
+  for (const page of Object.values(d.pages ?? {}) as Raw[]) {
+    if (!page || !Array.isArray(page.blocks)) continue
+    let outline = false
+    const strip = (blocks: Raw[]): Raw[] => blocks.filter(block => {
+      if (!block || typeof block !== 'object') return true
+      if (block.type === 'toc') { outline = true; return false }
+      if (Array.isArray(block.cols)) block.cols = block.cols.map((group: unknown) => Array.isArray(group) ? strip(group) : group)
+      return true
+    })
+    page.blocks = strip(page.blocks)
+    if (outline && page.view?.outline === undefined) page.view = { ...page.view, outline: true }
+  }
+  return d
+}
+
+// New panel layout and desktop-view preferences are optional for existing panels.
+migrations[60] = d => d
 
 export function migrate(input: Raw): { data: Raw; from: number; changed: boolean } {
   let data: Raw = input && typeof input === 'object' ? input : {}

@@ -99,7 +99,8 @@ export interface Bridge {
   weather(lat: number, lon: number, fahrenheit: boolean): Promise<any>
   desk: {
     active(on: boolean, spaces?: { id: string; name: string }[], current?: string): Promise<void>
-    prepare(spec: DeskSpec): Promise<Rect>
+    prepare(spec: DeskSpec, windowKey: string): Promise<Rect>
+    reassign(previous: string, spec: DeskSpec): Promise<boolean>
     show(id: string): Promise<void>
     update(spec: DeskSpec): Promise<void>
     close(id: string): Promise<void>
@@ -380,6 +381,7 @@ const browserBridge: Bridge = {
   desk: {
     active: async () => {},
     prepare: async (s) => ({ x: s.x, y: s.y, width: s.w, height: s.h }),
+    reassign: async () => false,
     show: async () => {},
     update: async () => {},
     close: async () => {},

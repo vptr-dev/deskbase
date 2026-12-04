@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from 'react'
 import { act, toast, updatePage, useData } from '../store'
 import type { Widget, WidgetStyle, WidgetType } from '../types'
 import { type AnyWidget, WIDGETS, WidgetBody, widgetDef, widgetTitle } from '../components/Widgets'
-import { StyleFields, TitleField, WidgetConfigFields } from '../components/WidgetConfig'
+import { PanelAppearanceFields, PanelSettingsTabs, TitleField, WidgetConfigFields } from '../components/WidgetConfig'
 import { Button, Modal, Segmented, useDoc } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { isDesktop } from '../lib/api'
@@ -171,37 +171,41 @@ function WidgetSettings({ pageId, w, onClose }: { pageId: string; w: Widget; onC
   const patch = (fn: (x: AnyWidget & { style?: Partial<WidgetStyle> }) => void, key?: string): void => patchWidget(pageId, w.id, fn as (x: Widget) => void, key)
   const st = fullStyle(DASH_STYLE, w.style, 'auto')
   return (
-    <Modal onClose={onClose} width={760} title={widgetDef(w.type).name + ' settings'} className="panel-settings">
+    <Modal onClose={onClose} width={860} title={widgetDef(w.type).name + ' settings'} className="panel-settings">
       <div className="modal-body">
-        <Segmented small className="panel-settings-tabs" value={tab} onChange={setTab} options={[{ value: 'content', label: 'Content' }, { value: 'layout', label: 'Layout' }, { value: 'style', label: 'Appearance' }]} />
+        <PanelSettingsTabs value={tab} onChange={setTab} />
         {tab !== 'style' ? <>
           {tab === 'content' && <TitleField w={w} setTitle={(t) => patch((x) => { x.title = t }, 'wtitle:' + w.id)} />}
           <WidgetConfigFields w={w} section={tab} selfPageId={pageId} set={(k, v) => patch((x) => { x.config[k] = v }, 'wcfg:' + w.id + k)} patch={(fn) => patch(fn)} />
         </> : (
-          <StyleFields style={st} inherit={w.style} set={(p) => patch((x) => { x.style = { ...(x.style ?? {}), ...p } }, 'wstyle:' + w.id)} />
+          <PanelAppearanceFields style={st} inherit={w.style} set={(p) => patch((x) => { x.style = { ...(x.style ?? {}), ...p } }, 'wstyle:' + w.id)} />
         )}
       </div>
       <div className="modal-foot">
-        <Button kind="ghost" icon="trash" onClick={() => confirmAction({
-          title: 'Remove dashboard panel?',
-          message: 'This removes the panel and its custom settings from this dashboard.',
-          action: 'Remove panel',
-          confirm: () => {
-            act(d => {
-              const page = d.pages[pageId]
-              if (page?.widgets) page.widgets = page.widgets.filter(x => x.id !== w.id)
-            })
-            onClose()
-            toast('Panel removed', { undo: true })
-          }
-        })}>Remove</Button>
-        {isDesktop && <Button kind="ghost" icon="monitor" onClick={() => { addDesktopWidget(w.type, { config: { deskLink: { page: pageId, id: w.id } }, title: w.title, style: { ...(w.style ?? {}) } }); onClose() }}>Link to desktop</Button>}
+        <Button kind="ghost" icon="trash" onClick={() => removeDashboardPanel(pageId, w.id, onClose)}>Remove</Button>
+        {isDesktop && <Button kind="ghost" icon="monitor" onClick={() => { addDesktopWidget(w.type, { config: { deskLink: { page: pageId, id: w.id } } }); onClose() }}>Link to desktop</Button>}
         {tab === 'style' && Object.keys(w.style ?? {}).length > 0 && <Button kind="ghost" onClick={() => patch((x) => { x.style = {} })}>Reset style</Button>}
         <div className="spacer" />
         <Button kind="primary" onClick={onClose}>Done</Button>
       </div>
     </Modal>
   )
+}
+
+function removeDashboardPanel(pageId: string, id: string, done?: () => void): void {
+  confirmAction({
+    title: 'Remove dashboard panel?',
+    message: 'This removes the panel and its custom settings from this dashboard.',
+    action: 'Remove panel',
+    confirm: () => {
+      act(d => {
+        const page = d.pages[pageId]
+        if (page?.widgets && !page.locked) page.widgets = page.widgets.filter(x => x.id !== id)
+      })
+      done?.()
+      toast('Panel removed', { undo: true })
+    }
+  })
 }
 
 /** Dashboard cards default to in-app glass. */
@@ -322,6 +326,12 @@ export function DashboardGrid({ pageId, bare, layoutReadOnly }: { pageId: string
             const layout = panelLayout(w.config.panelLayout)
             return (
               <WidgetActionHost key={w.id} data-panel-id={w.id} widget={w} name={widgetTitle(w,d) || widgetDef(w.type).name} source={{page:pageId,id:w.id}}
+                tabIndex={editing ? 0 : undefined} onKeyDown={e => {
+                  if (editing && e.key === 'Delete' && e.target === e.currentTarget) {
+                    e.preventDefault()
+                    removeDashboardPanel(pageId, w.id)
+                  }
+                }}
                 resetTimer={() => patchWidget(pageId,w.id,x => { x.config.endsAt = null; x.config.left = null })}
                 layoutReadOnly={!editing}
                 globalActions={editing ? [{ label: 'Duplicate panel', icon: 'copy', onClick: () => updatePage(pageId,p => {

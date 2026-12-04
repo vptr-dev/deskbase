@@ -236,7 +236,7 @@ export const deg = (n: unknown): string => (typeof n === 'number' ? `${Math.roun
 
 export function WeatherWidget({ cfg }: { cfg: Cfg }): JSX.Element {
   const place = usePlace(cfg)
-  const fahrenheit = useData((d) => d.settings.fahrenheit)
+  const fahrenheit = useWeatherUnits(cfg)
   const w = useWeather(place, fahrenheit)
   if (!place) return <PlacePrompt />
   const data = w?.data
@@ -245,7 +245,7 @@ export function WeatherWidget({ cfg }: { cfg: Cfg }): JSX.Element {
   const dl = data.daily ?? {}
   const now = wmo(c.weather_code, c.is_day !== 0)
   const days = Math.max(0, Math.min(6, Number(cfg.days ?? 4)))
-  const rows = (dl.time ?? []).slice(0, days + 1).map((k: string, i: number) => ({
+  const rows = (dl.time ?? []).slice(0, days ? days + 1 : 0).map((k: string, i: number) => ({
     label: i === 0 ? 'Today' : DAYS_SHORT[parseDay(k).getDay()],
     icon: wmo(dl.weather_code?.[i]).icon,
     lo: dl.temperature_2m_min?.[i],
@@ -255,9 +255,9 @@ export function WeatherWidget({ cfg }: { cfg: Cfg }): JSX.Element {
   return (
     <div className="pk pk-weather">
       <div className="pk-w-now">
-        <div className="pk-w-place">{place.name}</div>
+        {cfg.showPlace !== false && <div className="pk-w-place">{place.name}</div>}
         <div className="pk-w-temp">{deg(c.temperature_2m)}</div>
-        <div className="pk-w-cond"><Icon name={now.icon} size={16} />{now.label}</div>
+        {cfg.cond !== false && <div className="pk-w-cond"><Icon name={now.icon} size={16} />{now.label}</div>}
         <div className="pk-w-hl">H:{deg(dl.temperature_2m_max?.[0])} L:{deg(dl.temperature_2m_min?.[0])}</div>
       </div>
       {rows.length > 0 && (
@@ -274,6 +274,10 @@ export function WeatherWidget({ cfg }: { cfg: Cfg }): JSX.Element {
       )}
     </div>
   )
+}
+
+export function useWeatherUnits(cfg: Cfg): boolean {
+  return useData(d => cfg.temperatureUnit === 'f' || cfg.temperatureUnit !== 'c' && d.settings.fahrenheit)
 }
 
 // ---------- system ----------
@@ -378,6 +382,7 @@ export function TimerWidget({ cfg, setConfig }: { cfg: Cfg; setConfig: SetConfig
     <button className={`pk pk-timer ${state}`} data-widget-action={tip + ' timer'} onClick={click} title={tip}>
       <svg className="pk-timer-dial" viewBox="0 0 100 100" aria-hidden>
         {Array.from({ length: 60 }, (_, i) => {
+          if (cfg.timerMarks === 'none' || cfg.timerMarks === 'five' && i % 5 !== 0) return null
           const a = (i * 6 * Math.PI) / 180
           const r1 = i % 5 ? 42 : 39
           return <line key={i} className={active && i / 60 < frac ? 'on' : ''} x1={50 + r1 * Math.sin(a)} y1={50 - r1 * Math.cos(a)} x2={50 + 46 * Math.sin(a)} y2={50 - 46 * Math.cos(a)} strokeWidth={i % 5 ? 1 : 1.8} />

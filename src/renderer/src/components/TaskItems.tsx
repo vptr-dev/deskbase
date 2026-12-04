@@ -117,12 +117,13 @@ export function TaskRow({ task, showPage, onOpen, draggable, onDragStart, onDrop
       onKeyDown={e=>{
         if(e.target!==e.currentTarget||e.ctrlKey||e.metaKey||e.altKey)return
         const key=e.key.toLowerCase()
-        if(!['j','k','x',' ','enter'].includes(key))return
+        if(!['j','k','x',' ','enter','delete'].includes(key))return
         e.preventDefault();e.stopPropagation()
         if(key==='j'||key==='k'){
           const rows=Array.from((e.currentTarget.closest('.tasks-page')??e.currentTarget.parentElement)?.querySelectorAll<HTMLElement>('.task-row')??[])
           rows[rows.indexOf(e.currentTarget)+(key==='j'?1:-1)]?.focus()
-        }else if(key==='x')setTaskDone(task.id,!task.done)
+        }else if(key==='delete')deleteTask(task.id)
+        else if(key==='x')setTaskDone(task.id,!task.done)
         else if(key===' '&&onSelect)onSelect(task.id,false)
         else onOpen(task.id)
       }}

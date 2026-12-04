@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Customize app and desktop panels with full-width fields, collapsible advanced controls, color swatches and hex input.
+- Edit linked panel content from Desktop, preview layout and appearance changes, and reset desktop overrides to match the source.
+- Choose task sorting, progress displays, weather units, timer dial marks and how vocabulary answers are revealed.
+
 ## 1.10.0 — 2026-12-03
 
 - Split tabs by dragging to any edge. Resize the dividers and drag tabs back out of a split.

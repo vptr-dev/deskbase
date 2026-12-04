@@ -138,10 +138,10 @@ export function WidgetActionHost({ widget, source, namedSource, name, globalActi
       if (check) rows.push({label: check.getAttribute('aria-checked') === 'true' ? 'Uncheck item' : 'Check item', icon:'check', onClick: () => check.click()})
     }
     if (url) rows.push({ label: 'Open original', icon: 'external', onClick: () => { void api.openExternal(url) } },
-      { label: 'Copy link', icon: 'link', onClick: () => copy(url) },
+      ...(!desktop ? [{ label: 'Copy link', icon: 'link', onClick: () => copy(url) }] : []),
       { label: 'Save to media queue', icon:'bookmark', onClick:()=>{if(saveMedia({url,title:title || url,source:name,topic:''}))toast('Saved to media queue',{undo:true})} })
     if (title) {
-      rows.push({ label: 'Copy title', icon: 'copy', onClick: () => copy(title) })
+      if (!desktop) rows.push({ label: 'Copy title', icon: 'copy', onClick: () => copy(title) })
       const checklistPage=item?.dataset.checklistPage
       const checklistId=item?.dataset.checklistId
       const taskId=item?.dataset.checklistTask
@@ -151,7 +151,7 @@ export function WidgetActionHost({ widget, source, namedSource, name, globalActi
           if(makeChecklistTask(checklistPage,checklistId))toast('Added to Task planner',{undo:true})
         }})
       else if (!supplied.length) rows.push({ label: 'Make a task', form: true, icon: 'square-check-big', onClick: () => openTask(title, [summary,url].filter(Boolean).join('\n')) })
-      rows.push({ label: 'Save item to page', form: true, icon: 'file-plus', onClick: () => choosePage('Save item to page', () => url ? { id: uid(), type: 'bookmark', url, text: title, meta: { title, desc: summary } } : { id: uid(), type: 'p', text: [title,summary].filter(Boolean).join('\n') }, url ? 'bookmark' : 'p') })
+      if (!desktop) rows.push({ label: 'Save item to page', form: true, icon: 'file-plus', onClick: () => choosePage('Save item to page', () => url ? { id: uid(), type: 'bookmark', url, text: title, meta: { title, desc: summary } } : { id: uid(), type: 'p', text: [title,summary].filter(Boolean).join('\n') }, url ? 'bookmark' : 'p') })
     }
     const actions: Action[] = []
     const direct = w.config.pageId || w.config.dbId || w.config.sourcePageId ||
@@ -186,7 +186,7 @@ export function WidgetActionHost({ widget, source, namedSource, name, globalActi
         void Promise.all(conns.map(c => loadFeed(c,true,w.type==='mail'?w.config.folder:undefined))).then(results => toast(results.every(r => r.ok) ? 'Connection refreshed' : results.find(r => !r.ok)?.error || 'Refresh failed'))
       } })
     }
-    const content = panel.querySelector<HTMLElement>('.dw-body, .widget-body')?.innerText.trim()
+    const content = !desktop && panel.querySelector<HTMLElement>('.dw-body, .widget-body')?.innerText.trim()
     if (content) {
       actions.push({ label: 'Copy widget text', icon: 'copy', onClick: () => copy(content) },
         { label: 'Save snapshot to page', form: true, icon: 'file-plus', onClick: () => choosePage('Save snapshot to page', () => ({ id: uid(), type: 'quote', text: content }), 'quote') })
@@ -232,7 +232,9 @@ export function WidgetActionHost({ widget, source, namedSource, name, globalActi
     target.dispatchEvent(new doc.defaultView!.MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:box.left,clientY:box.bottom}))
   }}>
     <WidgetItemMenu.Provider value={show}>{children}</WidgetItemMenu.Provider>
-    {menu && <Popover anchor={menu.anchor} width={task || insert ? 260 : 216} className="widget-action-popover" theme={root.current?.dataset.theme} style={Object.fromEntries(Object.entries(host.style ?? {}).filter(([k]) => k.startsWith('--')))} onClose={reason=>close(reason!=='outside')}>
+    {menu && <Popover anchor={menu.anchor} width={task || insert ? 260 : 216} side="right" className="widget-action-popover"
+      dismissOnBlur={!desktop} theme={root.current?.dataset.theme || doc.documentElement.dataset.theme}
+      style={desktop ? undefined : Object.fromEntries(Object.entries(host.style ?? {}).filter(([k]) => k.startsWith('--')))} onClose={reason=>close(reason!=='outside')}>
       <div ref={body} className="widget-action-content" onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()} onContextMenu={e => {e.preventDefault();e.stopPropagation();close()}} onKeyDown={e => {
         if (task || insert || choosingView || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return
         const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=menuitem]:not(:disabled)'))

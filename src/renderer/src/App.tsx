@@ -42,12 +42,11 @@ import { ConnectionsPage } from './pages/ConnectionsPage'
 import { isDesktop } from './lib/api'
 import { accentInk, applyCustomCss, applyLook, readableOn } from './lib/look'
 import { activePanels, addDesktopWidget, addSpace, runCommand, showPageOnDesktop, startDesktop, switchSpace, useDesk } from './lib/desktop'
-import { pagePanel } from '../../shared/page-panel-sources'
+import { isDesktopOnlyPanel, pagePanel } from '../../shared/page-panel-sources'
+import { WIDGETS } from './components/Widgets'
 import { watchHistory } from './lib/history'
 import { WindowControls } from './components/WindowControls'
-import { titledSource } from './lib/pageNames'
-import { renameLinks } from './lib/links'
-import { PagePicker, Backlinks } from './components/Blocks'
+import { PagePicker, Backlinks, PageOutline } from './components/Blocks'
 import { TabLayoutView, TabStrip, StartView, endTabDrag, startTabDrag, tabLook } from './components/Tabs'
 import { closeTab, cycleTab, detachTab, goBack, goForward, newTab, openFromClick, reopenTab, restoreTabs, splitTab, switchTab, useTabs } from './lib/tabs'
 import { layoutTabs, type TabEdge } from './lib/tabLayout'
@@ -157,9 +156,8 @@ function PageCover({ page }: { page: Page }): JSX.Element | null {
   )
 }
 
-function PageView({ id, active }: { id: string; active: boolean }): JSX.Element | null {
+function PageView({ id, active, pageActions }: { id: string; active: boolean; pageActions?: React.ReactNode }): JSX.Element | null {
   const page = useData((d) => d.pages[id])
-  const named = useData(d => !!d.pages[id] && !!titledSource(d.pages, d.pages[id]))
   const [draftTitle, setDraftTitle] = useState<string | null>(null)
   const [dark, setDark] = useState(() => document.documentElement.dataset.theme === "dark")
   useEffect(() => {
@@ -168,12 +166,11 @@ function PageView({ id, active }: { id: string; active: boolean }): JSX.Element 
     observer.observe(root, { attributes: true, attributeFilter: ["data-theme"] })
     return () => observer.disconnect()
   }, [])
-  const titleRef = useRef<HTMLInputElement>(null)
+  const titleRef = useRef<HTMLTextAreaElement>(null)
   const titleId = useId()
   const pageRef = useRef<HTMLDivElement>(null)
-  const titleWas = useRef<string | null>(null)
   useEffect(() => {
-    if ((window as any).__lastCreated === id && page && !page.title && pageRef.current?.closest('[data-tab-active="true"]')) titleRef.current?.focus()
+    if ((window as any).__lastCreated === id && page && pageRef.current?.closest('[data-tab-active="true"]')) titleRef.current?.focus()
   }, [id])
   if (!page) return null
   const info = typeInfo(page.type)
@@ -185,29 +182,32 @@ function PageView({ id, active }: { id: string; active: boolean }): JSX.Element 
     <div ref={pageRef} style={page.accent ? { "--accent":page.accent, "--accent-ink":accentInk(page.accent, dark), "--on-accent":readableOn(page.accent), "--on-accent-ink":readableOn(accentInk(page.accent, dark)) } as React.CSSProperties : undefined} className={`page page-content ${page.fullWidth || ['calendar', 'board', 'project', 'database', 'dashboard'].includes(page.type) ? 'full' : ''} page-${page.type} ${hasCover ? 'page-has-cover' : ''}`}>
       {hasCover && <PageCover page={page} />}
       <div className="page-top">
+      {pageActions && <div className="page-options no-drag">{pageActions}</div>}
       <div className="page-header">
         {page.icon && showPageHeaderPart(page, 'icon') && (page.locked ? <Glyph value={page.icon} size={42} color={page.iconColor} /> : <IconPickerButton size="lg" value={page.icon} placeholder={info.icon} color={page.iconColor} onColor={(c) => updatePage(id, (p) => { p.iconColor = c || undefined })} onChange={(icon) => updatePage(id, (p) => { p.icon = icon })} />)}
-        <input
+        <textarea
           ref={titleRef}
           id={active ? `title-${id}` : titleId}
           aria-label="Page title"
           className="page-title"
+          rows={1}
           placeholder="Untitled"
           value={draftTitle ?? page.title}
           readOnly={page.locked}
-          onChange={e => { if (named) setDraftTitle(e.target.value); else updatePage(id, p => { p.title = e.target.value }, 'title:' + id) }}
-          onFocus={(e) => { titleWas.current = e.currentTarget.value }}
+          title={page.title}
+          onChange={e => setDraftTitle(e.target.value)}
           onBlur={e => {
-            const was = titleWas.current
-            titleWas.current = null
-            if (named) { renamePageTitle(id, e.currentTarget.value); setDraftTitle(null) }
-            else if (was !== null && was !== e.currentTarget.value) renameLinks(was || 'Untitled', e.currentTarget.value || 'Untitled')
+            if (draftTitle !== null) renamePageTitle(id, e.currentTarget.value)
+            setDraftTitle(null)
           }}
           onKeyDown={(e) => {
-            if (!page.locked && e.key === 'Enter' && (named || page.type === 'doc')) {
+            if (!page.locked && e.key === 'Enter') {
               e.preventDefault()
               e.currentTarget.blur()
               if (page.type === 'doc') pageRef.current?.querySelector<HTMLTextAreaElement>('.blocks textarea')?.focus()
+            } else if (e.key === 'Escape' && draftTitle !== null) {
+              e.currentTarget.value = page.title
+              e.currentTarget.blur()
             }
           }}
         />
@@ -355,7 +355,9 @@ function useDesktopWidgets(): void {
   useEffect(() => (ready ? watchHistory() : undefined), [ready])
   // Unpackaged runs and the browser preview only: lets automated checks drive the app.
   useEffect(() => {
-    api.info().then((i) => { if (!i.packaged) (window as any).__desk = { act, getData, addDesktopWidget, runCommand, addSpace, switchSpace, applyImport, api, openView, setOverlay, openPage, useFeeds, useMedia, loadFeed, applyActions, undo, redo } }).catch(() => {})
+    api.info().then((i) => { if (!i.packaged) (window as any).__desk = { act, getData, addDesktopWidget, runCommand, addSpace, switchSpace, applyImport, api, openView, setOverlay, openPage, useFeeds, useMedia, loadFeed, applyActions, undo, redo,
+      panelCatalog: () => WIDGETS.map(({type,name,config}) => ({type,name,config,desktopOnly:isDesktopOnlyPanel(type)}))
+    } }).catch(() => {})
   }, [])
 }
 
@@ -486,8 +488,8 @@ export function App(): JSX.Element {
   return <MainApp />
 }
 
-function TabPane({ tab, current, active, split, positions }: {
-  tab: string; current: string | null; active: boolean; split: boolean; positions: Map<string, number>
+function TabPane({ tab, current, active, split, positions, pageActions }: {
+  tab: string; current: string | null; active: boolean; split: boolean; positions: Map<string, number>; pageActions: (page: Page) => JSX.Element
 }): JSX.Element {
   const view = isView(current) ? current : null
   const page = useData(data => current ? data.pages[current] : undefined)
@@ -498,7 +500,7 @@ function TabPane({ tab, current, active, split, positions }: {
   }, [location, positions, view])
   const look = tabLook(current, page ? { [page.id]: page } : {})
   const activate = (): void => { if (!active) switchTab(tab) }
-  return <section className="tab-pane" data-tab-active={active} aria-label={split ? look.title : undefined}
+  return <section className="tab-pane" data-tab-active={active} aria-label={split ? look.title : undefined} data-outline={page?.view?.outline === true || undefined}
     onPointerDownCapture={split ? activate : undefined} onFocusCapture={split ? activate : undefined}>
     {split && <button type="button" className="tab-pane-title" title={look.title} onClick={activate}
       draggable onDragStart={e => startTabDrag(e, tab)} onDragEnd={endTabDrag}>
@@ -514,8 +516,9 @@ function TabPane({ tab, current, active, split, positions }: {
         view === '@habits' || view === '@since' ? <SincePage /> : view === '@time' ? <TimePage /> :
         view === '@appearance' ? <AppearancePage key="appearance" /> : view === '@assistant' ? <AssistantPage key="assistant" /> :
         view === '@connections' ? <ConnectionsPage key="connections" /> : view === '@trash' ? <TrashPage /> :
-        page && !page.deletedAt ? <PageView key={page.id} id={page.id} active={active} /> : <StartView />}
+        page && !page.deletedAt ? <PageView key={page.id} id={page.id} active={active} pageActions={pageActions(page)} /> : <StartView />}
     </div>
+    {page?.view?.outline === true && <PageOutline pageId={page.id} />}
   </section>
 }
 
@@ -550,7 +553,6 @@ function MainApp(): JSX.Element {
   const load=():void=>{setBootError('');api.vaultStatus().then(async v=>{setLocked(v.locked);if(!v.locked)await boot()}).catch(e=>setBootError(e.message))}
   useEffect(load, [])
   useEffect(() => { if (ready) restoreTabs() }, [ready])
-  const tabCount = tabs.length
   useAppearance()
   useShortcuts()
   useTimerRoutines(ready)
@@ -560,13 +562,8 @@ function MainApp(): JSX.Element {
   useDesktopWidgets()
   if (!ready) return <main className="boot">{locked?<section className="panel glass"><h2>Unlock Deskbase</h2><WorkspacePassword mode="unlock" onDone={load}/></section>:bootError?<section role="alert">{bootError}{isDesktop&&<button className="btn" onClick={()=>api.openDataFolder()}>Open data folder</button>}<button className="btn" onClick={load}>Retry</button></section>:null}</main>
   const view = isView(current) ? current : null
-
-  return (
-    <div className={`app ${collapsed ? 'sidebar-collapsed' : ''} ${assistantVisible ? 'assistant-open' : ''}`}>
-      <RoutinePromptDialog/>
-      <Sidebar pageActions={page && !view && (
-            <span className="no-drag">
-              <MenuButton key={page.id} align="start" popoverClass="sidebar-popover" title="Page settings" icon="sliders-horizontal" items={[
+  const pageActions = (page: Page): JSX.Element => (
+    <MenuButton key={page.id} align="start" side="right" popoverClass="page-options-popover" title="Page settings" icon="sliders-horizontal" items={[
                 { label: page.favorite ? 'Unpin page' : 'Pin page', icon: 'star', onClick: () => updatePage(page.id, (p) => { p.favorite = !p.favorite }) },
                 ...(!page.locked ? [
                 { label: page.cover ? 'Change cover' : 'Add cover', icon: 'image', disabled: page.locked, onClick: () => setPageArt({ id: page.id, kind: 'cover' }) },
@@ -577,6 +574,7 @@ function MainApp(): JSX.Element {
                   onClick: () => updatePage(page.id, p => setPageHeaderPart(p, part, !showPageHeaderPart(p, part)))
                 })),
                 ...(page.type === 'doc' ? [{ label: 'Show word count', checked: page.view?.wordCount !== false, onClick: () => updatePage(page.id, p => { (p.view ??= {}).wordCount = p.view?.wordCount === false }) }] : []),
+                { label: 'Table of contents', icon: 'toc', checked: !!page.view?.outline, onClick: () => updatePage(page.id, p => { (p.view ??= {}).outline = !p.view?.outline }) },
                 { label: 'Full width', checked: !!page.fullWidth, onClick: () => updatePage(page.id, (p) => { p.fullWidth = !p.fullWidth }) },
                 { label: page.rowOf ? 'Template for new rows' : 'Use as a template', checked: !!page.template, onClick: () => updatePage(page.id, (p) => { p.template = !p.template || undefined }) },
                 ...(page.type !== 'doc' ? [{ label: 'Show notes area', checked: !!page.view?.notes, onClick: () => updatePage(page.id, (p) => { p.view = { ...(p.view ?? {}), notes: !p.view?.notes } }) }] : []),
@@ -599,11 +597,16 @@ function MainApp(): JSX.Element {
                 { label: `Edited ${new Date(page.updatedAt).toLocaleString()}`, disabled: true },
                 ...(!page.locked ? [{ label: 'Move to trash', icon: 'trash', danger: true, onClick: () => trashPage(page.id) }] : [])
               ]} />
-            </span>
-          )} />
+
+  )
+
+  return (
+    <div className={`app ${collapsed ? 'sidebar-collapsed' : ''} ${assistantVisible ? 'assistant-open' : ''}`}>
+      <RoutinePromptDialog/>
+      <Sidebar />
       <main className="main">
-        {tabCount > 1 && <TabStrip captionSpace={!assistantVisible} />}
-        <header className={`topbar drag ${tabCount > 1 ? 'under-tabs' : ''}`}>
+        <TabStrip captionSpace={!assistantVisible} />
+        <header className="topbar drag under-tabs">
           {collapsed && <AppMenu />}
           <button className="icon-btn no-drag" title="Back (Ctrl+[)" onClick={goBack}><Icon name="left" size={15} stroke={2} /></button>
           <button className="icon-btn no-drag" title="Forward (Ctrl+])" onClick={goForward}><Icon name="right" size={15} stroke={2} /></button>
@@ -621,10 +624,9 @@ function MainApp(): JSX.Element {
           <button className="icon-btn no-drag" title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={undo}><Icon name="undo" size={15} /></button>
           <button className="icon-btn no-drag" title="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo}><Icon name="redo" size={15} /></button>
           <button className={`icon-btn no-drag ${assistantOpen ? 'accent' : ''}`} title="Assistant (Ctrl+J)" onClick={toggleAssistant}><Icon name="sparkle" size={15} /></button>
-          {!assistantVisible && tabCount < 2 && <div className="caption-space" />}
         </header>
         <div className="tab-panes" data-split={!!split}>
-          <TabLayoutView layout={split ?? activeTab} render={id => <TabPane key={id} tab={id} active={id === activeTab} split={!!split}
+          <TabLayoutView layout={split ?? activeTab} render={id => <TabPane key={id} tab={id} active={id === activeTab} split={!!split} pageActions={pageActions}
             current={id === activeTab ? current : tabs.find(tab => tab.id === id)?.page ?? null} positions={scrollPositions.current} />} />
         </div>
       </main>

@@ -482,6 +482,8 @@ export interface DeskSpace {
   icon: string
 }
 export interface Desktop {
+  hiddenDisplays?: number[]
+  animatedWallpaper?: boolean
   workspaces: AppWorkspace[]
   schedulePaused?: boolean
   scheduleCatchUp?: boolean

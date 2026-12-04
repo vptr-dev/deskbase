@@ -1,9 +1,18 @@
 import type { Page, Settings } from '../types'
+import { nameKey } from './pageNames'
 
 export interface SidebarSection {
   id: string
   title: string
   collapsed?: boolean
+}
+
+export function sidebarHeadingTaken(settings: Settings, title: string, except?: string | null): boolean {
+  const key = nameKey(title)
+  if (!key) return false
+  if (key === nameKey('Pinned')) return true
+  if (except !== null && nameKey(settings.look.pagesSubtitle || 'Pages') === key) return true
+  return !!settings.sidebarSections?.some(section => section.id !== except && nameKey(section.title) === key)
 }
 
 export function normalizeSidebarSections(value: unknown): SidebarSection[] | undefined {

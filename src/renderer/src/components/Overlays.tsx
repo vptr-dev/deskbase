@@ -296,20 +296,21 @@ const shortcutGroups: Record<string, [string, string][]> = {
   'Tabs and splits': [
     ['Ctrl [ / Ctrl ]', 'Back / forward'], ['Ctrl T / Ctrl W', 'New tab / close tab'],
     ['Ctrl Tab / Ctrl Shift Tab', 'Next tab / previous tab'], ['Ctrl Page Down / Ctrl Page Up', 'Next tab / previous tab'],
-    ['Ctrl Shift T', 'Reopen closed tab'], ['Ctrl or middle click', 'Open a page in a new tab'],
+    ['Ctrl Shift T', 'Reopen closed tab'], ['Ctrl or middle click', 'Open a page in a new tab'], ['Delete', 'Close the focused tab'],
     ['Ctrl Alt ↑ ↓ ← →', 'Split with another tab'], ['Ctrl Alt 1…9', 'Focus a split pane'], ['Ctrl Alt Enter', 'Separate the active tab']
   ],
   'Desktop panels': [
     ['Ctrl Shift D', 'Open Desktop'], ['Ctrl Shift M', 'Toggle desktop panels'],
     ['Ctrl Alt P', 'Customize the selected desktop panel'], ['Ctrl Alt R', 'Reset selected panel position on the Desktop page'],
     ['Shift F10', 'Open panel actions'], ['↑ ↓ ← →', 'Move selected panel on the monitor map'],
-    ['Shift ↑ ↓ ← →', 'Resize selected panel on the monitor map']
+    ['Shift ↑ ↓ ← →', 'Resize selected panel on the monitor map'], ['Delete', 'Remove the selected panel in Edit mode']
   ],
   'Editing and blocks': [
     ['Ctrl Z / Ctrl Shift Z', 'Undo / redo'], ['Ctrl Y', 'Redo change'], ['Ctrl / Shift click', 'Select several tasks'],
     ['/', 'Block menu (in a page)'], ['Alt Enter', 'Browse blocks to insert'], ['Alt Shift Enter', 'Browse panels to insert'],
     ['Tab / Shift Tab', 'Indent block'], ['Alt ↑ / Alt ↓', 'Move block'], ['Alt Shift ← / →', 'Outdent or indent block'],
-    ['Ctrl D', 'Duplicate block'], ['Ctrl Enter', 'Check a to-do block'], ['F2', 'Rename page or block tab']
+    ['Ctrl D', 'Duplicate block'], ['Ctrl Enter', 'Check a to-do block'], ['F2', 'Rename page or block tab'],
+    ['Delete', 'Remove a focused page, block, task, row or panel'], ['Alt + drag', 'Drop a block beside another to create columns']
   ],
   'Type at the start of a block': [
     ['# , ## , ###', 'Headings'], ['- or *', 'Bulleted list'], ['[]', 'To-do block'],

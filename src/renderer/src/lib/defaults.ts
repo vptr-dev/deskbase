@@ -24,7 +24,7 @@ import { normalizeSidebarSections } from './sidebarSections'
 import { blockAlignments, validBlockWidth } from './blockLayout'
 
 /** Matches CURRENT_SCHEMA in src/main/migrations.ts (saving stamps that value anyway). */
-export const SCHEMA = 59
+export const SCHEMA = 61
 
 export const PAGE_TYPES: { type: PageType; name: string; icon: string; desc: string }[] = [
   { type: 'doc', name: 'Page', icon: 'file-text', desc: 'Notes and documents' },
@@ -891,6 +891,12 @@ function normalizePanelLayoutConfig(raw: unknown): Record<string, any> {
 function normalizeDesktopConfig(raw: unknown, type: string): Record<string, any> {
   const config = normalizePanelModes(type as import('../types').WidgetType, normalizePanelLayoutConfig(raw))
   if (config.presentation !== undefined) config.presentation = normalizePanelLayoutConfig(config.presentation)
+  if (config.sourceView !== undefined) {
+    const { pageId, dbId, calendarSourceIds, ...view } = normalizePanelLayoutConfig(config.sourceView)
+    config.sourceView = view
+  }
+  if (!['top', 'bottom', 'hidden'].includes(config.titlePosition)) delete config.titlePosition
+  if (!['left', 'center', 'right'].includes(config.titleAlign)) delete config.titleAlign
   if (!Number.isSafeInteger(config.stackOrder) || config.stackOrder < 1) delete config.stackOrder
   if (!['left', 'right', 'top', 'bottom'].includes(config.stackControls)) delete config.stackControls
   if (typeof config.stackWheel !== 'boolean') delete config.stackWheel
@@ -976,6 +982,8 @@ function normalizeDesktop(raw: any): Desktop {
     grid: num(r.grid, 1, 64, 8),
     showGrid: r.showGrid === true,
     screenGrid: gridMode(r.screenGrid),
+    hiddenDisplays: Array.isArray(r.hiddenDisplays) ? [...new Set<number>(r.hiddenDisplays.filter(Number.isSafeInteger))] : undefined,
+    animatedWallpaper: r.animatedWallpaper === true,
     gridAppearance: gridAppearance(r.gridAppearance),
     gridOrigin: gridOrigin(r.gridOrigin),
     style: normalizeStyle(r.style),

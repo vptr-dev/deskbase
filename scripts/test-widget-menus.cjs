@@ -22,7 +22,7 @@ if (!process.versions.electron) {
     fs.rmSync(profile, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 })
   }
 } else {
-  const { app, BrowserWindow, screen } = require('electron')
+  const { app, BrowserWindow, screen, nativeImage } = require('electron')
   const profile = process.env.DESKBASE_WIDGET_QA
   if (!profile) throw new Error('Start the widget checks with Node.')
   for (const key of ['appData', 'userData', 'sessionData', 'logs', 'crashDumps']) {
@@ -67,6 +67,18 @@ if (!process.versions.electron) {
     await evaluate(win, code)
     await waitFor('styled menu for ' + selector, () => evaluate(win, '!!document.querySelector(".widget-action-popover")'))
   }
+  async function wheel(win, selector, deltaY) {
+    const point = await evaluate(win, `(() => {
+      const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect()
+      return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) }
+    })()`)
+    win.webContents.debugger.attach('1.3')
+    try {
+      await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 0, deltaY })
+    } finally {
+      if (!win.isDestroyed() && win.webContents.debugger.isAttached()) win.webContents.debugger.detach()
+    }
+  }
   async function choose(win, label) {
     const code = '[...document.querySelectorAll(".widget-action-popover button")].find(b => b.innerText.trim() === ' + JSON.stringify(label) + ').click()'
     try {await evaluate(win,code)} catch(error) {
@@ -91,6 +103,7 @@ if (!process.versions.electron) {
     await app.whenReady()
     const main = await waitFor('main window', () => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/renderer/index.html')))
     await waitFor('app startup', () => evaluate(main, '!!window.__desk'))
+    await waitFor('tab bar is available on startup', () => evaluate(main, '!!document.querySelector(".tabstrip .tab-new")'))
     assert.equal(path.dirname(app.getPath('userData')), path.join(profile, 'appData'))
 
     const expected={x:52,y:70,width:72,height:44}
@@ -107,6 +120,38 @@ if (!process.versions.electron) {
       assert.equal(await evaluate(main, '__desk.getData().desktop.screenGrid'), 'off')
       console.log('Saved and native bounds match after a second Electron launch.');return
     }
+    const created = await evaluate(main, `(async () => {
+      const previous = __desk.getData().assistant.settings.access
+      const now = Date.now()
+      __desk.act(d => {
+        d.assistant.settings.access = 'ask'
+        d.assistant.chats.push({ id: 'ai-page-qa', title: 'QA', createdAt: now, updatedAt: now,
+          messages: [{ id: 'qa-reply', role: 'assistant', content: '', at: now }] })
+      })
+      const action = { type: 'create_page', pageType: 'doc', title: 'AI editable draft', markdown: '## Editable heading\\n\\nEdit this text.' }
+      const count = await __desk.applyActions('ai-page-qa', 'qa-reply', [action, action])
+      __desk.act(d => { d.assistant.settings.access = previous })
+      const pages = Object.values(__desk.getData().pages).filter(page => page.title.startsWith('AI editable draft'))
+      return { count, titles: pages.map(page => page.title), editable: pages.every(page => !page.locked) }
+    })()`)
+    assert.deepEqual(created, { count: 2, titles: ['AI editable draft', 'AI editable draft (2)'], editable: true })
+    await waitFor('assistant page title and blocks are editable', () => evaluate(main, `(() => {
+      const pane = document.querySelector('[data-tab-active=true]')
+      return pane?.querySelector('[aria-label="Page title"]')?.readOnly === false &&
+        [...pane.querySelectorAll('.doc textarea')].some(input => !input.readOnly && input.value === 'Edit this text.')
+    })()`))
+    const initialWindow = main.getBounds()
+    const initialSidebar = await evaluate(main, '__desk.getData().settings.sidebarWidth')
+    main.setSize(740, initialWindow.height)
+    await evaluate(main, `document.querySelector('.sidebar-resizer').dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }))`)
+    await waitFor('maximum sidebar width keeps both columns in view', () => evaluate(main, `(() => {
+      const sidebar = document.querySelector('.sidebar').getBoundingClientRect()
+      const pane = document.querySelector('.app > .main').getBoundingClientRect()
+      return innerWidth <= 740 && __desk.getData().settings.sidebarWidth === 420 && sidebar.left >= 0 &&
+        pane.left >= sidebar.right - 1 && pane.right <= innerWidth && pane.width > 240
+    })()`))
+    main.setBounds(initialWindow)
+    await evaluate(main, `__desk.act(d => { d.settings.sidebarWidth = ${initialSidebar} })`)
     await evaluate(main, 'document.querySelector(\'button[aria-label="Keybinds"]\').click()')
     await waitFor('sidebar keybinds page', () => evaluate(main, '!!document.querySelector(".keybinds-page input[aria-label=\'Find shortcut\']")'))
     await evaluate(main, `(() => {
@@ -175,8 +220,20 @@ if (!process.versions.electron) {
     assert.deepEqual((await list('recent', ['Private'])).map(file=>file.name), ['Project.url'])
 
     const tasks = await createPanel(main, 'tasks', { filter: 'all', quickAdd: false })
+    const priorAppTheme = await evaluate(main, '__desk.getData().settings.theme')
+    const priorDesktopTheme = await evaluate(main, '__desk.getData().desktop.style.theme')
+    await evaluate(main, `__desk.act(d => { d.settings.theme = 'light'; d.desktop.style.theme = 'dark' })`)
+    await waitFor('desktop uses own theme', () => evaluate(tasks.win, `!!document.querySelector('.dw[data-theme="dark"]')`))
     await rightClick(tasks.win, '.dw')
+    assert.equal(await evaluate(tasks.win, `(() => {
+      const menu = document.querySelector('.widget-action-popover[data-theme="dark"]')
+      if (!menu) return false
+      const style = getComputedStyle(menu)
+      return style.backgroundColor === 'rgb(24, 28, 38)' && style.color === 'rgb(243, 245, 251)' &&
+        ![...menu.querySelectorAll('button')].some(button => /^copy (text|title|link)$/i.test(button.innerText.trim()))
+    })()`), true)
     await choose(tasks.win, 'Switch to desktop Edit')
+    await evaluate(main, `__desk.act(d => { d.settings.theme = ${JSON.stringify(priorAppTheme)}; d.desktop.style.theme = ${JSON.stringify(priorDesktopTheme)} })`)
     await waitFor('desktop Edit mode', () => evaluate(tasks.win, '!!document.querySelector(".dw.editing")'))
     await rightClick(tasks.win, '.dw')
     await choose(tasks.win, 'Switch to desktop View')
@@ -259,13 +316,13 @@ if (!process.versions.electron) {
       await evaluate(tasks.win, 'document.querySelector(".dw .widget-title")?.textContent === "Renamed task panel" && !document.querySelector(".dw .task-title")'))
     console.log('The desktop panel and linked inline block share their filter.')
 
-    await evaluate(main, `document.querySelector('button[aria-label="Pages options"]').click()`)
+    await evaluate(main, `document.querySelector('.sidebar-fill').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))`)
     await evaluate(main, `[...document.querySelectorAll('.sidebar-popover [role="menuitem"]')].find(button => button.innerText.trim() === 'New folder').click()`)
     await waitFor('folder name input', () => evaluate(main, `!!document.querySelector('#folder-title')`))
     await setInput(main, '#folder-title', 'Private projects')
     await evaluate(main, `[...document.querySelectorAll('button')].find(button => button.innerText === 'Create folder').click()`)
     await waitFor('folder in the sidebar', () => evaluate(main, `[...document.querySelectorAll('.tree-row')].some(row => row.innerText.trim() === 'Private projects')`))
-    await evaluate(main, `[...document.querySelectorAll('.tree-row')].find(row => row.innerText.trim() === 'Private projects').querySelector('[title="Page options"]').click()`)
+    await evaluate(main, `[...document.querySelectorAll('.tree-row')].find(row => row.innerText.trim() === 'Private projects').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))`)
     const location = await waitFor('sidebar menu positioned beside its row', () => evaluate(main, `(() => {
       const menu = document.querySelector('.sidebar-context-menu')
       const row = document.querySelector('.tree-row.menu-open')
@@ -309,9 +366,34 @@ if (!process.versions.electron) {
       document.querySelector('button[aria-label="Page settings"]').click()
     })()`)
     await waitFor('word count on document', () => evaluate(main, `document.querySelector('.doc-foot')?.innerText.trim().endsWith(' words')`))
-    await evaluate(main, `[...document.querySelectorAll('.sidebar-popover button')].find(button => button.innerText === 'Show word count').click()`)
+    await evaluate(main, `[...document.querySelectorAll('.page-options-popover button')].find(button => button.innerText === 'Show word count').click()`)
     await waitFor('word count hidden in page settings', () => evaluate(main, `!document.querySelector('.doc-foot') && __desk.getData().pages['native-linked-planner'].view?.wordCount === false`))
-    console.log('Sidebar menu anchoring, folder creation and page word-count settings passed.')
+    await evaluate(main, `(() => {
+      __desk.act(d => d.pages['native-linked-planner'].blocks.push({
+        id: 'outline-columns-qa', type: 'columns', text: '', cols: [
+          [{ id: 'outline-nested-qa', type: 'h2', text: 'Nested heading' }],
+          [{ id: 'outline-keep-qa', type: 'p', text: 'Keep this content' }]
+        ]
+      }))
+      document.querySelector('.page-options button[aria-label="Page settings"]').click()
+    })()`)
+    await evaluate(main, `[...document.querySelectorAll('.page-options-popover button')].find(button => button.innerText === 'Table of contents').click()`)
+    await waitFor('outline includes headings inside columns', () => evaluate(main, '!!document.querySelector(".page-outline button[aria-label=\'Nested heading\']")'))
+    await evaluate(main, 'document.querySelector(\'[data-block="outline-columns-qa"] button[aria-label="Merge column 2"]\').click()')
+    await waitFor('merge keeps blocks and removes the column group', () => evaluate(main, `(() => {
+      const blocks = __desk.getData().pages['native-linked-planner'].blocks
+      return !blocks.some(b => b.id === 'outline-columns-qa') && ['outline-nested-qa', 'outline-keep-qa'].every(id => blocks.some(b => b.id === id))
+    })()`))
+    await evaluate(main, `document.querySelector('[data-block="outline-keep-qa"] .block-handle').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`)
+    await waitFor('focused action search keeps its surface and the menu stays in frame', () => evaluate(main, `(() => {
+      const input = document.querySelector('.block-actions-popover input[aria-label="Search block actions"]')
+      if (!input || input !== document.activeElement) return false
+      const bounds = input.closest('.popover').getBoundingClientRect()
+      return getComputedStyle(input).backgroundColor === 'rgba(0, 0, 0, 0)' && bounds.left >= 0 && bounds.top >= 0 &&
+        bounds.right <= innerWidth && bounds.bottom <= innerHeight
+    })()`))
+    await evaluate(main, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+    console.log('Sidebar menu anchoring, page settings, nested headings and merge columns passed.')
 
     await evaluate(main, `__desk.act(d => { d.pages['native-linked-planner'].blocks.push({ id: 'slash-scope-test', type: 'p', text: '' }) })`)
     await waitFor('slash test line', () => evaluate(main, `!!document.querySelector('[data-block="slash-scope-test"] textarea')`))
@@ -324,7 +406,7 @@ if (!process.versions.electron) {
     })()`)
     await waitFor('the slash menu offers document blocks only', () => evaluate(main, `(() => {
       const choices = [...document.querySelectorAll('.slash-menu .menu-label')].map(item => item.textContent)
-      return choices.includes('Heading') && choices.includes('Table') &&
+      return choices.includes('Heading') && choices.includes('Table') && choices.includes('Tabs') &&
         ['Database', 'Task planner', 'Workflow templates', 'Linked panel', 'Connection'].every(label => !choices.includes(label))
     })()`))
     await evaluate(main, `(() => {
@@ -557,7 +639,8 @@ if (!process.versions.electron) {
       const setup = { w: 160, h: 100, y: display.y + 90 }
       return [
         await __desk.addDesktopWidget('text', { ...setup, title: 'Stack anchor', x: display.x + 80, config: { text: 'Anchor' } }),
-        await __desk.addDesktopWidget('text', { ...setup, title: 'Stack member', x: display.x + 320, config: { text: 'Member' } })
+        await __desk.addDesktopWidget('note', { ...setup, title: 'Stack member', x: display.x + 320,
+          config: { text: Array.from({ length: 40 }, (_, i) => 'Line ' + (i + 1)).join('\\n') } })
       ]
     })()`)
     await waitFor('both stack panels on map', () => evaluate(main, 'document.querySelectorAll(".map-widget").length === 2'))
@@ -584,8 +667,174 @@ if (!process.versions.electron) {
       const area = (await __desk.api.displays()).find(d => d.primary).workArea
       return ${isStacked} && panel.x >= area.x && panel.x + panel.w <= area.x + area.width && panel.y >= area.y
     })()`))
-    await evaluate(main, '__desk.switchSpace(' + JSON.stringify(originalSpace) + ')')
     console.log('Dragging panels into stacks and resetting stack position passed.')
+    const visibleWindow = title => BrowserWindow.getAllWindows().find(win => win.getTitle() === title && win.isVisible())
+    await setSelect(main, '[aria-label="Desktop mode"]', 'view')
+    const anchorWindow = await waitFor('front stack panel in View', () => visibleWindow('Stack anchor'))
+    await wheel(anchorWindow, '.w-text', 120)
+    const memberWindow = await waitFor('wheel over the heading switches to the note', () => visibleWindow('Stack member'))
+    assert.equal(memberWindow.id, anchorWindow.id, 'Switching a stack reuses its desktop window')
+    assert.ok(await evaluate(main, '__desk.api.desk.bounds(' + JSON.stringify(moving) + ')'))
+    assert.equal(await evaluate(main, '__desk.api.desk.bounds(' + JSON.stringify(anchor) + ')'), null)
+    await pause(350)
+    await wheel(memberWindow, '.w-note', 120)
+    await waitFor('wheel inside the note scrolls content', () => evaluate(memberWindow, 'document.querySelector(".w-note").scrollTop > 0'))
+    await wheel(memberWindow, '.dw-stack-rail button[aria-current]', -120)
+    await waitFor('wheel over the switcher returns to the heading', () => visibleWindow('Stack anchor'))
+    await setSelect(main, '[aria-label="Desktop mode"]', 'edit')
+    console.log('Stack wheel navigation and note scrolling passed in desktop View.')
+    const monitorNumber = await evaluate(main, '(async () => (await __desk.api.displays()).findIndex(display => display.primary) + 1)()')
+    const monitorToggle = action => evaluate(main, `document.querySelector(${JSON.stringify(`.monitor-list button[aria-label="${action} panels on Display ${monitorNumber}"]`)}).click()`)
+    await waitFor('stack is on the monitor', () => BrowserWindow.getAllWindows().some(win => win.getTitle() === 'Stack anchor' && win.isVisible())).catch(async error => {
+      console.error('Native windows:', BrowserWindow.getAllWindows().map(win => [win.getTitle(), win.isVisible()]))
+      console.error('Desktop state:', await evaluate(main, `(() => {
+        const d = __desk.getData().desktop
+        return { enabled: d.enabled, active: d.active, panels: d.widgets.filter(w => w.space === d.active).map(w => ({ id: w.id, title: w.title, config: w.config })) }
+      })()`))
+      throw error
+    })
+    await monitorToggle('Hide')
+    await waitFor('monitor mask closes the panel window', () => !BrowserWindow.getAllWindows().some(win => win.getTitle() === 'Stack anchor'))
+    await monitorToggle('Show')
+    await waitFor('unmasked monitor restores the panel window', () => BrowserWindow.getAllWindows().some(win => win.getTitle() === 'Stack anchor' && win.isVisible()))
+    await evaluate(main, `(() => {
+      __desk.act(d => { d.desktop.style.material = 'blur' })
+      const toggle = [...document.querySelectorAll('.desk-toolbar label')].find(label => label.textContent.includes('Refresh animated wallpaper'))
+      toggle.querySelector('input').click()
+    })()`)
+    assert.equal(await evaluate(main, '__desk.getData().desktop.animatedWallpaper'), true)
+    const wallpaper = await evaluate(main, '__desk.api.desk.backdrop()')
+    for (const display of wallpaper?.displays ?? []) {
+      const { width, height } = nativeImage.createFromDataURL(display.url).getSize()
+      assert.ok(width > 0 && height > 0 && Math.max(width, height) <= 480)
+    }
+    await evaluate(main, '__desk.switchSpace(' + JSON.stringify(originalSpace) + ')')
+    console.log('Display visibility closes and restores the native panel window.')
+
+    const settingsPanel = '[role="dialog"].panel-settings'
+    const dashboardSettings = await evaluate(main, `(() => {
+      const pageId = 'panel-catalog-qa', widgetId = 'panel-catalog-instance', title = 'Panel settings probe'
+      __desk.act(d => {
+        d.pages[pageId] = { id:pageId, type:'dashboard', parentId:null, title:'Panel catalog QA',
+          icon:'', children:[], blocks:[], createdAt:1, updatedAt:1,
+          widgets:[{ id:widgetId, type:'note', title, config:{text:'Original note'}, x:0,y:0,w:4,h:3 }] }
+        d.rootOrder.push(pageId)
+      })
+      __desk.openPage(pageId)
+      return { pageId, widgetId, title }
+    })()`)
+    const { pageId, widgetId, title } = dashboardSettings
+    const changeText = (selector, value) => evaluate(main, `(() => {
+      const input = document.querySelector(${JSON.stringify(selector)})
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ${JSON.stringify(value)})
+      input.dispatchEvent(new InputEvent('input', { bubbles:true }))
+    })()`)
+    const selectTab = (container, name) => evaluate(main, `[...document.querySelectorAll(${JSON.stringify(container + ' .panel-settings-tabs [role=tab]')})].find(tab => tab.textContent === ${JSON.stringify(name)}).click()`)
+    const openGroup = (container, name) => evaluate(main, `[...document.querySelectorAll(${JSON.stringify(container + ' details > summary')})].find(summary => summary.textContent.trim() === ${JSON.stringify(name)}).click()`)
+    await waitFor('dashboard panel ready', () => evaluate(main, '!!document.querySelector(".dash.editing .wt-note")'))
+    await evaluate(main, `window.dispatchEvent(new CustomEvent('desk:panel-settings', { detail:${JSON.stringify(widgetId)} }))`)
+    const noteText = settingsPanel + ' .field-body textarea'
+    await waitFor('note settings use the full row and advanced settings are closed', () => evaluate(main, `(() => {
+      const input = document.querySelector(${JSON.stringify(noteText)})
+      return input && input.getBoundingClientRect().width >= input.parentElement.getBoundingClientRect().width - 1 &&
+        input.getBoundingClientRect().height >= 92 &&
+        ![...document.querySelectorAll('.panel-settings details[open] > summary')].some(summary => summary.textContent.includes('Advanced options'))
+    })()`))
+    const editorBounds = main.getBounds()
+    main.setSize(740, editorBounds.height)
+    await waitFor('narrow panel settings keep the textarea and tabs in view', () => evaluate(main, `(() => {
+      const input = document.querySelector(${JSON.stringify(noteText)})
+      const tabs = document.querySelector('.panel-settings-tabs')
+      if (innerWidth > 740 || !input || !tabs) return false
+      const field = input.getBoundingClientRect()
+      const navigation = tabs.getBoundingClientRect()
+      return field.width >= input.parentElement.clientWidth - 1 && field.right <= innerWidth &&
+        navigation.left >= 0 && navigation.right <= innerWidth
+    })()`))
+    main.setBounds(editorBounds)
+    await changeText(noteText, 'Edited in app')
+    await selectTab(settingsPanel, 'Layout')
+    await openGroup(settingsPanel, 'Fine-tune spacing and text')
+    await changeText(settingsPanel + ' .panel-content-layout textarea', 'Shared caption')
+    await selectTab(settingsPanel, 'Appearance')
+    await evaluate(main, `document.querySelector('.panel-settings .panel-color-trigger').click()`)
+    await setInput(main, '.panel-color-popover input:not([type="color"])', '#abc')
+    await evaluate(main, `document.querySelector('.panel-color-popover button[type=submit]').click()`)
+    await waitFor('hex expands and renders as the panel color', () => evaluate(main, `document.querySelector('.dash .wt-note').style.getPropertyValue('--w-tint') === '#aabbcc'`))
+    await evaluate(main, `[...document.querySelectorAll('.panel-settings .modal-foot button')].find(button => button.textContent === 'Link to desktop').click()`)
+    const linkedWindow = await waitFor('desktop mirror inherits app color and caption', async () => {
+      const win = visibleWindow(title)
+      return win && await evaluate(win, `document.querySelector('.dw').style.getPropertyValue('--w-tint') === '#aabbcc' &&
+        document.querySelector('.panel-caption')?.innerText === 'Shared caption'`) ? win : null
+    })
+    await evaluate(main, `__desk.openView('@desktop')`)
+    await waitFor('desktop page open', () => evaluate(main, '!!document.querySelector(".page-desktop")'))
+    await evaluate(main, `[...document.querySelectorAll('.page-desktop .page-header button')].find(button => button.textContent === 'Customize').click()`)
+    await evaluate(main, `[...document.querySelectorAll('.desktop-customizer-list button')].find(button => button.textContent.trim() === ${JSON.stringify(title)}).click()`)
+    const inspector = '.desktop-customizer-main .desk-inspector-fields'
+    await changeText(inspector + ' .field-body textarea', 'Edited on desktop')
+    await waitFor('desktop content change updates both the app and native mirror', async () =>
+      await evaluate(main, `__desk.getData().pages[${JSON.stringify(pageId)}].widgets[0].config.text === 'Edited on desktop'`) &&
+      await evaluate(linkedWindow, `document.querySelector('.w-note').value === 'Edited on desktop'`))
+    await selectTab(inspector, 'Layout')
+    await openGroup(inspector, 'Fine-tune spacing and text')
+    await changeText(inspector + ' .panel-content-layout textarea', 'Desktop-only caption')
+    await waitFor('desktop override preserves the original panel layout', async () =>
+      await evaluate(main, `__desk.getData().pages[${JSON.stringify(pageId)}].widgets[0].config.panelLayout.caption === 'Shared caption'`) &&
+      await evaluate(linkedWindow, `document.querySelector('.panel-caption')?.innerText === 'Desktop-only caption'`))
+    console.log('Panel settings width, hex colors, linked content and local layout overrides passed.')
+
+    const catalogChecks = await evaluate(main, `(async () => {
+      const catalog = __desk.panelCatalog()
+      const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      const tab = (where, name) => [...document.querySelectorAll(where + ' .panel-settings-tabs [role=tab]')].find(item => item.textContent === name)
+      const requireElement = (query, name) => {
+        if (!document.querySelector(query)) throw Error('Missing ' + query + ' for ' + name)
+      }
+      const pageId = ${JSON.stringify(pageId)}
+      const widgetId = ${JSON.stringify(widgetId)}
+      const desktop = __desk.getData().desktop
+      const linkedId = desktop.widgets.find(widget => widget.config.deskLink?.id === widgetId).id
+      __desk.act(d => { d.desktop.enabled = false; d.desktop.widgets.find(w => w.id === linkedId).config = {} })
+      const preview = document.querySelector('.desktop-customizer-main .panel-preview-heading button')
+      if (preview.innerText === 'Hide preview') preview.click()
+      for (const item of catalog) {
+        __desk.act(d => { const w = d.desktop.widgets.find(w => w.id === linkedId); w.type = item.type; w.config = structuredClone(item.config ?? {}) }, { history:false })
+        tab('.desk-inspector-fields', 'Content').click()
+        await frame()
+        requireElement('.desk-inspector-fields .panel-form', item.name + ' desktop content')
+        tab('.desk-inspector-fields', 'Layout').click()
+        await frame()
+        requireElement('.desk-inspector-fields .panel-content-layout', item.name + ' desktop layout')
+        tab('.desk-inspector-fields', 'Appearance').click()
+        await frame()
+        requireElement('.desk-inspector-fields .panel-appearance', item.name + ' desktop appearance')
+      }
+      __desk.openPage(pageId)
+      await frame()
+      const app = catalog.filter(item => !item.desktopOnly)
+      for (const item of app) {
+        __desk.act(d => { const w = d.pages[pageId].widgets[0]; w.type = item.type; w.config = structuredClone(item.config ?? {}) }, { history:false })
+        window.dispatchEvent(new CustomEvent('desk:panel-settings', {detail:widgetId}))
+        await frame()
+        requireElement('.panel-settings .panel-form', item.name + ' app content')
+        tab('.panel-settings', 'Layout').click()
+        await frame()
+        requireElement('.panel-settings .panel-content-layout', item.name + ' app layout')
+        tab('.panel-settings', 'Appearance').click()
+        await frame()
+        requireElement('.panel-settings .panel-appearance', item.name + ' app appearance')
+        document.dispatchEvent(new KeyboardEvent('keydown', { key:'Escape', bubbles:true, cancelable:true }))
+        await frame()
+      }
+      __desk.act(d => {
+        d.desktop.enabled = desktop.enabled
+        d.desktop.widgets = d.desktop.widgets.filter(w => w.id !== linkedId)
+        delete d.pages[pageId]; d.rootOrder = d.rootOrder.filter(id => id !== pageId)
+      }, { history:false })
+      return { app:app.length, desktop:catalog.length }
+    })()`)
+    console.log('Catalog settings rendered for ' + catalogChecks.app + ' app panels and ' + catalogChecks.desktop + ' desktop panels.')
 
     await evaluate(main,'__desk.api.save(__desk.getData())')
   }

@@ -10,11 +10,11 @@ export const useDoc = (): Document => useContext(DocContext)
 const parentPopover = createContext<readonly symbol[]>([])
 const popoverOwners = new WeakMap<Element,readonly symbol[]>()
 
-export function Button({ children, onClick, kind = 'default', icon, title, disabled, small, className = '', type = 'button' }: {
-  children?: ReactNode; onClick?: (e: React.MouseEvent) => void; kind?: 'default' | 'primary' | 'ghost' | 'danger'; icon?: string; title?: string; disabled?: boolean; small?: boolean; className?: string; type?: 'button' | 'submit'
+export function Button({ children, onClick, kind = 'default', icon, title, disabled, small, className = '', type = 'button', expanded }: {
+  children?: ReactNode; onClick?: (e: React.MouseEvent) => void; kind?: 'default' | 'primary' | 'ghost' | 'danger'; icon?: string; title?: string; disabled?: boolean; small?: boolean; className?: string; type?: 'button' | 'submit'; expanded?: boolean
 }): JSX.Element {
   return (
-    <button type={type} className={`btn btn-${kind} ${small ? 'btn-sm' : ''} ${!children ? 'btn-icon' : ''} ${className}`} onClick={onClick} title={title} aria-label={title} disabled={disabled}>
+    <button type={type} className={`btn btn-${kind} ${small ? 'btn-sm' : ''} ${!children ? 'btn-icon' : ''} ${className}`} onClick={onClick} title={title} aria-label={title} aria-expanded={expanded} disabled={disabled}>
       {icon && <Icon name={icon} size={small ? 14 : 16} />}
       {children}
     </button>
@@ -22,8 +22,8 @@ export function Button({ children, onClick, kind = 'default', icon, title, disab
 }
 
 /** Floating popover anchored to an element or a point. Closes on outside click / Esc. */
-export function Popover({ anchor, onClose, children, align = 'start', width, className, style, theme, stayBelow = false, stablePoint = false }: {
-  anchor: Element | { x: number; y: number } | null; onClose: (reason:'outside'|'escape') => void; children: ReactNode; align?: 'start' | 'end'; width?: number; className?: string; style?: React.CSSProperties; theme?: string; stayBelow?: boolean; stablePoint?: boolean
+export function Popover({ anchor, onClose, children, align = 'start', width, className, style, theme, stayBelow = false, stablePoint = false, side, dismissOnBlur = true }: {
+  anchor: Element | { x: number; y: number } | null; onClose: (reason:'outside'|'escape') => void; children: ReactNode; align?: 'start' | 'end'; width?: number; className?: string; style?: React.CSSProperties; theme?: string; stayBelow?: boolean; stablePoint?: boolean; side?: 'right' | 'left'; dismissOnBlur?: boolean
 }): JSX.Element | null {
   const ref = useRef<HTMLDivElement>(null)
   const parents=useContext(parentPopover)
@@ -40,7 +40,20 @@ export function Popover({ anchor, onClose, children, align = 'start', width, cla
     const place = (): void => {
       const r = 'getBoundingClientRect' in anchor ? anchor.getBoundingClientRect() : { left: anchor.x, right: anchor.x, top: anchor.y, bottom: anchor.y }
       const menuWidth = element.offsetWidth
-      const menuHeight = stablePoint ? Math.min(element.scrollHeight, view.innerHeight - 16) : element.offsetHeight
+      const menuHeight = Math.min(element.scrollHeight, view.innerHeight - 16)
+      if (side) {
+        const right = r.right + 6
+        const left = r.left - menuWidth - 6
+        const canRight = right + menuWidth <= view.innerWidth - 8
+        const canLeft = left >= 8
+        if (canRight || canLeft) {
+          const useRight = side === 'right' ? canRight : !canLeft
+          const maxHeight = Math.max(24, view.innerHeight - 16)
+          const top = Math.max(8, Math.min(r.top, view.innerHeight - Math.min(menuHeight, maxHeight) - 8))
+          setPos({ left: useRight ? right : left, top, maxHeight, origin: useRight ? 'top left' : 'top right' })
+          return
+        }
+      }
       let left = align === 'end' ? r.right - menuWidth : r.left
       let top = r.bottom + 6
       let below = true
@@ -52,7 +65,7 @@ export function Popover({ anchor, onClose, children, align = 'start', width, cla
       }
       left = Math.max(8, Math.min(left, view.innerWidth - menuWidth - 8))
       top = Math.max(8, stayBelow ? top : Math.min(top, view.innerHeight - menuHeight - 8))
-      setPos({ left, top, maxHeight: Math.max(0, Math.min(view.innerHeight * 0.7, below ? spaceBelow : spaceAbove)), origin: `${below ? 'top' : 'bottom'} ${align === 'end' ? 'right' : 'left'}` })
+      setPos({ left, top, maxHeight: Math.max(24, Math.min(view.innerHeight * 0.7, view.innerHeight - top - 8)), origin: `${below ? 'top' : 'bottom'} ${align === 'end' ? 'right' : 'left'}` })
     }
     place()
     const resize = new ResizeObserver(place)
@@ -64,7 +77,7 @@ export function Popover({ anchor, onClose, children, align = 'start', width, cla
       view.removeEventListener('resize', place)
       doc.removeEventListener('scroll', place, true)
     }
-  }, [anchor, align, view, doc, stayBelow, stablePoint])
+  }, [anchor, align, view, doc, stayBelow, stablePoint, side])
   useEffect(() => {
     if (!anchor || !ref.current) return
     const element=ref.current
@@ -86,17 +99,17 @@ export function Popover({ anchor, onClose, children, align = 'start', width, cla
     const blur=():void=>close.current('outside')
     doc.addEventListener('pointerdown', down, true)
     doc.addEventListener('keydown', key, true)
-    view.addEventListener('blur',blur)
+    if (dismissOnBlur) view.addEventListener('blur',blur)
     return () => {
       popoverOwners.delete(element)
       doc.removeEventListener('pointerdown',down,true)
       doc.removeEventListener('keydown',key,true)
       view.removeEventListener('blur',blur)
     }
-  }, [doc, view, anchor, owners])
+  }, [doc, view, anchor, owners, dismissOnBlur])
   if (!anchor) return null
   return createPortal(
-    <div ref={ref} className={["popover glass", className].filter(Boolean).join(" ")} data-theme={theme} style={{ ...style, left: pos.left, top: pos.top, width, maxHeight: stayBelow || stablePoint ? pos.maxHeight : style?.maxHeight, transformOrigin: pos.origin }} onMouseDown={(e) => e.stopPropagation()}>
+    <div ref={ref} className={["popover glass", className].filter(Boolean).join(" ")} data-theme={theme} style={{ ...style, left: pos.left, top: pos.top, width, maxHeight: stayBelow || stablePoint || side ? pos.maxHeight : style?.maxHeight, transformOrigin: pos.origin }} onMouseDown={(e) => e.stopPropagation()}>
       <parentPopover.Provider value={owners}>{children}</parentPopover.Provider>
     </div>,
     doc.body
@@ -202,12 +215,12 @@ export function SourceSelect({label, value, options, onChange, placeholder = 'Ch
 }
 
 /** Button that opens a menu. */
-export function MenuButton({ items, icon = 'more', title = 'More', label, small = true, align = 'end', popoverClass }: { items: MenuItem[]; icon?: string; title?: string; label?: ReactNode; small?: boolean; align?: 'start' | 'end'; popoverClass?: string }): JSX.Element {
+export function MenuButton({ items, icon = 'more', title = 'More', label, small = true, align = 'end', popoverClass, side }: { items: MenuItem[]; icon?: string; title?: string; label?: ReactNode; small?: boolean; align?: 'start' | 'end'; popoverClass?: string; side?: 'right' | 'left' }): JSX.Element {
   const [el, setEl] = useState<HTMLElement | null>(null)
   return (
     <>
-      <Button kind="ghost" small={small} icon={icon} title={title} onClick={(e) => setEl(el ? null : e.currentTarget as HTMLElement)}>{label}</Button>
-      {el && <Popover anchor={el} align={align} className={popoverClass} onClose={reason => {setEl(null);if(reason==="escape")el.focus({preventScroll:true})}}><Menu items={items} onClose={() => {setEl(null);el.focus({preventScroll:true})}} /></Popover>}
+      <Button kind="ghost" small={small} icon={icon} title={title} expanded={!!el} onClick={(e) => setEl(el ? null : e.currentTarget as HTMLElement)}>{label}</Button>
+      {el && <Popover anchor={el} align={align} side={side} className={popoverClass} onClose={reason => {setEl(null);if(reason==="escape")el.focus({preventScroll:true})}}><Menu items={items} onClose={() => {setEl(null);el.focus({preventScroll:true})}} /></Popover>}
     </>
   )
 }

@@ -31,9 +31,23 @@ export function sourceNameTaken(pages: AppData['pages'], type: PageType, title: 
   return !!key && sourceNames(pages, type, except).some(name => nameKey(name) === key)
 }
 
+function pageTitles(pages: AppData['pages'], page: Page, except?: string): string[] {
+  if (page.view?.folder || page.rowOf || page.template || page.view?.desktopPanelSources) return []
+  return Object.values(pages).filter(other => other.id !== page.id && other.id !== except &&
+    !other.deletedAt && !other.rowOf && !other.template && !other.inlineTool && !other.view?.folder && !other.view?.desktopPanelSources)
+    .map(other => other.title || 'Untitled')
+}
+
+export function pageTitleTaken(pages: AppData['pages'], page: Page, title: string, except?: string): boolean {
+  return pageTitles(pages, page, except).some(other => nameKey(other) === nameKey(title || 'Untitled'))
+}
+
 export function availablePageTitle(pages: AppData['pages'], page: Page): string {
-  if (!sourceScope(page.type) || page.rowOf || page.template) return page.title
-  return unusedName(page.title, sourceNames(pages, page.type, page.id))
+  if (page.view?.folder || page.rowOf || page.template || page.view?.desktopPanelSources) return page.title
+  const base = page.title || 'Untitled'
+  const titles = page.inlineTool ? [] : pageTitles(pages, page)
+  const title = unusedName(base, [...titles, ...sourceNames(pages, page.type, page.id)])
+  return !page.title && title === base ? '' : title
 }
 
 export function titledSource(pages: AppData['pages'], page: Page): Page | undefined {

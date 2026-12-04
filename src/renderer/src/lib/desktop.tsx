@@ -9,11 +9,13 @@ import { gridAppearance, gridMode, gridOrigin, type DesktopGrid } from '../../..
 import { WidgetActionHost } from '../components/WidgetActionHost'
 import { PanelBody } from '../components/PanelBody'
 import { createRoot, type Root } from 'react-dom/client'
+import { flushSync } from 'react-dom'
 import { create } from 'zustand'
 import { act, getData, openView, toast, useApp, useData } from '../store'
 import type { AppData, DeskWidget, WidgetStyle, WidgetType } from '../types'
 import { api, type DeskSpec, type Backdrop, type DisplayInfo, isDesktop } from './api'
 import { panelMinimum } from '../../../shared/panelBounds'
+import { desktopTitleLayout } from '../../../shared/panel-layout'
 import { joinedPanelEdges, panelDock } from '../../../shared/panel-joins'
 import { activePanelMode } from '../../../shared/panel-families'
 import { isWorkflowType as usesWorkflowBounds } from './workflowBlocks'
@@ -37,21 +39,49 @@ interface WallState { wp: Backdrop | null; displays: DisplayInfo[] }
 export const useWall = create<WallState>(() => ({ wp: null, displays: [] }))
 const frosted = (m: string): boolean => m === 'blur' || m === 'acrylic'
 
+export function panelDisplay(w: DeskWidget, displays: DisplayInfo[]): DisplayInfo | undefined {
+  if (w.w <= 0 || w.h <= 0) return displays.find(d => d.id === w.config.displayId) ?? displays.find(d => !d.primary) ?? displays[0]
+  let best: DisplayInfo | undefined
+  let largest = 0
+  for (const display of displays) {
+    const b = display.bounds
+    const area = Math.max(0, Math.min(w.x + w.w, b.x + b.width) - Math.max(w.x, b.x)) *
+      Math.max(0, Math.min(w.y + w.h, b.y + b.height) - Math.max(w.y, b.y))
+    if (area > largest) { largest = area; best = display }
+  }
+  return best ?? displays.find(d => d.primary) ?? displays[0]
+}
+
+function panelsOnVisibleDisplays(desk: AppData['desktop']): DeskWidget[] {
+  const panels = visibleDesktopPanels(activePanels(desk))
+  if (!desk.enabled) return []
+  if (!desk.hiddenDisplays?.length) return panels
+  const { displays } = useWall.getState()
+  return displays.length ? panels.filter(panel => !desk.hiddenDisplays!.includes(panelDisplay(panel, displays)?.id ?? NaN)) : []
+}
+
+function setDisplays(displays: DisplayInfo[]): void {
+  if (JSON.stringify(displays) !== JSON.stringify(useWall.getState().displays)) useWall.setState({ displays })
+}
+
 let loadingWall = false
+let wallGeneration = 0
 async function loadWall(): Promise<void> {
   if (loadingWall) return
   loadingWall = true
+  const generation = wallGeneration
   try {
-    const [r, displays] = await Promise.all([api.desk.backdrop(useWall.getState().wp?.stamp), api.displays()])
-    const same = JSON.stringify(displays) === JSON.stringify(useWall.getState().displays)
-    if (r && 'same' in r) { if (!same) useWall.setState({ displays }); return }
+    const r = await api.desk.backdrop(useWall.getState().wp?.stamp)
+    if (!r || 'same' in r) return
+    const previous = useWall.getState().wp?.displays
     if (!r?.displays.length) return
     await Promise.all(r.displays.map(async display => {
+      if (previous?.some(item => item.id === display.id && item.url === display.url)) return
       const image = new Image()
       image.src = display.url
       await image.decode()
     }))
-    useWall.setState({ wp: r, displays })
+    if (generation === wallGeneration) useWall.setState({ wp: r })
   } catch { /* Keep the last decoded wallpaper if capture or decoding failed. */ }
   finally { loadingWall = false }
 }
@@ -78,17 +108,18 @@ function Frost({ doc, w, material, radius, amount: blur }: { doc: Document; w: D
   const sat = useData((d) => d.settings.look.saturation)
   const pos = useScreenPos(doc, w.x, w.y)
   if (!wp || !frosted(material) || !displays.length) return null
-  const cx = pos.x + w.w / 2
-  const cy = pos.y + w.h / 2
-  const d = displays.find((x) => cx >= x.bounds.x && cx < x.bounds.x + x.bounds.width && cy >= x.bounds.y && cy < x.bounds.y + x.bounds.height) ?? displays.find((x) => x.primary) ?? displays[0]
+  const d = panelDisplay({ ...w, x: pos.x, y: pos.y }, displays)
+  if (!d) return null
   const img = wp.displays.find((x) => x.id === d.id)
   if (!img) return null
   const amount = Math.round((blur ?? 28) * (material === 'acrylic' ? 1.8 : 1))
+  const margin = Math.min(48, Math.max(8, amount))
   return (
     <div className="dw-frost" style={{ borderRadius: radius }} aria-hidden>
       <div className="dw-frost-img" style={{
-        left: d.bounds.x - pos.x, top: d.bounds.y - pos.y, width: d.bounds.width, height: d.bounds.height,
-        backgroundImage: `url("${img.url}")`, backgroundSize: '100% 100%',
+        inset: -margin,
+        backgroundImage: `url("${img.url}")`, backgroundSize: `${d.bounds.width}px ${d.bounds.height}px`,
+        backgroundPosition: `${d.bounds.x - pos.x + margin}px ${d.bounds.y - pos.y + margin}px`,
         filter: `blur(${amount}px) saturate(${(sat || 160) / 100})`
       }} />
     </div>
@@ -313,30 +344,35 @@ export function showStackPanel(id: string): void {
   }, { history: false })
 }
 
-function StackRail({ panel, panels }: { panel: DeskWidget; panels: DeskWidget[] }): JSX.Element {
-  const members = stackMembers(panel, panels.filter(w => !w.hidden))
-  const index = members.findIndex(w => w.id === panel.id)
+function StackRail({ panel, members, index, switchBy }: {
+  panel: DeskWidget; members: DeskWidget[]; index: number; switchBy: (step: number) => void
+}): JSX.Element {
   const position = ['top', 'bottom', 'left'].includes(panel.config.stackControls) ? panel.config.stackControls : 'right'
-  const switchBy = (step: number): void => showStackPanel(members[(index + step + members.length) % members.length].id)
+  const active = useRef<HTMLButtonElement>(null)
+  useEffect(() => { active.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [index])
   return <div className="dw-stack-rail" role="group" data-position={position}
     aria-label={`Stack panel ${index + 1} of ${members.length}`} onKeyDown={e => {
       const step = ['ArrowUp', 'ArrowLeft'].includes(e.key) ? -1 : ['ArrowDown', 'ArrowRight'].includes(e.key) ? 1 : 0
       if (step) { e.preventDefault(); switchBy(step) }
-    }} onWheel={e => {
-      if (!panel.config.stackWheel || !e.deltaY || Date.now() < stackScrollUntil) return
-      e.stopPropagation()
-      stackScrollUntil = Date.now() + 300
-      switchBy(Math.sign(e.deltaY))
     }}>
     {members.map((member, i) => {
       const label = desktopPanelName(member)
       return <button key={member.id} type="button" aria-label={label} title={label}
-        aria-current={i === index ? 'true' : undefined} onClick={() => showStackPanel(member.id)} />
+        ref={i === index ? active : undefined} aria-current={i === index ? 'true' : undefined} onClick={() => showStackPanel(member.id)} />
     })}
   </div>
 }
 
-let stackScrollUntil = 0
+let lastStackScroll: { id: string; until: number } | undefined
+
+function panelContentScrolls(target: Element, panel: HTMLElement): boolean {
+  const view = panel.ownerDocument.defaultView
+  if (target.closest('input, select, [contenteditable="true"]') || target === panel.ownerDocument.activeElement && target.matches('textarea')) return true
+  for (let element: Element | null = target; element && element !== panel; element = element.parentElement) {
+    if (element.scrollHeight > element.clientHeight && /^(auto|scroll|overlay)$/.test(view?.getComputedStyle(element).overflowY ?? '')) return true
+  }
+  return false
+}
 
 async function desktopWorkArea(display?: number): Promise<{ x: number; y: number; width: number; height: number }> {
   const displays = await api.displays().catch(() => [])
@@ -586,13 +622,18 @@ function deskAppearance(w:DeskWidget,data:AppData) {
   const peers = visibleDesktopPanels(activePanels(data.desktop))
   const edges=joinedPanelEdges(w,peers)
   const joined=edges.corners.some(Boolean) || edges.top || edges.right || edges.bottom || edges.left
-  const auto=surfaceMaterial(data.settings.look,true)
-  const style=fullStyle(data.desktop.style,w.style,auto)
+  const style=desktopPanelStyle(w,data)
   if(!joined)return {style,edges,joined}
   const owner=peers.find(panel=>panel.group===w.group)
-  const shared=fullStyle(data.desktop.style,owner?.style,auto)
+  const shared=owner ? desktopPanelStyle(owner,data) : style
   return {style:{...style,material:shared.material,tint:shared.tint,opacity:shared.opacity,blur:shared.blur,border:shared.border,
     borderColor:shared.borderColor,borderWidth:shared.borderWidth},edges,joined}
+}
+
+export function desktopPanelStyle(w: DeskWidget, data: AppData): WidgetStyle {
+  const link = w.config.deskLink as WidgetSource | undefined
+  const shared = link ? linkedPanel(data, link)?.style : undefined
+  return fullStyle(shared ? { ...data.desktop.style, ...shared } : data.desktop.style, w.style, surfaceMaterial(data.settings.look, true))
 }
 
 // ---------- the widget inside its window ----------
@@ -611,7 +652,10 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
   const link = w.config.deskLink as WidgetSource | undefined
   const source = link ? linkedPanel(data, link) : undefined
   const widget = source ? { ...w, ...source, id: w.id, config: desktopPanelConfig(source, w) } : w
+  const heading = desktopTitleLayout(widget.config.panelLayout, w.config)
   const stack = stackMembers(w, activePanels(data.desktop).filter(panel => !panel.hidden))
+  const stackIndex = stack.findIndex(member => member.id === w.id)
+  const switchStackBy = (step: number): void => showStackPanel(stack[(stackIndex + step + stack.length) % stack.length].id)
   const title = link ? desktopPanelName(w,data) : widgetTitle(widget,data,true)
   const setContent = (edit: (config: Record<string, any>) => void, key?: string): void => {
     if (link) act(d => editLinkedPanel(d, link, edit), { key })
@@ -669,7 +713,7 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
 
   return (
     <DocContext.Provider value={doc}>
-      <Frost doc={doc} w={w} material={st.material} radius={String(joinStyle?.borderRadius ?? st.radius+'px')} amount={st.blur} />
+      {frosted(st.material) && <Frost doc={doc} w={w} material={st.material} radius={String(joinStyle?.borderRadius ?? st.radius+'px')} amount={st.blur} />}
       <WidgetActionHost widget={widget} name={title || widgetDef(widget.type).name} source={{page:null,id}}
         namedSource={source ? link : undefined} desktopId={id} patchConfig={!link || (source && !link.pageView) ? setContent : undefined}
         resetTimer={() => setContent(config => { config.endsAt = null; config.left = null })}
@@ -691,7 +735,24 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
         className={`dw wt-${widget.type} ${widgetClass(st)} ${editing ? 'editing' : ''} ${selected && editing ? 'selected' : ''}`}
         data-theme={st.theme === 'auto' ? undefined : st.theme}
         data-joined={joined || undefined}
+        tabIndex={editing ? 0 : undefined}
         style={{...widgetVars(st),...joinStyle}}
+        onWheel={stack.length > 1 && w.config.stackWheel !== false ? e => {
+          if (e.defaultPrevented || e.ctrlKey || e.metaKey || !e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return
+          const target = e.target as Element
+          if (!e.currentTarget.contains(target) || !target.closest) return
+          if (!target.closest('.dw-stack-rail') && panelContentScrolls(target, e.currentTarget)) return
+          const now = Date.now()
+          if (lastStackScroll && lastStackScroll.id === w.config.stackId && now < lastStackScroll.until) return
+          lastStackScroll = { id: w.config.stackId, until: now + 300 }
+          switchStackBy(Math.sign(e.deltaY))
+        } : undefined}
+        onKeyDown={e => {
+          if (e.key === 'Delete' && editing && e.target === e.currentTarget) {
+            e.preventDefault()
+            runCommand(id, 'remove')
+          }
+        }}
         onPointerDown={(e) => {
           if (editing) useDesk.setState({ selected: id })
           // Panels don't take focus on a click; a text field asks for it so you can type.
@@ -704,8 +765,8 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
         {editing && <div className="dw-mode-grip" title="Drag to move panel" aria-hidden onPointerDown={e => drag(e, 'move')}>
           <Icon name="grip" size={14} />
         </div>}
-        {st.header && title && (
-          <div className="dw-head" data-position={w.config.titlePosition} style={{ textAlign: w.config.titleAlign ?? 'left', justifyContent: w.config.titleAlign === 'right' ? 'flex-end' : w.config.titleAlign === 'center' ? 'center' : undefined }}>
+        {st.header && title && heading.title !== 'hidden' && (
+          <div className="dw-head" data-position={heading.title} data-align={heading.titleAlign}>
             <span className="widget-title ellipsis">{title}</span>
           </div>
         )}
@@ -716,7 +777,7 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
           <WidgetBody desktop w={widget} databaseDisplay={w.config.databaseDisplay} patchConfig={setContent}
             setConfig={(key, value) => setContent(config => { config[key] = value }, 'dcfg:' + id + key)} />}
         </LayoutViewContext.Provider></PanelBody>
-        {stack.length > 1 && <StackRail panel={w} panels={stack} />}
+        {stack.length > 1 && <StackRail panel={w} members={stack} index={stackIndex} switchBy={switchStackBy} />}
         {editing && (
           <div className="dw-edit">
             <span className="dw-edit-label">{widgetDef(w.type).name}</span>
@@ -730,8 +791,10 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
 }
 
 // ---------- window management ----------
-interface Open { win: Window; root: Root; spec: DeskSpec }
+interface Open { win: Window; root: Root; spec: DeskSpec; stack: string | null }
 const open = new Map<string, Open>()
+const windowStack = (w: DeskWidget): string | null =>
+  typeof w.config.stackId === 'string' ? JSON.stringify([w.space, w.config.stackId]) : null
 
 function specOf(w: DeskWidget, data: AppData): DeskSpec {
   const {style:st,joined}=deskAppearance(w,data)
@@ -739,7 +802,7 @@ function specOf(w: DeskWidget, data: AppData): DeskSpec {
   return {
     id: w.id, x: w.x, y: w.y, w: w.w, h: w.h, minWidth, minHeight, displayId: w.config.displayId ?? null,
     // With the wallpaper at hand, the panel draws its own blur (see Frost) instead of Windows'.
-    material: st.material === 'auto' ? 'glass' : frosted(st.material) && useWall.getState().wp ? 'glass' : st.material, layer: 'desktop', radius: joined ? 0 : st.radius, clickThrough: !!w.config.clickThrough,
+    material: st.material === 'auto' || frosted(st.material) ? 'glass' : st.material, layer: 'desktop', radius: joined ? 0 : st.radius, clickThrough: !!w.config.clickThrough,
     title: desktopPanelName(w), group: w.group ?? null
   }
 }
@@ -779,18 +842,36 @@ function syncStyles(doc: Document): Promise<void> {
   return done
 }
 
-function syncRoot(doc: Document): void {
+function panelRootStyle(): string {
+  const from = document.documentElement.style
+  const style = document.createElement('div').style
+  for (let i = 0; i < from.length; i++) {
+    const name = from.item(i)
+    // The workspace wallpaper is never drawn in panel windows.
+    if (name !== '--backdrop-image') style.setProperty(name, from.getPropertyValue(name), from.getPropertyPriority(name))
+  }
+  return style.cssText
+}
+
+function syncRoot(doc: Document, style: string): void {
   const from = document.documentElement
   const to = doc.documentElement
   for (const a of Array.from(to.attributes)) if (!from.hasAttribute(a.name)) to.removeAttribute(a.name)
-  for (const a of Array.from(from.attributes)) {if(a.name==='class')continue;if(to.getAttribute(a.name)!==a.value)to.setAttribute(a.name,a.value)}
+  for (const a of Array.from(from.attributes)) {
+    if (a.name !== 'class' && a.name !== 'style' && to.getAttribute(a.name) !== a.value) to.setAttribute(a.name, a.value)
+  }
+  if (to.style.cssText !== style) to.style.cssText = style
   const names=[...Array.from(from.classList).filter(c=>c!=='mica'),'dw-root'];if(to.classList.contains('dw-dragging'))names.push('dw-dragging');const next=names.join(' ');if(to.className!==next)to.className=next
 }
 
 let observers: MutationObserver[] = []
 function watchHost(): void {
   if (observers.length) return
-  const rootObs = new MutationObserver(() => { for (const o of open.values()) if (!o.win.closed) syncRoot(o.win.document) })
+  const rootObs = new MutationObserver(() => {
+    if (!open.size) return
+    const style = panelRootStyle()
+    for (const o of open.values()) if (!o.win.closed) syncRoot(o.win.document, style)
+  })
   rootObs.observe(document.documentElement, { attributes: true })
   let t: ReturnType<typeof setTimeout> | null = null
   const headObs = new MutationObserver(() => {
@@ -804,34 +885,64 @@ function watchHost(): void {
 }
 
 async function openWidget(w: DeskWidget, spec: DeskSpec): Promise<void> {
-  await api.desk.prepare(spec)
-  if(!activePanels().some(panel=>panel.id===w.id&&!panel.hidden)||!getData().desktop.enabled)return
-  const win = window.open('about:blank', 'pw-' + w.id, 'popup')
-  if (!win) return
+  const windowKey = uid()
+  await api.desk.prepare(spec, windowKey)
+  const wanted = panelsOnVisibleDisplays(getData().desktop).some(panel => panel.id === w.id)
+  const win = wanted && window.open('about:blank', 'pw-' + windowKey, 'popup')
+  if (!win) { await api.desk.close(w.id); return }
   const doc = win.document
   doc.title = spec.title
   if (!doc.head) doc.documentElement.prepend(doc.createElement('head'))
   if (!doc.body) doc.documentElement.appendChild(doc.createElement('body'))
+  const baseline = doc.createElement('style')
+  baseline.textContent = 'html,body,#root{height:100%;margin:0;background:transparent;color-scheme:normal;overflow:hidden}'
+  doc.head.appendChild(baseline)
   doc.body.innerHTML = ''
   const mount = doc.createElement('div')
   mount.id = 'root'
   doc.body.appendChild(mount)
   const styled = syncStyles(doc)
-  syncRoot(doc)
+  syncRoot(doc, panelRootStyle())
   const root = createRoot(mount)
-  root.render(<DeskWidgetView id={w.id} doc={doc} />)
-  open.set(w.id, { win, root, spec })
+  const entry = { win, root, spec, stack: windowStack(w) }
+  flushSync(() => root.render(<DeskWidgetView key={w.id} id={w.id} doc={doc} />))
+  open.set(w.id, entry)
   // Show once the styles are in and React has painted, so the window never flashes empty.
-  styled.then(() => { if (!win.closed) win.requestAnimationFrame(() => win.requestAnimationFrame(() => { api.desk.show(w.id).catch(() => {}) })) })
+  void styled.then(() => {
+    if (win.closed) return
+    let shown = false
+    const show = (): void => {
+      clearTimeout(fallback)
+      if (shown || win.closed || open.get(entry.spec.id) !== entry || !doc.querySelector('.dw')) return
+      shown = true
+      void api.desk.show(entry.spec.id).catch(() => {})
+    }
+    const fallback = setTimeout(show, 220)
+    win.requestAnimationFrame(() => win.requestAnimationFrame(show))
+  })
+}
+
+async function reuseStackWindow(entry: Open, spec: DeskSpec): Promise<boolean> {
+  const previous = entry.spec.id
+  if (!await api.desk.reassign(previous, spec).catch(() => false) || entry.win.closed) return false
+  open.delete(previous)
+  entry.spec = spec
+  const doc = entry.win.document
+  doc.title = spec.title
+  flushSync(() => entry.root.render(<DeskWidgetView key={spec.id} id={spec.id} doc={doc} />))
+  open.set(spec.id, entry)
+  void api.desk.show(spec.id).catch(() => {})
+  return true
 }
 
 function closeWidget(id: string): void {
   const o = open.get(id)
   if (!o) return
   open.delete(id)
-  try { o.root.unmount() } catch { /* already gone */ }
-  api.desk.close(id).catch(() => {})
-  try { if (!o.win.closed) o.win.close() } catch { /* ignore */ }
+  void api.desk.close(id).catch(() => {}).finally(() => {
+    try { o.root.unmount() } catch { /* already gone */ }
+    try { if (!o.win.closed) o.win.close() } catch { /* ignore */ }
+  })
 }
 
 let running = false
@@ -841,20 +952,38 @@ async function reconcile(): Promise<void> {
   running = true
   try {
     const d = getData()
-    const want = d.desktop.enabled ? visibleDesktopPanels(activePanels(d.desktop)) : []
-    for (const id of [...open.keys()]) if (!want.some((w) => w.id === id)) closeWidget(id)
+    const want = panelsOnVisibleDisplays(d.desktop)
+    const wantedIds = new Set(want.map(w => w.id))
+    const wantedStacks = new Set(want.map(windowStack).filter(stack => stack !== null))
+    const reusable = new Map<string, Open>()
+    for (const [id, entry] of open) {
+      if (wantedIds.has(id)) continue
+      if (entry.stack && wantedStacks.has(entry.stack) && !entry.win.closed && !reusable.has(entry.stack)) reusable.set(entry.stack, entry)
+      else closeWidget(id)
+    }
     await Promise.all(want.map(async w=>{
       const spec = specOf(w, d)
       const cur = open.get(w.id)
       if (!cur || cur.win.closed) {
         if (cur) open.delete(w.id)
+        const stack = windowStack(w)
+        const replacement = stack && reusable.get(stack)
+        if (replacement) {
+          reusable.delete(stack)
+          if (await reuseStackWindow(replacement, spec)) return
+          closeWidget(replacement.spec.id)
+        }
         await openWidget(w, spec)
-      } else if (!same(cur.spec, spec)) {
-        cur.spec = spec
-        if (cur.win.document.title !== spec.title) cur.win.document.title = spec.title
-        await api.desk.update(spec)
+      } else {
+        cur.stack = windowStack(w)
+        if (!same(cur.spec, spec)) {
+          cur.spec = spec
+          if (cur.win.document.title !== spec.title) cur.win.document.title = spec.title
+          await api.desk.update(spec)
+        }
       }
     }))
+    for (const entry of reusable.values()) closeWidget(entry.spec.id)
     if(d.desktop!==getData().desktop){queued=true;return}
     await api.desk.active(want.length > 0 || d.desktop.enabled, d.desktop.spaces.filter(s => !s.archived).map(s => ({ id: s.id, name: desktopSpaceName(d.desktop, s) })), d.desktop.active)
   } finally {
@@ -895,24 +1024,41 @@ export function startDesktop(): () => void {
   const scheduleTimer=setInterval(schedule,15000)
   watchHost()
   reconcile()
+  const refreshDisplays = (): void => { void api.displays().then(setDisplays).catch(() => {}) }
+  refreshDisplays()
+  const displayTimer = setInterval(refreshDisplays, 4000)
   let wallTimer: ReturnType<typeof setInterval> | null = null
+  let wallRate = 0
   const wallNeeded = (): boolean => {
     const d = getData()
-    return d.desktop.widgets.some((w) => !w.hidden && frosted(fullStyle(d.desktop.style, w.style, surfaceMaterial(d.settings.look, true)).material))
+    return panelsOnVisibleDisplays(d.desktop).some(w => frosted(desktopPanelStyle(w, d).material))
   }
   const syncWall = (): void => {
-    if (wallNeeded()) {
-      if (!wallTimer) { void loadWall(); wallTimer = setInterval(() => { void loadWall() }, 3000) }
-    } else if (wallTimer) { clearInterval(wallTimer); wallTimer = null }
+    const rate = wallNeeded() ? getData().desktop.animatedWallpaper ? 900 : 3500 : 0
+    if (rate === wallRate) return
+    wallRate = rate
+    if (wallTimer) clearInterval(wallTimer)
+    wallTimer = null
+    if (rate) { void loadWall(); wallTimer = setInterval(() => { void loadWall() }, rate) }
+    else { wallGeneration++; useWall.setState({ wp: null }) }
   }
   syncWall()
-  let lastWp = useWall.getState().wp
-  const offWall = useWall.subscribe((s) => { const was = Boolean(lastWp); lastWp = s.wp; if (Boolean(s.wp) !== was) reconcile() })
+  const offWall = useWall.subscribe((s, previous) => {
+    if (s.displays !== previous.displays) { reconcile(); syncWall() }
+  })
   let last = getData().desktop
   let lastSurface = surfaceMaterial(getData().settings.look, true)
-  const unsub = useApp.subscribe((s) => {
+  const unsub = useApp.subscribe((s, previous) => {
     const surface = surfaceMaterial(s.data.settings.look, true)
-    if (s.data.desktop !== last || surface !== lastSurface) {
+    const changedSource = s.data.pages !== previous.data.pages && activePanels(s.data.desktop).some(panel => {
+      const link = panel.config.deskLink as WidgetSource | undefined
+      if (!link) return false
+      const before = linkedPanel(previous.data, link)
+      const after = linkedPanel(s.data, link)
+      return before?.type !== after?.type || before?.title !== after?.title || before?.style !== after?.style ||
+        before?.config.panelMode !== after?.config.panelMode
+    })
+    if (s.data.desktop !== last || surface !== lastSurface || changedSource) {
       last = s.data.desktop; lastSurface = surface
       syncGrid(last)
       reconcile(); syncWall()
@@ -931,7 +1077,14 @@ export function startDesktop(): () => void {
   const offCmd = api.desk.onCommand((id, cmd) => runCommand(id, cmd))
   const onUnload = (): void => { for (const id of [...open.keys()]) closeWidget(id) }
   window.addEventListener('beforeunload', onUnload)
-  return () => { clearInterval(scheduleTimer); unsub(); offClosed(); offCmd(); offWall(); if (wallTimer) clearInterval(wallTimer); window.removeEventListener('beforeunload', onUnload) }
+  return () => {
+    clearInterval(scheduleTimer)
+    clearInterval(displayTimer)
+    if (wallTimer) clearInterval(wallTimer)
+    wallGeneration++
+    unsub(); offClosed(); offCmd(); offWall()
+    window.removeEventListener('beforeunload', onUnload)
+  }
 }
 
 /** Current on-screen bounds of a widget (after the user moved it). */

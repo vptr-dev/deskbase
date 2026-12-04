@@ -144,7 +144,11 @@ export function TabStrip({ captionSpace }: { captionSpace: boolean }): JSX.Eleme
             onMouseDown={e => { if (e.button === 1) e.preventDefault() }}
             onClick={() => switchTab(t.id)}
             onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); closeTab(t.id) } }}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') switchTab(t.id) }}
+            onKeyDown={e => {
+              if (e.target !== e.currentTarget) return
+              if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); switchTab(t.id) }
+              if (e.key === 'Delete') { e.preventDefault(); closeTab(t.id) }
+            }}
             onContextMenu={(e) => { e.preventDefault(); setMenu({ id: t.id, x: e.clientX, y: e.clientY }) }}
           >
             <Glyph value={look.icon} size={14} color={look.color} />

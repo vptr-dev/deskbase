@@ -74,11 +74,10 @@ const DOCUMENT_BLOCKS: SlashItem[] = [
   { type: 'code', label: 'Code', icon: 'code', hint: '```' },
   { type: 'divider', label: 'Divider', icon: 'minus', hint: '---' },
   { type: 'table', label: 'Table', icon: 'table', hint: '' },
-  { type:'columns', label:'Layout', icon:'columns', hint:'Columns or tabs', choices:[
-    {type:'tabs',label:'Tabs',icon:'tabs',hint:''},
+  { type:'tabs', label:'Tabs', icon:'tabs', hint:'Group blocks into switchable sections' },
+  { type:'columns', label:'Layout', icon:'columns', hint:'Columns', choices:[
     ...[2,3,4,5,6,8,12].map(cols=>({type:'columns' as const,label:cols+' columns',icon:'columns',hint:'',cols}))
   ] },
-  { type: 'toc', label: 'Table of contents', icon: 'toc', hint: '' },
   { type: 'link', label: 'Link to page', icon: 'pageLink', hint: '' },
   { type:'bookmark', label:'Web content', icon:'bookmark', hint:'Bookmark or embed', choices:[
     {type:'bookmark',label:'Bookmark',icon:'bookmark',hint:''},{type:'embed',label:'Embed',icon:'embed',hint:''}
@@ -222,6 +221,28 @@ function unwrapLayout(layout: Block, blocks: Block[]): Block[] {
   return content
 }
 
+function layoutList(blocks: Block[], id: string): Block[] | undefined {
+  if (blocks.some(block => block.id === id)) return blocks
+  for (const block of blocks) {
+    for (const group of block.cols ?? []) {
+      const found = layoutList(group, id)
+      if (found) return found
+    }
+  }
+}
+
+function mergeColumn(list: Block[], layoutId: string, index: number): void {
+  const at = list.findIndex(block => block.id === layoutId && block.type === 'columns')
+  const layout = list[at]
+  const columns = layout?.cols
+  if (!columns || columns.length < 2 || !columns[index]) return
+  const content = columns.splice(index, 1)[0].filter(hasBlockContent)
+  if (index === 0) columns[0].unshift(...content)
+  else columns[index - 1].push(...content)
+  if (columns.length === 1) list.splice(at, 1, ...unwrapLayout(layout, columns[0].filter(hasBlockContent)))
+  else layout.widths = undefined
+}
+
 function ColorRows({ text, bg, onText, onBg }: { text?: string; bg?: string; onText: (c: string) => void; onBg: (c: string) => void }): JSX.Element {
   const name = (n: string): string => n[0].toUpperCase() + n.slice(1)
   return (
@@ -302,6 +323,8 @@ function moveBlocks(pageId: string, targetId: string | undefined, targetCol: Col
       const at = targetId ? to.findIndex(b => b.id === targetId) + (before ? 0 : 1) : to.length
       to.splice(at, 0, ...chosen)
     }
+    const fromLayout = drag.source && from !== to && !from.some(hasBlockContent) ? layoutList(page.blocks, drag.source.block) : undefined
+    if (fromLayout && drag.source) mergeColumn(fromLayout, drag.source.block, drag.source.index)
     if (!from.length) from.push({ id: uid(), type: 'p', text: '' })
     page.updatedAt = Date.now()
   })
@@ -345,6 +368,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
   const [addressEditor, setAddressEditor] = useState('')
   const [layoutEditor, setLayoutEditor] = useState<{ id: string; ids: string[] } | null>(null)
   const layoutBlock = layoutEditor ? blocks.find(block => block.id === layoutEditor.id) : undefined
+  const layoutAnchor = layoutEditor ? editor.current?.querySelector(`[data-block="${CSS.escape(layoutEditor.id)}"] > .block-gutter .block-handle`) : undefined
   const closeBlockLayout = (): void => {
     const id = layoutEditor?.id
     setLayoutEditor(null)
@@ -847,7 +871,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
       const n = b.cols?.length ?? 0
       items.push({ divider: true, label: '' },
         { label: 'Add a column', icon: 'plus', disabled: n >= 12, onClick: () => setBlock(id, (x) => { x.cols = [...(x.cols ?? []), [{ id: uid(), type: 'p', text: '' }]]; x.widths = undefined }) },
-        { label: 'Merge last column', icon: 'minus', disabled: n <= 2, onClick: () => setBlock(id, (x) => { if (!x.cols || x.cols.length <= 2) return; const last = x.cols.pop()!; x.cols[x.cols.length - 1].push(...last.filter(hasBlockContent)); x.widths = undefined }) },
+        { label: 'Merge last column', icon: 'minus', disabled: n < 2, onClick: () => edit(bs => mergeColumn(bs, id, n - 1)) },
         { label: 'Even widths', icon: 'columns', disabled: !b.widths, onClick: () => setBlock(id, (x) => { x.widths = undefined }) },
         { label: 'Unwrap columns', icon: 'rows', onClick: () => edit(bs => {
           const i = bs.findIndex(x => x.id === id)
@@ -991,10 +1015,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
             if (choice) applyInsert(b.id, choice)
           }} />; break
           case 'widget': content = <EmbeddedWidget block={b} pageId={pageId} locked={locked}
-            select={source => set(x => { x.widgetSource = source })} setLayout={layout => set(x => {
-              if (layout) (x.panelConfig ??= {}).panelLayout = layout
-              else if (x.panelConfig) delete x.panelConfig.panelLayout
-            })} />; break
+            select={source => set(x => { x.widgetSource = source })} patchBlock={set} />; break
           case 'embed': content = <EmbedBlock block={b} locked={locked} set={set} />; break
           case 'equation': content = <EquationBlock block={b} locked={locked} set={set} />; break
           case 'button': content = <ButtonBlock block={b} locked={locked} set={set} addTodos={(lines) => { let after = b.id; for (const t of lines) after = insertAfter(after, { type: 'todo', text: t, indent: b.indent }) }} />; break
@@ -1006,6 +1027,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
           case 'columns':
             content = <ResizableColumns count={b.cols?.length ?? 0} widths={b.widths} locked={locked}
               onResize={widths => set(block => { block.widths = widths }, `column-width:${b.id}`)}
+              onMerge={index => edit(bs => mergeColumn(bs, b.id, index))}
               renderColumn={ci => <BlockEditor pageId={pageId} locked={locked} compatibleOnly={compatibleOnly} col={{ block: b.id, index: ci }} />} />
             break
           default:
@@ -1044,7 +1066,8 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
               if (b.type === 'p' && !b.text) { showInsertContext(e, b.id); return }
               e.preventDefault()
               e.stopPropagation()
-              setHandleMenu({ id: b.id, el: { x: e.clientX, y: e.clientY } })
+              const handle = e.currentTarget.querySelector<HTMLElement>(':scope > .block-gutter .block-handle')
+              setHandleMenu({ id: b.id, el: handle ?? { x: e.clientX, y: e.clientY } })
             }}
             className={`block ${b.fullWidth && !col ? 'block-wide' : ''} block-${b.type} ${headLevel ? 'block-' + headLevel : ''} ${dragOver?.slice(1) === b.id ? blockDropClass[dragOver[0]] : ''} ${selIds.includes(b.id) ? 'selected' : ''} ${b.bg ? 'has-bg' : ''}`}
             style={{ paddingLeft: 28 + (b.indent ?? 0) * 24, color: blockTextColor(b.color), ['--ind' as string]: (b.indent ?? 0) * 24 + 'px', ['--bgc' as string]: bgColor(b.bg) }}
@@ -1056,14 +1079,16 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
               }
               e.preventDefault(); e.stopPropagation()
               e.dataTransfer.dropEffect = 'move'
-              const direction = blockDropAt(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY)
+              const box = e.currentTarget.getBoundingClientRect()
+              const direction = blockDropAt(box, e.altKey ? e.clientX : box.left + box.width / 2, e.clientY)
               setDragOver(blockDropPrefix[direction] + b.id)
             }}
             onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(null) }}
             onDrop={e => {
               if (locked || movingBlocks?.pageId !== pageId) return
               e.preventDefault(); e.stopPropagation()
-              const direction = blockDropAt(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY)
+              const box = e.currentTarget.getBoundingClientRect()
+              const direction = blockDropAt(box, e.altKey ? e.clientX : box.left + box.width / 2, e.clientY)
               moveBlocks(pageId, b.id, col, direction === 'above', direction === 'left' || direction === 'right' ? direction : undefined)
               setDragOver(null)
             }}
@@ -1092,11 +1117,14 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
                   e.stopPropagation()
                   setHandleMenu({ id: b.id, el: e.currentTarget })
                 }} onKeyDown={e => {
-                  if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+                  if (e.key === 'Delete' && !e.defaultPrevented) {
+                    e.preventDefault()
+                    deleteBlocks(pageId, targetsOf(b.id), col)
+                  } else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
                     e.preventDefault()
                     setHandleMenu({ id: b.id, el: e.currentTarget })
                   }
-                }} title="Select block. Right-click for options. Drag to move." aria-label="Select block" aria-pressed={selIds.includes(b.id)}>
+                }} title="Select block. Right-click for options. Hold Alt while dragging to create columns." aria-label="Select block" aria-pressed={selIds.includes(b.id)}>
                   <Icon name="grip" size={15} stroke={2.4} />
                 </button>
               </div>
@@ -1133,7 +1161,8 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
           </div>
         </Popover>
       )}
-      {!locked && layoutEditor && layoutBlock && <Modal title="Block layout" width={360} onClose={closeBlockLayout}>
+      {!locked && layoutEditor && layoutBlock && layoutAnchor && <Popover anchor={layoutAnchor} side="right" width={330} className="block-actions-popover" onClose={closeBlockLayout}>
+        <div className="pad strong">Block layout</div>
         <div className="modal-body">
           <BlockLayoutFields block={layoutBlock} narrowOnAlign={b => !TEXT_TYPES.has(b.type) && b.type !== 'button' && b.type !== 'equation'}
             set={(recipe, key) => edit(list => {
@@ -1141,7 +1170,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
             }, key)} />
         </div>
         <div className="modal-foot block-layout-footer"><Button small onClick={closeBlockLayout}>Done</Button></div>
-      </Modal>}
+      </Popover>}
       {!locked && addressEditor && (() => {
         const block = blocks.find(b => b.id === addressEditor)
         if (!block) return null
@@ -1162,7 +1191,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
       })()}
       {fmt && !locked && !slash && !mention && (
         createPortal(
-        <div className="fmt-bar" style={{ top: Math.max(8, fmt.top - 42), left: Math.max(8, fmt.left) }} onMouseDown={(e) => e.preventDefault()}>
+        <div className="fmt-bar" style={{ top: Math.max(8, Math.min(fmt.top - 42, window.innerHeight - 46)), left: Math.max(8, Math.min(fmt.left, window.innerWidth - 300)) }} onMouseDown={(e) => e.preventDefault()}>
           <button title="Bold (Ctrl B)" onClick={() => wrapSel(fmt.id, '**', '**')}><Icon name="bold" size={14} /></button>
           <button title="Italic (Ctrl I)" onClick={() => wrapSel(fmt.id, '*', '*')}><Icon name="italic" size={14} /></button>
           <button title="Strike-through (Ctrl Shift X)" onClick={() => wrapSel(fmt.id, '~~', '~~')}><s className="fmt-s">S</s></button>
@@ -1181,7 +1210,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
         </Popover>
       )}
       {handleMenu && (
-        <Popover anchor={handleMenu.el} onClose={() => setHandleMenu(null)} width={230}>
+        <Popover anchor={handleMenu.el} onClose={() => setHandleMenu(null)} side="right" className="block-actions-popover" width={244}>
           <div className="block-action-search">
             <Icon name="search" size={14} />
             <input className="input-bare grow" autoFocus placeholder={showSkills ? 'Search skills' : 'Search actions'} aria-label={showSkills ? 'Search skills' : 'Search block actions'} value={blockActionSearch} onChange={e => setBlockActionSearch(e.target.value)}

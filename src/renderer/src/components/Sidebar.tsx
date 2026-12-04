@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { act, createSidebarPage, duplicatePage, movePage, openPage, openView, openSettings, renamePageTitle, setOverlay, setSettings, toast, trashPage, updatePage, useApp, useData } from '../store'
 import { newTab, openFromClick } from '../lib/tabs'
 import { typeInfo } from '../lib/defaults'
@@ -8,7 +8,8 @@ import { NewWorkspace } from './NewWorkspace'
 import { api, type UpdateStatus } from '../lib/api'
 import { exportPageMarkdown } from '../lib/exporters'
 import { Glyph, Icon } from './Icon'
-import { Button, IconPickerButton, Menu, MenuButton, Modal, Popover, type MenuItem } from './ui'
+import { Button, IconPickerButton, Menu, Modal, Popover, type MenuItem } from './ui'
+import { sidebarHeadingTaken } from '../lib/sidebarSections'
 import { uid } from '../lib/util'
 import { AppMenu } from './AppMenu'
 import { pagePath } from './MovePage'
@@ -75,20 +76,21 @@ function PageRow({ id, depth, pinned = false }: { id: string; depth: number; pin
     { label: 'Add subpage from picker', disabled: !!page.locked, icon: 'layout', onClick: () => setOverlay('newPage', { parentId: id }) },
     { label: 'Add folder', disabled: !!page.locked, icon: 'folder', onClick: () => setOverlay('newPage', { parentId: id, folder: true }) },
     { label: 'Rename', disabled: !!page.locked, icon: 'edit', onClick: () => setRenaming(true), hint: 'F2' },
+    { label: 'Table of contents', icon: 'toc', checked: !!page.view?.outline, onClick: () => updatePage(id, p => { (p.view ??= {}).outline = !p.view?.outline }) },
     { label: page.favorite ? 'Unpin page' : 'Pin page', icon: 'star', onClick: () => updatePage(id, (p) => { p.favorite = !p.favorite }) },
     { label: 'Duplicate', icon: 'copy', onClick: () => duplicatePage(id) },
     { label: 'Export as Markdown', icon: 'download', onClick: () => exportPageMarkdown(id) },
     { label: 'Move to…', disabled: !!page.locked, icon: 'folder', onClick: () => setOverlay('movePage', { pageId: id }) },
     { label: 'Move to top level', icon: 'left', onClick: () => movePage(id, null, useApp.getState().data.rootOrder.length, null), disabled: !!page.locked || !page.parentId },
     { divider: true, label: '' },
-    { label: 'Move to trash', disabled: !!page.locked, icon: 'trash', danger: true, onClick: () => trashPage(id) }
+    { label: 'Move to trash', disabled: !!page.locked, icon: 'trash', hint: 'Delete', danger: true, onClick: () => trashPage(id) }
   ]
 
   return (
     <>
       <div
         className={`tree-row ${menu ? 'menu-open' : ''} ${pinned ? 'fav' : ''} ${current === id ? 'active' : ''} ${drop ? 'drop-' + drop : ''}`}
-        style={{ paddingLeft: 8 + depth * 14 }}
+        style={{ paddingLeft: 8 + Math.min(depth, 6) * 12 }}
         draggable={!renaming && !pinned && !page.locked}
         onDragStart={(e) => { dragId = id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id) }}
         onDragEnd={() => { dragId = null; setDrop(null) }}
@@ -114,6 +116,9 @@ function PageRow({ id, depth, pinned = false }: { id: string; depth: number; pin
           } else if (e.key === 'F2' && !page.locked) {
             e.preventDefault()
             setRenaming(true)
+          } else if (e.key === 'Delete' && !page.locked) {
+            e.preventDefault()
+            trashPage(id)
           } else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
             e.preventDefault()
             showMenu(true)
@@ -159,11 +164,10 @@ function PageRow({ id, depth, pinned = false }: { id: string; depth: number; pin
             }}
           />
         ) : (
-          <span className={`tree-title ${page.title ? '' : 'muted'}`}>{title}</span>
+          <span className={`tree-title ${page.title ? '' : 'muted'}`} title={title}>{title}</span>
         )}
         <span className="tree-actions">
           <button disabled={page.locked} title="Add blank subpage" onClick={(e) => { e.stopPropagation(); createSidebarPage(id) }}><Icon name="plus" size={14} stroke={2} /></button>
-          <button title="Page options" onClick={(e) => { e.stopPropagation(); showMenu(e.detail === 0) }} aria-expanded={!!menu}><Icon name="more" size={14} stroke={2} /></button>
         </span>
       </div>
       {menu && <Popover anchor={menu} className="sidebar-popover sidebar-context-menu"
@@ -229,7 +233,7 @@ function UpdatePill(): JSX.Element | null {
   return null
 }
 
-export function Sidebar({ pageActions }: { pageActions?: ReactNode }): JSX.Element {
+export function Sidebar(): JSX.Element {
   const rootIds = useData((d) => d.rootOrder.filter((id) => d.pages[id] && !d.pages[id].deletedAt && !d.pages[id].inlineTool && !d.pages[id].view?.desktopPanelSources).join(','))
   const favIds = useData((d) => Object.values(d.pages).filter((p) => p.favorite && !p.deletedAt && !p.inlineTool && !p.view?.desktopPanelSources).map((p) => p.id).join(','))
   const width = useData((d) => d.settings.sidebarWidth)
@@ -240,6 +244,7 @@ export function Sidebar({ pageActions }: { pageActions?: ReactNode }): JSX.Eleme
   const favs = favIds ? favIds.split(',') : []
   const [filter, setFilter] = useState<string | null>(null)
   const [sectionEditor, setSectionEditor] = useState<{ id?: string | null; title: string } | null>(null)
+  const [sidebarMenu, setSidebarMenu] = useState<{ x: number; y: number } | null>(null)
   const fq = (filter ?? '').trim().toLowerCase()
   const data = useData((d) => d)
   const sections = data.settings.sidebarSections ?? []
@@ -256,6 +261,7 @@ export function Sidebar({ pageActions }: { pageActions?: ReactNode }): JSX.Eleme
   const rootSection = { id: null, title: pagesTitle, collapsed: data.settings.sidebarPages?.collapsed }
   const headings = [rootSection, ...sections]
   const rootHidden = data.settings.sidebarPages?.hidden
+  const sectionNameTaken = !!sectionEditor && sidebarHeadingTaken(data.settings, sectionEditor.title, sectionEditor.id)
   const sharedActions = (id: string | null): MenuItem[] => [
     { label: 'Add from page picker', icon: 'layout', onClick: () => setOverlay('newPage', { parentId: null, sectionId: id }) },
     { label: 'New folder', icon: 'folder', onClick: () => setOverlay('newPage', { parentId: null, sectionId: id, folder: true }) },
@@ -265,7 +271,7 @@ export function Sidebar({ pageActions }: { pageActions?: ReactNode }): JSX.Eleme
   ]
   const saveSection = (): void => {
     const title = sectionEditor?.title.trim()
-    if (!title) return
+    if (!title || sectionNameTaken) return
     act(({ settings }) => {
       const saved = settings.sidebarSections ??= []
       if (sectionEditor?.id === null) settings.look.pagesSubtitle = title
@@ -371,7 +377,13 @@ export function Sidebar({ pageActions }: { pageActions?: ReactNode }): JSX.Eleme
     <>
     {collapsed && <button type="button" className="sidebar-edge" aria-label="Show sidebar temporarily"
       onFocus={() => setPeeking(true)} onClick={() => setPeeking(true)} />}
-    <aside id="workspace-sidebar" className={'sidebar' + (collapsed ? ' floating' : '') + (!visible ? ' collapsed' : '')} aria-hidden={!visible} ref={node => { if (node) node.inert = !visible }}>
+    <aside id="workspace-sidebar" className={'sidebar' + (collapsed ? ' floating' : '') + (!visible ? ' collapsed' : '')}
+      aria-hidden={!visible} ref={node => { if (node) node.inert = !visible }}
+      onContextMenu={e => {
+        if (e.defaultPrevented || (e.target as Element).closest('input, textarea, button, [role=treeitem]')) return
+        e.preventDefault()
+        setSidebarMenu({ x: e.clientX, y: e.clientY })
+      }}>
       <div className="sidebar-top drag">
         {!collapsed && <AppMenu />}
         <SpaceSwitcher />
@@ -391,7 +403,12 @@ export function Sidebar({ pageActions }: { pageActions?: ReactNode }): JSX.Eleme
         </div>
       </nav>
 
-      <div className="sidebar-scroll" role="tree">
+      <div className="sidebar-scroll" role="tree" tabIndex={0} aria-label="Pages" onKeyDown={e => {
+        if (e.target !== e.currentTarget || !(e.key === 'ContextMenu' || e.shiftKey && e.key === 'F10')) return
+        e.preventDefault()
+        const row = e.currentTarget.getBoundingClientRect()
+        setSidebarMenu({ x: row.left + 12, y: row.top + 12 })
+      }}>
         {favs.length > 0 && (
           <>
             <div className="sidebar-section drag">Pinned</div>
@@ -408,7 +425,12 @@ export function Sidebar({ pageActions }: { pageActions?: ReactNode }): JSX.Eleme
         )}
         {fq ? (
           matches.length ? matches.map((p) => (
-            <button key={p.id} className={`tree-row ${current === p.id ? 'active' : ''}`} style={{ paddingLeft: 8 }} onClick={() => openPage(p.id)} title={pagePath(data, p.id)}>
+            <button key={p.id} className={`tree-row ${current === p.id ? 'active' : ''}`} style={{ paddingLeft: 8 }} onClick={() => openPage(p.id)}
+              title={pagePath(data, p.id)} onKeyDown={event => {
+                if (event.key !== 'Delete' || p.locked) return
+                event.preventDefault()
+                trashPage(p.id)
+              }}>
               <span className="tree-chevron invisible" />
               <span className="tree-icon"><Glyph value={p.icon || typeInfo(p.type).icon} size={15} color={p.iconColor || undefined} /></span>
               <span className="tree-title">{p.title || 'Untitled'}</span>
@@ -431,7 +453,7 @@ export function Sidebar({ pageActions }: { pageActions?: ReactNode }): JSX.Eleme
         </>}
 
         <RootDrop />
-        <div className="sidebar-fill drag" />
+        <div className="sidebar-fill no-drag" />
       </div>
 
       <div className="sidebar-bottom">
@@ -442,9 +464,6 @@ export function Sidebar({ pageActions }: { pageActions?: ReactNode }): JSX.Eleme
           <button className={'icon-btn' + (current === '@trash' ? ' active' : '')} title="Trash" aria-label="Trash" aria-current={current === '@trash' ? 'page' : undefined} onClick={() => openView('@trash')}><Icon name="trash" size={15} /></button>
           <button className={'icon-btn' + (current === '@appearance' ? ' active' : '')} title="Appearance" aria-label="Appearance" onClick={() => openView('@appearance')}><Icon name="palette" size={15} /></button>
           <button className={'icon-btn' + (current === '@settings' ? ' active' : '')} title="Settings" aria-label="Settings" aria-current={current === '@settings' ? 'page' : undefined} onClick={() => openSettings()}><Icon name="settings" size={15} /></button>
-          {rootHidden && <MenuButton title="Page options" icon="more" popoverClass="sidebar-popover"
-            items={[{ label: 'New blank page', icon: 'plus', onClick: () => createSidebarPage(null) }, ...sharedActions(null)]} />}
-          {pageActions && <div className="sidebar-page-actions">{pageActions}</div>}
         </div>
       </div>
       {!collapsed && <div className="sidebar-resizer no-drag" data-resizing={resizing || undefined}
@@ -456,7 +475,8 @@ export function Sidebar({ pageActions }: { pageActions?: ReactNode }): JSX.Eleme
           event.preventDefault()
           event.currentTarget.focus({ preventScroll: true })
           event.currentTarget.setPointerCapture(event.pointerId)
-          drag.current = { x: event.clientX, width, next: width }
+          const actual = event.currentTarget.parentElement?.getBoundingClientRect().width ?? width
+          drag.current = { x: event.clientX, width: actual, next: actual }
           setResizing(true)
         }}
         onPointerMove={event => {
@@ -477,13 +497,17 @@ export function Sidebar({ pageActions }: { pageActions?: ReactNode }): JSX.Eleme
         }}
         onDoubleClick={() => saveWidth(248)} />}
     </aside>
+    {sidebarMenu && <Popover anchor={sidebarMenu} side="right" className="sidebar-popover sidebar-context-menu" onClose={() => setSidebarMenu(null)}>
+      <Menu autoFocus items={[{ label: 'New blank page', icon: 'plus', onClick: () => createSidebarPage(null) }, ...sharedActions(null)]} onClose={() => setSidebarMenu(null)} />
+    </Popover>}
     {sectionEditor && <Modal title={sectionEditor.id !== undefined ? 'Rename section' : 'Add section'} width={380} onClose={() => setSectionEditor(null)}>
       <form onSubmit={event => { event.preventDefault(); saveSection() }}>
         <div className="modal-body form"><label htmlFor="sidebar-section-name">Section name</label>
           <input autoFocus id="sidebar-section-name" className="input" maxLength={sectionEditor.id === null ? 60 : 80} value={sectionEditor.title}
             onChange={event => setSectionEditor({ ...sectionEditor, title: event.target.value })} />
+          {sectionNameTaken && <span role="status">A section with that name already exists.</span>}
         </div>
-        <div className="modal-foot"><Button type="submit" kind="primary" disabled={!sectionEditor.title.trim()}>
+        <div className="modal-foot"><Button type="submit" kind="primary" disabled={!sectionEditor.title.trim() || sectionNameTaken}>
           {sectionEditor.id !== undefined ? 'Save' : 'Add section'}
         </Button></div>
       </form>

@@ -1,11 +1,12 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { MIN_COLUMN_WIDTH, resizeColumns } from '../lib/columnLayout'
+import { Icon } from './Icon'
 
 interface ResizeSession { divider: number; pointer: number; x: number; widths: number[]; next: number[] }
 
-export function ResizableColumns({ widths, count, locked, onResize, renderColumn }: {
+export function ResizableColumns({ widths, count, locked, onResize, onMerge, renderColumn }: {
   widths?: number[]; count: number; locked?: boolean
-  onResize: (widths: number[]) => void; renderColumn: (index: number) => ReactNode
+  onResize: (widths: number[]) => void; onMerge: (index: number) => void; renderColumn: (index: number) => ReactNode
 }): JSX.Element {
   const grid = useRef<HTMLDivElement>(null)
   const active = useRef<ResizeSession | null>(null)
@@ -22,6 +23,11 @@ export function ResizableColumns({ widths, count, locked, onResize, renderColumn
   }
   return <div className="cols" ref={grid} style={{ gridTemplateColumns: columns.map(width => `minmax(${MIN_COLUMN_WIDTH}px, ${width}fr)`).join(' ') }}>
     {columns.map((width, index) => <div key={index} className="col">
+      {!locked && count > 1 && <button type="button" className="column-merge icon-btn"
+        aria-label={`Merge column ${index + 1}`} title="Merge column and keep its blocks"
+        onClick={() => onMerge(index)} onKeyDown={e => {
+          if (e.key === 'Delete') { e.preventDefault(); e.stopPropagation(); onMerge(index) }
+        }}><Icon name="x" size={13} /></button>}
       {renderColumn(index)}
       {!locked && index < count - 1 && <button type="button" className="column-divider" role="separator" tabIndex={0}
         aria-label={`Resize columns ${index + 1} and ${index + 2}`} aria-orientation="vertical" aria-valuemin={0} aria-valuemax={100}

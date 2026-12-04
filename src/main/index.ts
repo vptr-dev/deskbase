@@ -21,7 +21,7 @@ import { readBrightness, setBrightness, stopBrightness } from './brightness'
 import { openSystemSetting, readOrSetAudio, readWifi } from './system-controls'
 import { backdrop } from './wallpaper'
 import { listVersions, saveVersion } from './history'
-import { attachDesktopHost, closeAllWidgets, deskBounds, deskClose, deskDrag, deskDragEnd, deskEdit, deskFocus, deskGrid, deskMenu, deskPrepare, deskShow, deskUpdate, listDisplays, type DeskSpec } from './desktop'
+import { attachDesktopHost, closeAllWidgets, deskBounds, deskClose, deskDrag, deskDragEnd, deskEdit, deskFocus, deskGrid, deskMenu, deskPrepare, deskReassign, deskShow, deskUpdate, listDisplays, type DeskSpec } from './desktop'
 import type { DesktopGrid } from '../shared/desktop-grid'
 
 type Material = 'mica' | 'acrylic' | 'none'
@@ -405,7 +405,8 @@ function registerIpc(): void {
     activeSpace = current ?? activeSpace
     if (readPrefs().desktop !== on) { writePrefs({ desktop: on }); await applyTray() } else if (changed) await applyTray()
   })
-  ipcMain.handle('desk:prepare', (_e, spec: DeskSpec) => deskPrepare(spec))
+  ipcMain.handle('desk:prepare', (_e, spec: DeskSpec, windowKey: string) => deskPrepare(spec, windowKey))
+  ipcMain.handle('desk:reassign', (_e, previous: string, spec: DeskSpec) => deskReassign(previous, spec))
   ipcMain.handle('desk:show', (_e, id: string) => deskShow(id))
   ipcMain.handle('desk:update', (_e, spec: DeskSpec) => deskUpdate(spec))
   ipcMain.handle('desk:close', (_e, id: string) => deskClose(id))

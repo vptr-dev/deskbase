@@ -1,6 +1,6 @@
 import { placePageInSidebar } from './lib/sidebarSections'
 import { confirmAction } from './lib/confirmation'
-import { availablePageTitle, sourceNameTaken, titledSource } from './lib/pageNames'
+import { availablePageTitle, pageTitleTaken, sourceNameTaken, titledSource } from './lib/pageNames'
 import { renameLinks } from './lib/links'
 import { creativeProject } from './lib/creativeProjects'
 import { nextTaskDate, normalizeRepeat, shiftTaskReminder, validDay } from './lib/recurrence'
@@ -311,8 +311,9 @@ function insertPage(page: Page, index?: number, source?: Page, navigate = true, 
   act((d) => {
     if (source) {
       const matchingTitle = source.title === page.title
-      source.title = availablePageTitle(d.pages, source)
+      source.title = availablePageTitle(d.pages, matchingTitle ? { ...source, inlineTool: false } : source)
       if (matchingTitle) page.title = source.title
+      else page.title = availablePageTitle(d.pages, page)
     } else page.title = availablePageTitle(d.pages, page)
     placePageInSidebar(d.settings, page, sectionId)
     d.pages[page.id] = page
@@ -340,7 +341,7 @@ export function renamePageTitle(id: string, text: string): boolean {
   const page = d.pages[id]
   if (!page || page.locked || page.deletedAt) return false
   const source = titledSource(d.pages, page)
-  const title = source ? text.trim() : text
+  const title = text.trim()
   if (title === page.title) return true
   if (source && (!title || sourceNameTaken(d.pages, source.type, title, source.id))) {
     toast(title ? 'That source name is already in use.' : 'Enter a name for this source.', { kind: 'error' })
@@ -348,6 +349,11 @@ export function renamePageTitle(id: string, text: string): boolean {
   }
   const parent = page.parentId ? d.pages[page.parentId] : undefined
   const ownedByParent = parent && !parent.locked && titledSource(d.pages, parent)?.id === id
+  const visiblePage = ownedByParent ? parent : page
+  if (visiblePage && !visiblePage.inlineTool && pageTitleTaken(d.pages, visiblePage, title, source?.id)) {
+    toast('A page with that name already exists.', { kind: 'error' })
+    return false
+  }
   act(draft => {
     const changed = [id, ...(source && source.id !== id ? [source.id] : []), ...(ownedByParent ? [parent.id] : [])]
     for (const pageId of changed) {
@@ -355,7 +361,7 @@ export function renamePageTitle(id: string, text: string): boolean {
       draft.pages[pageId].updatedAt = Date.now()
     }
   }, { key: 'title:' + id })
-  renameLinks(page.title, title)
+  renameLinks(page.title || 'Untitled', title || 'Untitled')
   return true
 }
 
@@ -467,10 +473,8 @@ export function duplicatePage(id: string): void {
       const o = snapshot.pages[pid]
       const nid = uid()
       const copy: Page = { ...structuredClone(o), id: nid, parentId: parent, children: [], createdAt: Date.now(), updatedAt: Date.now(), favorite: false }
-      if (copy.type !== 'doc') {
-        if (pid === id) copy.title = (o.title || 'Untitled') + ' (copy)'
-        copy.title = availablePageTitle(d.pages, copy)
-      }
+      if (pid === id) copy.title = (o.title || 'Untitled') + ' (copy)'
+      copy.title = availablePageTitle(d.pages, copy)
       copies.set(pid, nid)
       const renew = (blocks: Page['blocks']): void => {
         for (const b of blocks) { b.id = uid(); b.cols?.forEach(renew) }
@@ -505,7 +509,10 @@ export function duplicatePage(id: string): void {
     if (src.type === 'doc') {
       const oldSource = titledSource(snapshot.pages, src)
       const newSource = oldSource && copies.get(oldSource.id)
-      d.pages[newId].title = newSource ? d.pages[newSource].title : (src.title || 'Untitled') + ' (copy)'
+      if (newSource) {
+        const title = availablePageTitle(d.pages, { ...d.pages[newId], title: d.pages[newSource].title })
+        d.pages[newId].title = d.pages[newSource].title = title
+      }
     }
     const list = src.parentId ? d.pages[src.parentId].children : d.rootOrder
     list.splice(list.indexOf(id) + 1, 0, newId)

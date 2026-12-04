@@ -253,7 +253,7 @@ function testWorkspaces({ migrate, normalize, addSpace, switchAppWorkspace, swit
       { ...panel, id: 'pinned', config: { pinnedEverywhere: true } }
     ] } }
   const { data: migrated } = migrate(prior)
-  assert.equal(migrated.schema, 59)
+  assert.equal(migrated.schema, 61)
   assert.equal(migrated.desktop.workspaces[0].lastDesktop, 'second')
   const original = normalize(migrated)
   useApp.setState({ data: original })

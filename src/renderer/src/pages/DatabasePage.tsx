@@ -355,7 +355,14 @@ function TableView({ dbId, db, view, rows, viewing }: { dbId: string; db: DbSche
             </div> : <PropHeader key={prop.id} dbId={dbId} view={view} prop={prop} />)}
         </div>
         {rows.map((r) => (
-          <div key={r.id} className={`db-tr ${live.includes(r.id) ? 'selected' : ''}`} onContextMenu={e => context(e, r)} onKeyDown={e => {
+          <div key={r.id} tabIndex={0} className={`db-tr ${live.includes(r.id) ? 'selected' : ''}`} onContextMenu={e => context(e, r)} onKeyDown={e => {
+            if (!viewing && e.key === 'Delete' && (e.target === e.currentTarget || (e.target as Element).matches('.db-row-check'))) {
+              e.preventDefault()
+              e.stopPropagation()
+              deleteRows(live.includes(r.id) ? live : [r.id])
+              setSel([])
+              return
+            }
             if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return
             e.preventDefault(); e.stopPropagation()
             openMenu(e.target as HTMLElement, r)

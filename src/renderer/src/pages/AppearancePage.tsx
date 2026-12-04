@@ -1,4 +1,5 @@
 import { AccentPicker } from '../components/AccentPicker'
+import { sidebarHeadingTaken } from '../lib/sidebarSections'
 import { confirmAction } from '../lib/confirmation'
 import { type ReactNode, useEffect, useState } from 'react'
 import { create } from 'zustand'
@@ -172,6 +173,7 @@ export function AppearancePage(): JSX.Element {
   const set = setAppearance
   const panelStyle=useData(d=>d.desktop.style)
   const [includePanels,setIncludePanels]=useState(true)
+  const [subtitleDraft, setSubtitleDraft] = useState<string | null>(null)
   const [themeName,setThemeName]=useState('')
   const [selectedTheme, selectTheme] = useState<string | undefined>(s.activeTheme)
   const named = s.savedThemes ?? []
@@ -461,7 +463,15 @@ export function AppearancePage(): JSX.Element {
             <PreferenceGroup label="Sidebar colors and labels">
             <Row label="Sidebar icons"><OptionalColor label="Sidebar icon color" value={l.sidebarIconColor} onChange={sidebarIconColor => setLook({ sidebarIconColor }, 'sidebar-icons')} /></Row>
             <Row label="Pages subtitle"><input className="input input-sm" aria-label="Pages subtitle" maxLength={60}
-              value={l.pagesSubtitle ?? ''} placeholder="Pages" onChange={e => setLook({ pagesSubtitle: e.target.value || undefined }, 'pages-subtitle')} /></Row>
+              value={subtitleDraft ?? l.pagesSubtitle ?? ''} placeholder="Pages" onChange={e => setSubtitleDraft(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }}
+              onBlur={e => {
+                if (subtitleDraft === null) return
+                const title = e.currentTarget.value.trim()
+                if (sidebarHeadingTaken(s, title || 'Pages', null)) toast('A section with that name already exists.', { kind: 'error' })
+                else setLook({ pagesSubtitle: title || undefined }, 'pages-subtitle')
+                setSubtitleDraft(null)
+              }} /></Row>
             <Row label="Sidebar subtitles" sub="Pages and Pinned"><OptionalColor label="Sidebar subtitle color" value={l.sidebarSubtitleColor} onChange={sidebarSubtitleColor => setLook({ sidebarSubtitleColor }, 'sidebar-subtitles')} /></Row>
             <Row label="Soft edges" sub="Softens the edges of letters"><Slider value={l.textSoft} min={0} max={100} unit="%" onChange={(v) => setLook({ textSoft: v }, 'tsoft')} /></Row>
             </PreferenceGroup>

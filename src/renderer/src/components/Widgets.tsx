@@ -25,9 +25,9 @@ import { formatValue, valueNow, valueSeries } from '../lib/values'
 import { habitDayTarget, habitDoneOn, habitDueToday } from '../lib/habits'
 import { DAYS_SHORT, addDays, dayKey, diffDays, friendlyDay, longDate, parseDay, today, weekStartOf } from '../lib/util'
 import { countRows, datedRows, rowsOf, setRowDone, type DatedRow } from '../lib/db'
-import { BarChart, Button, Checkbox, Progress, Ring, Sparkline, useDoc } from './ui'
+import { BarChart, Button, Checkbox, Progress, Ring, SourceSelect, Sparkline, useDoc } from './ui'
 import { cycleSpace, setDeskEditing, switchSpace, useDesk } from '../lib/desktop'
-import { desktopSpaces } from '../lib/workspaces'
+import { desktopSpaces, panelInWorkspace } from '../lib/workspaces'
 import { Glyph, Icon } from './Icon'
 import { TaskSnooze } from "./TaskTiming"
 import { TaskRepeatEditor } from './TaskRepeatEditor'
@@ -189,18 +189,20 @@ function ValueWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const step = Number(cfg.step) || 1
   return (
     <div className="w-value">
-      <div className="w-value-top">
+      {cfg.valueName !== false && <div className="w-value-top">
         <span className="w-value-icon" style={{ background: v.color }}><Glyph value={v.icon} fallback="gem" size={13} /></span>
         <span className="w-label ellipsis">{v.name}</span>
-      </div>
+      </div>}
       <div className="w-value-num glass-text">{formatValue(v, n, false)}<span className="w-unit">{v.unit}</span></div>
-      {v.goal ? <Progress value={n / v.goal} color={v.color} height={4} /> : null}
-      <div className="w-value-foot">
+      {v.goal && cfg.valueGoal !== false ? <Progress value={n / v.goal} color={v.color} height={4} /> : null}
+      {(cfg.showChart !== false || cfg.valueControls !== false) && <div className="w-value-foot">
         {cfg.showChart !== false && <Sparkline values={valueSeries(v, 14, v.reset === 'never').map((x) => x.value)} width={110} height={30} color={v.color} />}
-        <span className="spacer" />
-        <button data-widget-action={'Subtract ' + step} className="w-step" onClick={() => adjustValue(v.id, -step)}><Icon name="minus" size={13} /></button>
-        <button data-widget-action={'Add ' + step} className="w-step primary" onClick={() => adjustValue(v.id, step)}><Icon name="plus" size={13} /></button>
-      </div>
+        {cfg.valueControls !== false && <>
+          <span className="spacer" />
+          <button data-widget-action={'Subtract ' + step} className="w-step" onClick={() => adjustValue(v.id, -step)}><Icon name="minus" size={13} /></button>
+          <button data-widget-action={'Add ' + step} className="w-step primary" onClick={() => adjustValue(v.id, step)}><Icon name="plus" size={13} /></button>
+        </>}
+      </div>}
     </div>
   )
 }
@@ -212,7 +214,7 @@ function ChartWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const total = data.reduce((a, x) => a + x.value, 0)
   return (
     <div className="w-chart">
-      <div className="w-chart-total glass-text">{cfg.source === 'value' && cfg.cumulative ? data[data.length - 1]?.value ?? 0 : Math.round(total * 100) / 100}</div>
+      {cfg.chartTotal !== false && <div className="w-chart-total glass-text">{cfg.source === 'value' && cfg.cumulative ? data[data.length - 1]?.value ?? 0 : Math.round(total * 100) / 100}</div>}
       <div className="w-chart-body">
         {cfg.kind === 'line'
           ? <Sparkline values={data.map((x) => x.value)} width={600} height={140} color={color ?? 'var(--accent)'} />
@@ -242,13 +244,14 @@ function ProgressWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
     sub = v.goal ? `${formatValue(v, n)} / ${formatValue(v, v.goal)}` : 'No goal set'
     color = v.color
   } else return <Missing text="Choose what to track in the panel settings." />
-  return (
-    <div className="w-progress">
-      <Ring value={pct} size={86} stroke={8} color={color}><span className="strong glass-text">{Math.round(pct * 100)}%</span></Ring>
-      <div className="w-label ellipsis">{label}</div>
-      <div className="muted small ellipsis">{sub}</div>
-    </div>
-  )
+  const percent = <span className="strong glass-text">{Math.round(pct * 100)}%</span>
+  return <div className="w-progress" data-progress-view={cfg.progressView ?? 'ring'}>
+    {cfg.progressView === 'bar' ? <div className="w-progress-bar">{percent}<Progress value={pct} color={color} /></div>
+      : cfg.progressView === 'number' ? <div className="w-stat-num">{percent}</div>
+        : <Ring value={pct} size={86} stroke={8} color={color}>{percent}</Ring>}
+    {cfg.progressLabel !== false && <div className="w-label ellipsis">{label}</div>}
+    {cfg.progressDetails !== false && <div className="muted small ellipsis">{sub}</div>}
+  </div>
 }
 
 function StatWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
@@ -256,9 +259,9 @@ function StatWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const s = STATS.find((x) => x.id === cfg.stat) ?? STATS[0]
   const n = s.get(d, cfg)
   return (
-    <div className="w-stat">
+    <div className="w-stat" data-label-position={cfg.statLabelPosition}>
       <div className="w-stat-num glass-text">{s.fmt ? s.fmt(n) : n.toLocaleString()}</div>
-      <div className="w-label">{cfg.label || (s.id === 'rows' && d.pages[cfg.dbId] ? d.pages[cfg.dbId].title : s.label)}</div>
+      {cfg.statLabelPosition !== 'hidden' && <div className="w-label">{cfg.label || (s.id === 'rows' && d.pages[cfg.dbId] ? d.pages[cfg.dbId].title : s.label)}</div>}
     </div>
   )
 }
@@ -277,11 +280,12 @@ function TasksWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const [snoozeId, setSnoozeId] = useState<string | null>(null)
   const [repeatId, setRepeatId] = useState<string | null>(null)
   const t = today()
+  const order = ['due','priority','created','title'].includes(cfg.taskSort) ? cfg.taskSort : undefined
   const list = useMemo(() => {
     const all = Object.values(tasks).filter((x) => !x.archived && pages[x.pageId] && !pages[x.pageId].deletedAt && (!listId || x.pageId === listId))
     if (saved) {
       const items = filterTasks(all, saved.filter ?? 'all', saved.query ?? '', saved.tag ?? null)
-      return sortTasks(items.filter(t => t.done ? saved.filter === 'done' || !(saved.hideDone ?? !showCompleted) : true), saved.sort ?? 'manual')
+      return sortTasks(items.filter(t => t.done ? saved.filter === 'done' || !(saved.hideDone ?? !showCompleted) : true), order ?? saved.sort ?? 'manual')
     }
     const f = cfg.filter ?? 'today'
     const pick = f === 'overdue' ? all.filter((x) => !x.done && x.due && x.due < t)
@@ -289,8 +293,8 @@ function TasksWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
       : f === 'recurring' ? filterTasks(all, 'recurring', '', null)
       : f === 'all' ? all.filter((x) => !x.done)
       : all.filter((x) => (!x.done && x.due && x.due <= t) || (x.done && x.doneAt && dayKey(new Date(x.doneAt)) === t))
-    return pick.sort((a, b) => Number(a.done) - Number(b.done) || (a.due ?? '9').localeCompare(b.due ?? '9') || b.priority - a.priority)
-  }, [tasks, pages, cfg.filter, listId, saved, showCompleted, t])
+    return order ? sortTasks(pick, order) : pick.sort((a, b) => Number(a.done) - Number(b.done) || (a.due ?? '9').localeCompare(b.due ?? '9') || b.priority - a.priority)
+  }, [tasks, pages, cfg.filter, listId, saved, showCompleted, t, order])
   // Rows of databases with a date and a checkbox or status count as tasks too.
   const rows = useMemo(() => {
     if (cfg.databaseTasks === false || listId || cfg.filter === 'recurring' || saved?.filter === 'recurring') return []
@@ -303,7 +307,8 @@ function TasksWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const listPage = listId || Object.values(pages).find((p) => !p.deletedAt && p.type === 'tasks')?.id
   if (missingSource) return <Missing text="Task planner unavailable." />
   return (
-    <div className="w-tasks" data-quick-add={cfg.quickAddPosition} data-hide-fields={(saved?.hiddenFields ?? []).join(' ')}>
+    <div className="w-tasks" data-quick-add={cfg.quickAddPosition}
+      data-hide-fields={[...(saved?.hiddenFields ?? []), ...(Array.isArray(cfg.taskHiddenFields) ? cfg.taskHiddenFields : [])].join(' ')}>
       {cfg.quickAdd !== false && <QuickAdd schedulePicker submitButton pageId={listPage ?? ''} resolvePage={() => ensureTaskPlanner(listPage)}
         defaults={taskQuickAddDefaults(saved?.filter ?? cfg.filter ?? 'today', saved?.tag)} placeholder="Add a task" />}
       <div className="w-scroll">
@@ -580,7 +585,8 @@ function WidgetContent({ w, setConfig, locked, desktop, preview, databaseDisplay
     case 'habits': return <HabitsWidget cfg={c} />
     case 'database': return !c.dbId ? <Missing text="Choose a database in the panel settings." />
       : desktop ? <DesktopDatabasePanel key={c.dbId} dbId={c.dbId} viewId={c.viewId || undefined} display={databaseDisplay} preview={preview} />
-        : <div className="w-scroll"><DatabaseView dbId={c.dbId} viewId={c.viewId || undefined} embedded /></div>
+        : <div className="w-scroll"><DatabaseView dbId={c.dbId} viewId={c.viewId || undefined} embedded
+            compact={!!c.appDatabaseCompact} hideToolbar={c.appDatabaseToolbar === false} /></div>
     case 'calendar': return <MonthWidget cfg={c} />
     case 'clock': return c.style === 'ring' ? <RingClock cfg={c} /> : !c.style || c.style === 'digital' || c.style === 'big' ? <ClockWidget cfg={c} /> : <ClockStyles cfg={c} />
     case 'weather': return !c.style || c.style === 'standard' ? <WeatherWidget cfg={c} /> : <WeatherStyles cfg={c} />
@@ -595,7 +601,7 @@ function WidgetContent({ w, setConfig, locked, desktop, preview, databaseDisplay
     case 'volume': return desktop ? <VolumePanel key={c.direction} cfg={c} preview={preview} /> : <Missing text="Available on the desktop." />
     case 'wifi': case 'accessibility': return desktop ? <NetworkControls cfg={c} preview={preview} wifi={w.type==='wifi'} /> : <Missing text="Available on the desktop." />
     case 'mood-board': return <MoodBoardPanel pageId={c.pageId} blockId={c.blockId} preview={preview} layout={c.boardPanelLayout} openButton={c.boardOpenButton !== false} />
-    case 'workspaces': return <WorkspaceSwitcher look={c.look}/>
+    case 'workspaces': return <WorkspaceSwitcher config={c}/>
     case 'launcher': return <LauncherWidget cfg={c} id={w.id} />
     case 'search': return <SearchWidget cfg={c} />
     case 'quote': return <QuoteWidget cfg={c} setConfig={setConfig} />
@@ -880,7 +886,13 @@ function PageViewWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const pages=useData(d=>d.pages)
   const ids:string[]=[...new Set<string>([cfg.pageId,...(Array.isArray(cfg.extraPages)?cfg.extraPages:[])])].filter(id=>pages[id]&&!pages[id].deletedAt)
   const id=ids.includes(active)?active:ids[0]
-  return <div className="w-pageview">{ids.length>1&&<div className="row wrap gap-xs" role="tablist">{ids.map(key=><button role="tab" aria-selected={key===id} className={'chip-btn '+(key===id?'active':'')} key={key} onClick={()=>setActive(key)}>{pages[key].title}</button>)}</div>}<PageTabContent cfg={{...cfg,pageId:id}}/></div>
+  return <div className="w-pageview">
+    {ids.length > 1 && (cfg.pageSwitcher === 'picker'
+      ? <SourceSelect label="Panel page" value={id} options={ids.map(key => ({ value:key, label:pages[key].title || 'Untitled' }))} onChange={setActive} />
+      : <div className="row wrap gap-xs" role="tablist">{ids.map(key => <button type="button" role="tab"
+        aria-selected={key === id} className={'chip-btn ' + (key === id ? 'active' : '')} key={key} onClick={() => setActive(key)}>{pages[key].title}</button>)}</div>)}
+    <PageTabContent cfg={{ ...cfg, pageId:id }} />
+  </div>
 }
 function PageTabContent({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const page = useData((d) => (cfg.pageId ? d.pages[cfg.pageId] : undefined))
@@ -955,8 +967,8 @@ function ImageWidget({ cfg, setConfig }: { cfg: Record<string, any>; setConfig: 
 
 function TextWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   return (
-    <div className="w-text" style={{ fontSize: Number(cfg.size) || 28, fontWeight: Number(cfg.weight) || 650, textAlign: cfg.align === 'center' ? 'center' : cfg.align === 'end' ? 'right' : 'left' }}>
-      {cfg.text ? <span className={cfg.glass === false ? '' : 'glass-text'}>{cfg.text}</span> : <span className="muted small">Write the text in the panel settings.</span>}
+    <div className="w-text" data-wrap={cfg.headingWrap ?? 'wrap'} style={{ fontSize: Number(cfg.size) || 28, fontWeight: Number(cfg.weight) || 650, textAlign: cfg.align === 'center' ? 'center' : cfg.align === 'end' ? 'right' : 'left' }}>
+      {cfg.text ? <span className={cfg.glass === false ? '' : 'glass-text'} title={cfg.headingWrap === 'single' ? cfg.text : undefined}>{cfg.text}</span> : <span className="muted small">Write the text in the panel settings.</span>}
       {cfg.sub && <div className="w-label">{cfg.sub}</div>}
     </div>
   )
@@ -1085,17 +1097,25 @@ function WeekWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   )
 }
 
-function WorkspaceSwitcher({look}:{look?:string}):JSX.Element {
+function WorkspaceSwitcher({ config }: { config: Record<string, any> }): JSX.Element {
  const desk=useData(d=>d.desktop)
  const spaces=desktopSpaces(desk)
  const current=spaces.find(s=>s.id===desk.active)
- if(look==='picker')return <select className="input input-sm space-picker" aria-label="Switch workspace" value={desk.active} onChange={e=>switchSpace(e.target.value)}>{spaces.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select>
- if(look==='cycle' || !look)return <div className="space-stepper" aria-label="Workspaces">
+ const label = (space: typeof spaces[number]): string => {
+   if (!config.workspaceCounts) return space.name
+   const count = desk.widgets.filter(panel => !panel.hidden && panelInWorkspace(panel,space.id)).length
+   return `${space.name} (${count})`
+ }
+ const options = spaces.map(space => <option key={space.id} value={space.id}>{label(space)}</option>)
+ if(config.look==='picker')return <select className="input input-sm space-picker" aria-label="Switch workspace" value={desk.active} onChange={e=>switchSpace(e.target.value)}>{options}</select>
+ if(config.look==='cycle' || !config.look)return <div className="space-stepper" aria-label="Workspaces">
     <button className="icon-btn" disabled={spaces.length<2} aria-label="Previous workspace" onClick={()=>cycleSpace(-1)}><Icon name="left" size={14}/></button>
     <select className="space-picker" aria-label="Switch workspace" title={current?.name} value={desk.active} onChange={e=>switchSpace(e.target.value)}>
-      {spaces.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
+      {options}
     </select>
     <button className="icon-btn space-cycle" disabled={spaces.length<2} aria-label="Next workspace" onClick={()=>cycleSpace(1)}><Icon name="right" size={14}/></button>
   </div>
- return <div className="space-switcher">{spaces.map(s=><button key={s.id} aria-pressed={s.id===desk.active} className={'chip-btn '+(s.id===desk.active?'active':'')} onClick={()=>switchSpace(s.id)}>{s.icon&&<Glyph value={s.icon} color={s.iconColor} size={14}/>} {s.name}</button>)}</div>
+ return <div className="space-switcher">{spaces.map(s=><button key={s.id} aria-pressed={s.id===desk.active} className={'chip-btn '+(s.id===desk.active?'active':'')} onClick={()=>switchSpace(s.id)}>
+   {s.icon && config.workspaceIcons !== false && <Glyph value={s.icon} color={s.iconColor} size={14}/>} {label(s)}
+ </button>)}</div>
 }

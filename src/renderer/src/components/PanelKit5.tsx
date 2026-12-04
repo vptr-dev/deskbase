@@ -26,15 +26,18 @@ function NoConnection({ kind }: { kind: ConnectionKind }): JSX.Element {
 }
 
 // ---------- events ----------
-export function EventRow({ e, showDay }: { e: CalEvent; showDay?: boolean }): JSX.Element {
+export function EventRow({ e, showDay, showTime = true, showLocation = true }: {
+  e: CalEvent; showDay?: boolean; showTime?: boolean; showLocation?: boolean
+}): JSX.Element {
   const d = parseDay(e.start)
+  const location = showLocation ? e.location : ''
   return (
     <button data-widget-item={e.title} data-item-url={e.url} data-item-summary={[e.start,e.time,e.location].filter(Boolean).join(" ")} className="event-row" onClick={() => open(e.url)} aria-disabled={!e.url} title={[e.title, e.location].filter(Boolean).join(' · ')}>
       <span className="event-bar" style={{ background: e.color }} />
-      <span className="event-time">{e.allDay ? 'All day' : e.time}{!e.allDay && e.endTime ? <span className="muted"> – {e.endTime}</span> : null}</span>
+      {showTime && <span className="event-time">{e.allDay ? 'All day' : e.time}{!e.allDay && e.endTime ? <span className="muted"> – {e.endTime}</span> : null}</span>}
       <span className="min0 grow">
         <span className="ellipsis d-block">{e.title}</span>
-        {(showDay || e.location) && <span className="muted small ellipsis d-block">{showDay ? `${d.getDate()} ${MONTHS_LONG[d.getMonth()].slice(0, 3)}` : ''}{showDay && e.location ? ' · ' : ''}{e.location ?? ''}</span>}
+        {(showDay || location) && <span className="muted small ellipsis d-block">{showDay ? `${d.getDate()} ${MONTHS_LONG[d.getMonth()].slice(0, 3)}` : ''}{showDay && location ? ' · ' : ''}{location ?? ''}</span>}
       </span>
     </button>
   )
@@ -45,10 +48,11 @@ export function EventsWidget({ cfg }: { cfg: Cfg }): JSX.Element {
   const events = useCalendarEvents(cfg.conns?.length ? cfg.conns : undefined)
   if (!has) return <NoConnection kind="calendar" />
   const t = today()
-  const until = addDays(t, Number(cfg.days) || 14)
+  const range = Math.max(1, Math.min(90, Number(cfg.days) || 14))
+  const until = addDays(t, range - 1)
   const now = Date.now()
   const list = events.filter((e) => (e.end ?? e.start) >= t && e.start <= until && (e.allDay || e.at + 3600000 > now || (e.end ?? e.start) > t)).slice(0, Number(cfg.count) || 8)
-  if (!list.length) return <div className="muted small pad">No events in the next {Number(cfg.days) || 14} days.</div>
+  if (!list.length) return <div className="muted small pad">{range === 1 ? 'No events today.' : `No events in the next ${range} days.`}</div>
   const days: [string, CalEvent[]][] = []
   for (const e of list) {
     const k = e.start < t ? t : e.start
@@ -60,8 +64,9 @@ export function EventsWidget({ cfg }: { cfg: Cfg }): JSX.Element {
     <div className="events-panel">
       {days.map(([k, es]) => (
         <div key={k} className="events-day">
-          <div className={`events-day-head ${k === t ? 'accent' : ''}`}>{friendlyDay(k)}</div>
-          {es.map((e) => <EventRow key={e.id + e.conn} e={e} />)}
+          {cfg.eventDayHeaders !== false && <div className={`events-day-head ${k === t ? 'accent' : ''}`}>{friendlyDay(k)}</div>}
+          {es.map((e) => <EventRow key={e.id + e.conn} e={e} showDay={cfg.eventDayHeaders === false}
+            showTime={cfg.eventTimes !== false} showLocation={cfg.eventLocations !== false} />)}
         </div>
       ))}
     </div>
@@ -69,7 +74,9 @@ export function EventsWidget({ cfg }: { cfg: Cfg }): JSX.Element {
 }
 
 // ---------- news feed ----------
-export function FeedRow({ item, summary, kind, connId, folder }: { item: FeedItem; summary?: boolean; kind: ConnectionKind; connId?: string; folder?:string }): JSX.Element {
+export function FeedRow({ item, summary, kind, connId, folder, details = true }: {
+  item: FeedItem; summary?: boolean; kind: ConnectionKind; connId?: string; folder?: string; details?: boolean
+}): JSX.Element {
   const meta = { 'data-widget-item': item.title, 'data-item-url': item.url, 'data-item-summary': item.summary }
   if (isService(kind) && item.resumeCommand) return <button {...meta} data-item-action="Copy resume command" className="feed-row" title={'Copy ' + item.resumeCommand} onClick={() => {
     void navigator.clipboard.writeText(item.resumeCommand!).then(() => toast('Resume command copied')).catch(() => toast('Clipboard unavailable', { kind: 'error' }))
@@ -80,7 +87,7 @@ export function FeedRow({ item, summary, kind, connId, folder }: { item: FeedIte
       <button {...meta} className={`feed-row mail ${item.unread ? 'unread' : ''}`} onClick={() => open(item.url)} title={item.title}>
         <span className="mail-dot" />
         <span className="min0 grow">
-          <span className="row gap-sm"><span className="ellipsis grow mail-from">{item.author ?? ''}</span><span className="muted small nowrap">{item.date ? timeAgo(item.date) : ''}</span></span>
+          {details && <span className="row gap-sm"><span className="ellipsis grow mail-from">{item.author ?? ''}</span><span className="muted small nowrap">{item.date ? timeAgo(item.date) : ''}</span></span>}
           <span className="ellipsis d-block mail-subject">{item.title}</span>
         </span>
       </button>
@@ -99,7 +106,7 @@ export function FeedRow({ item, summary, kind, connId, folder }: { item: FeedIte
         <button data-item-action="Complete in Todoist" className="todo-ring" title="Complete" disabled={!connId} onClick={() => { if (connId) void closeTodoist(connId, item.id) }}><Icon name="check" size={11} /></button>
         <button className="min0 grow text-left" onClick={() => open(item.url)} title={item.title}>
           <span className="ellipsis d-block">{item.title}</span>
-          {(item.due || item.project) && <span className={`small ellipsis d-block ${late ? 'danger' : 'muted'}`}>{item.due ? friendlyDay(item.due) + (item.dueTime ? ' ' + item.dueTime : '') : ''}{item.due && item.project ? ' · ' : ''}{item.project ?? ''}</span>}
+          {details && (item.due || item.project) && <span className={`small ellipsis d-block ${late ? 'danger' : 'muted'}`}>{item.due ? friendlyDay(item.due) + (item.dueTime ? ' ' + item.dueTime : '') : ''}{item.due && item.project ? ' · ' : ''}{item.project ?? ''}</span>}
         </button>
       </div>
     )
@@ -111,9 +118,9 @@ export function FeedRow({ item, summary, kind, connId, folder }: { item: FeedIte
         <Icon name={icon} size={14} className={`gh-state ${item.state ?? 'open'}`} />
         <span className="min0 grow">
           <span className="ellipsis d-block">{item.title}</span>
-          <span className="muted small ellipsis d-block">{item.repo}#{item.number}{item.author ? ` · ${item.author}` : ''}{item.date ? ` · ${timeAgo(item.date)}` : ''}</span>
+          {details && <span className="muted small ellipsis d-block">{item.repo}#{item.number}{item.author ? ` · ${item.author}` : ''}{item.date ? ` · ${timeAgo(item.date)}` : ''}</span>}
         </span>
-        {!!item.comments && <span className="muted small gh-comments"><Icon name="comment" size={12} /> {item.comments}</span>}
+        {details && !!item.comments && <span className="muted small gh-comments"><Icon name="comment" size={12} /> {item.comments}</span>}
       </button>
     )
   }
@@ -122,7 +129,7 @@ export function FeedRow({ item, summary, kind, connId, folder }: { item: FeedIte
       <span className="min0 grow">
         <span className={`d-block ${summary ? 'strong-ish' : 'ellipsis'}`}>{item.title}</span>
         {summary && item.summary && <span className="muted small feed-summary">{item.summary}</span>}
-        <span className="muted small ellipsis d-block">{[item.author, item.date ? timeAgo(item.date) : ''].filter(Boolean).join(' · ')}</span>
+        {details && <span className="muted small ellipsis d-block">{[item.author, item.date ? timeAgo(item.date) : ''].filter(Boolean).join(' · ')}</span>}
       </span>
     </button>
   )
@@ -170,7 +177,7 @@ function MatchedFeedList({cfg,kind}: {cfg:Cfg;kind:'youtube'|'rss'}) {
       {c.name || 'Feed'} · {results[c.id].error || 'Refresh failed'}<button className="link" onClick={()=>void loadFeed(c,true)}>Retry</button>
     </div>)}
     {list.map(({source,item})=><div key={item.url?canonicalMedia(item.url):source.id+':'+item.id} className="row gap-xs media-feed-row">
-      <FeedRow item={item} summary={cfg.summary!==false} kind={kind} connId={source.id}/>
+      <FeedRow item={item} summary={cfg.summary!==false} kind={kind} connId={source.id} details={cfg.feedDetails !== false}/>
       <button className="icon-btn" aria-label={'Save '+item.title} onClick={()=>{
         if(saveMedia({url:item.url,title:item.title,source:source.name||item.author||'',topic:cfg.topic||''},queue?.id))toast('Saved to media queue',{undo:true})
       }}><Icon name="bookmark" size={14}/></button>
@@ -208,7 +215,7 @@ function SingleFeedList({ cfg, kind }: { cfg: Cfg; kind: ServiceId | 'rss' | 'gi
   if (kind === 'todoist' && cfg.show === 'week') { const w = addDays(today(), 7); items = items.filter((i) => i.due && i.due <= w) }
   if (cfg.textFilter) { const query = String(cfg.textFilter).toLowerCase(); items = items.filter(i => [i.title, i.summary, i.author].some(s => s?.toLowerCase().includes(query))) }
   items = items.slice(0, Number(cfg.count) || (kind === 'rss' ? 6 : 8))
-  const head = kind === 'mail' && cfg.count !== 0 ? (
+  const head = kind === 'mail' && cfg.count !== 0 && cfg.mailUnreadHeader !== false ? (
     <button className="mail-head" onClick={() => open(mailPreset(conn.account?.preset).web || items[0]?.url)}>
       <strong>{result.unread ?? 0}</strong><span className="muted small">unread</span>
       {!result.ok && <Icon name="alert" size={13} className="danger" />}
@@ -217,7 +224,8 @@ function SingleFeedList({ cfg, kind }: { cfg: Cfg; kind: ServiceId | 'rss' | 'gi
   return <div className={`feed-panel ${kind}`}>{head}{!result.ok && <div className="row gap-xs wrap small muted">
     {result.error}{result.offlineAt ? ' · Last successful refresh '+timeAgo(result.offlineAt) : ''}
     <button className="link" onClick={()=>void loadFeed(conn,true,folder)}>Retry</button>
-  </div>}{items.map((i) => <FeedRow key={i.id} item={i} kind={kind} connId={conn.id} folder={folder} summary={(kind === 'rss' || isService(kind)) && cfg.summary !== false} />)}</div>
+  </div>}{items.map((i) => <FeedRow key={i.id} item={i} kind={kind} connId={conn.id} folder={folder}
+    details={cfg.feedDetails !== false} summary={(kind === 'rss' || isService(kind)) && cfg.summary !== false} />)}</div>
 }
 
 export function ListPanel({cfg,kind}:{cfg:Cfg;kind:ServiceId|'rss'|'github'|'mail'|'todoist'}):JSX.Element {

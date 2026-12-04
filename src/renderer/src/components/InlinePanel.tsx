@@ -11,10 +11,10 @@ import type { Block } from '../types'
 import { Icon } from './Icon'
 import { panelCategory } from './NamedSources'
 import { PanelBody } from './PanelBody'
-import { Button, MenuButton, Modal, Segmented } from './ui'
+import { Button, MenuButton, Modal } from './ui'
 import { CatalogBrowser, connectionCatalog, pageCatalogEntry, type CatalogEntry } from './CatalogBrowser'
 import { WidgetActionHost } from './WidgetActionHost'
-import { StyleFields, WidgetConfigFields } from './WidgetConfig'
+import { PanelAppearanceFields, PanelSettingsTabs, WidgetConfigFields } from './WidgetConfig'
 import { fullStyle, widgetClass, widgetVars } from '../lib/widgetStyle'
 import { WIDGETS, WidgetBody, widgetDef, widgetTitle } from './Widgets'
 
@@ -118,22 +118,26 @@ export function InlinePanel({ block, pageId, locked, patch, createBlock }: {
       ]} />}
     </header>}
     <PanelBody config={widget.config} fitToBounds={false}><WidgetBody w={widget} setConfig={set} patchConfig={patchConfig} /></PanelBody>
-    {configuring && !locked && <Modal title="Panel settings" width={760} className="panel-settings" onClose={() => setConfiguring(false)}>
+    {configuring && !locked && <Modal title="Panel settings" width={860} className="panel-settings" onClose={() => setConfiguring(false)}>
       <div className="modal-body inline-panel-settings">
-        <Segmented small className="panel-settings-tabs" value={settingsTab} onChange={setSettingsTab}
-          options={[{ value: 'content', label: 'Content' }, { value: 'layout', label: 'Layout' }, { value: 'style', label: 'Appearance' }]} />
+        <PanelSettingsTabs value={settingsTab} onChange={setSettingsTab} />
         {settingsTab === 'content' && <div className="inline-panel-fields">
           <label>Panel name<input className="input" value={block.text} placeholder={definition.name} onChange={event => {
             const title = event.target.value
             patch(b => { b.text = title })
           }} /></label>
         </div>}
-        {settingsTab === 'style' ? <StyleFields style={style} inherit={overrides} set={value => set('panelStyle', { ...overrides, ...value })} />
+        {settingsTab === 'style' ? <PanelAppearanceFields style={style} inherit={overrides} set={value => set('panelStyle', { ...overrides, ...value })} />
           : <WidgetConfigFields w={widget} section={settingsTab} set={set} selfPageId={pageId} patch={recipe => patch(b => {
           const draft = { ...widget, config: b.panelConfig ??= structuredClone(definition.config ?? {}) }
           recipe(draft)
           b.text = draft.title ?? ''
+          b.panelConfig = draft.config
         })} />}
+      </div>
+      <div className="modal-foot">
+        {settingsTab === 'style' && !!overrides && <Button kind="ghost" onClick={() => patch(b => { if (b.panelConfig) delete b.panelConfig.panelStyle })}>Reset style</Button>}
+        <div className="spacer" /><Button kind="primary" onClick={() => setConfiguring(false)}>Done</Button>
       </div>
     </Modal>}
   </WidgetActionHost>

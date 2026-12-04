@@ -20,7 +20,8 @@ export function PanelBody({ desktop, fitToBounds = true, children, config }: { d
       const parents = [body, ...Array.from(body.children).filter((el): el is HTMLElement => 'offsetHeight' in el)]
       // Respect the chosen text size when it fits. Lists with their own scroll area
       // keep that area; other controls can shrink together down to the readable floor.
-      for (const scale of [1, 0.9, 0.8, 0.7]) {
+      const minimum = (layout.minScale ?? 70) / 100
+      for (const scale of [1, 0.9, 0.8, 0.7, 0.6].filter(scale => scale > minimum).concat(minimum)) {
         body.style.setProperty('--panel-fit', String(scale))
         if (parents.every(el => {
           const style = win.getComputedStyle(el)
@@ -44,17 +45,24 @@ export function PanelBody({ desktop, fitToBounds = true, children, config }: { d
     measure()
     return () => {
       resize.disconnect(); mutations.disconnect(); win.cancelAnimationFrame(frame)
+      body.style.removeProperty('--panel-fit')
       body.removeEventListener('load', schedule, true)
       body.ownerDocument.fonts.removeEventListener('loadingdone', schedule)
     }
-  }, [fit, layout.scale, layout.padding, layout.width, layout.align, layout.vertical])
+  }, [fit, layout.scale, layout.padding, layout.width, layout.align, layout.vertical, layout.gap, layout.minScale])
   const style = {
     '--panel-content-width': layout.width === undefined ? undefined : `${layout.width}%`,
     '--panel-content-padding': layout.padding === undefined ? undefined : `${layout.padding}px`,
-    '--panel-content-scale': layout.scale === undefined ? undefined : layout.scale / 100
+    '--panel-content-scale': layout.scale === undefined ? undefined : layout.scale / 100,
+    '--panel-item-gap': layout.gap === undefined ? undefined : `${layout.gap}px`
   } as CSSProperties
   return <div ref={ref} className={desktop ? 'dw-body fit-panel' : 'widget-body fit-panel'} style={style}
     data-content-align={layout.align} data-content-vertical={layout.vertical}
     data-content-padding={layout.padding !== undefined || undefined}
-    data-content-width={layout.width !== undefined && layout.width < 100 ? 'limited' : undefined}>{children}</div>
+    data-content-overflow={layout.overflow}
+    data-content-gap={layout.gap !== undefined || undefined}
+    data-content-width={layout.width !== undefined && layout.width < 100 ? 'limited' : undefined}>
+    {children}
+    {layout.caption?.trim() && <div className="panel-caption" data-position={layout.captionPosition ?? 'bottom'}>{layout.caption}</div>}
+  </div>
 }

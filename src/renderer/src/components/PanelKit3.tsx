@@ -51,10 +51,10 @@ const size = (bytes: number): string => {
   return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`
 }
 
-function NetGraph({ hist }: { hist: { down: number; up: number }[] }): JSX.Element {
+function NetGraph({ hist, showDown, showUp }: { hist: { down: number; up: number }[]; showDown: boolean; showUp: boolean }): JSX.Element {
   const w = 200
   const h = 60
-  const max = Math.max(1024, ...hist.map((x) => Math.max(x.down, x.up)))
+  const max = Math.max(1024, ...hist.map((x) => Math.max(showDown ? x.down : 0, showUp ? x.up : 0)))
   const line = (key: 'down' | 'up'): string => {
     const pts = Array.from({ length: HISTORY }, (_, i) => {
       const s = hist[i - (HISTORY - hist.length)]
@@ -65,9 +65,9 @@ function NetGraph({ hist }: { hist: { down: number; up: number }[] }): JSX.Eleme
   }
   return (
     <svg className="pk-net-graph" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden>
-      <path d={`${line('down')} L${w},${h} L0,${h} Z`} className="area down" />
-      <path d={line('down')} className="line down" />
-      <path d={line('up')} className="line up" />
+      {showDown && <><path d={`${line('down')} L${w},${h} L0,${h} Z`} className="area down" />
+        <path d={line('down')} className="line down" /></>}
+      {showUp && <path d={line('up')} className="line up" />}
     </svg>
   )
 }
@@ -92,18 +92,20 @@ export function NetworkWidget({ cfg }: { cfg: Cfg }): JSX.Element {
   const s = useNet()
   const hist = useSyncExternalStore(subscribeNet, () => netHist)
   const bits = cfg.unit === 'bits'
+  const showDown = cfg.netDirection !== 'up'
+  const showUp = cfg.netDirection !== 'down'
   if (s && !s.supported) return <div className="pk pk-empty"><span className="muted small">Network speed isn't available on this computer.</span></div>
   return (
     <div className={`pk pk-net ${cfg.graph === false ? 'no-graph' : ''}`}>
       <div className="pk-net-rows">
-        <div className="pk-net-row down"><Icon name="down" size={14} stroke={2.4} /><b>{s ? rate(s.down, bits) : '—'}</b></div>
-        <div className="pk-net-row up"><Icon name="up" size={14} stroke={2.4} /><b>{s ? rate(s.up, bits) : '—'}</b></div>
+        {showDown && <div className="pk-net-row down"><Icon name="down" size={14} stroke={2.4} /><b>{s ? rate(s.down, bits) : '—'}</b></div>}
+        {showUp && <div className="pk-net-row up"><Icon name="up" size={14} stroke={2.4} /><b>{s ? rate(s.up, bits) : '—'}</b></div>}
       </div>
-      {cfg.graph !== false && <NetGraph hist={hist} />}
+      {cfg.graph !== false && <NetGraph hist={hist} showDown={showDown} showUp={showUp} />}
       {cfg.details && s && (
         <div className="pk-net-details">
           <span>{s.online ? s.ip || 'Connected' : 'Offline'}</span>
-          <span>{size(s.rx)} in · {size(s.tx)} out</span>
+          <span>{[showDown && size(s.rx) + ' in', showUp && size(s.tx) + ' out'].filter(Boolean).join(' · ')}</span>
         </div>
       )}
     </div>
@@ -213,13 +215,11 @@ export function RecentWidget({ cfg }: { cfg: Cfg }): JSX.Element {
   const n = Math.max(3, Math.min(20, Number(cfg.count) || 8))
   const favs = cfg.favorites !== false ? Object.values(pages).filter((p) => p.favorite && !p.deletedAt) : []
   const list = recent.map((id) => pages[id]).filter((p) => p && !p.deletedAt && !favs.includes(p)).slice(0, n)
-  const [, tick] = useState(0)
-  useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 60000); return () => clearInterval(t) }, [])
   const row = (p: (typeof list)[number], star = false): JSX.Element => (
     <button data-widget-item={p.title} data-item-action="Go to page" key={p.id} className="pk-recent-row" onClick={() => openPage(p.id)}>
-      <Glyph value={p.icon || typeInfo(p.type).icon} size={15} color={p.iconColor || undefined} />
+      {cfg.recentIcons !== false && <Glyph value={p.icon || typeInfo(p.type).icon} size={15} color={p.iconColor || undefined} />}
       <span className="ellipsis">{p.title || 'Untitled'}</span>
-      {star && <Icon name="star" size={12} className="pk-recent-star" />}
+      {star && cfg.recentStars !== false && <Icon name="star" size={12} className="pk-recent-star" />}
     </button>
   )
   if (!favs.length && !list.length) return <div className="pk pk-empty"><span className="muted small">Pages you open show up here.</span></div>

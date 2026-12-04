@@ -150,9 +150,78 @@ const host = (url: string): string => { try { return new URL(url).hostname.repla
 
 const HEAD_LEVEL: Record<string, number> = { h1: 1, h2: 2, h3: 3, 'toggle-h1': 1, 'toggle-h2': 2, 'toggle-h3': 3 }
 
+function outlineHeadings(blocks: Block[]): { id: string; text: string; level: number }[] {
+  return blocks.flatMap(block => [
+    ...(HEAD_LEVEL[block.type] && block.text.trim() ? [{ id: block.id, text: plainText(block.text), level: HEAD_LEVEL[block.type] }] : []),
+    ...(block.cols ?? []).flatMap(outlineHeadings)
+  ])
+}
+
+function headingParents(blocks: Block[], id: string): string[] | undefined {
+  const closed: { id: string; indent: number }[] = []
+  for (const block of blocks) {
+    const indent = block.indent ?? 0
+    while (closed.length && closed.at(-1)!.indent >= indent) closed.pop()
+    if (block.id === id) return closed.map(item => item.id)
+    for (const col of block.cols ?? []) {
+      const parents = headingParents(col, id)
+      if (parents) return [...closed.map(item => item.id), ...parents]
+    }
+    if (block.type.startsWith('toggle') && !block.open) closed.push({ id: block.id, indent })
+  }
+}
+
+export function PageOutline({ pageId }: { pageId: string }): JSX.Element {
+  const blocks = useData(d => d.pages[pageId]?.blocks)
+  const heads = useMemo(() => outlineHeadings(blocks ?? []), [blocks])
+  const nav = useRef<HTMLElement>(null)
+  const [current, setCurrent] = useState('')
+  useEffect(() => {
+    const pane = nav.current?.closest('.tab-pane')
+    const scroll = pane?.querySelector(':scope > .scroll')
+    if (!scroll) return
+    let frame = 0
+    const update = (): void => {
+      frame = 0
+      const top = scroll.getBoundingClientRect().top + 56
+      const visible = heads.filter(head => pane?.querySelector(`[data-block="${CSS.escape(head.id)}"]`)?.getClientRects().length)
+      const before = visible.filter(head => (pane?.querySelector(`[data-block="${CSS.escape(head.id)}"]`)?.getBoundingClientRect().top ?? Infinity) <= top)
+      setCurrent((before.at(-1) ?? visible[0])?.id ?? '')
+    }
+    const schedule = (): void => { if (!frame) frame = requestAnimationFrame(update) }
+    scroll.addEventListener('scroll', schedule, { passive: true })
+    schedule()
+    return () => { scroll.removeEventListener('scroll', schedule); cancelAnimationFrame(frame) }
+  }, [heads])
+  function jump(id: string): void {
+    const pane = nav.current?.closest('.tab-pane')
+    const parents = headingParents(blocks ?? [], id) ?? []
+    if (parents.length) updatePage(pageId, p => {
+      for (const parent of parents) {
+        const block = findBlock(p.blocks, parent)
+        if (block) block.open = true
+      }
+    })
+    window.dispatchEvent(new CustomEvent('desk:reveal-block', { detail: id }))
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const target = pane?.querySelector(`[data-block="${CSS.escape(id)}"]`)
+      if (!target) return
+      target.scrollIntoView({ block: 'start', behavior: 'smooth' })
+      setCurrent(id)
+      target.animate([{ backgroundColor: 'var(--active)' }, { backgroundColor: 'transparent' }], { duration: 750 })
+    }))
+  }
+  return <nav ref={nav} className="page-outline no-drag" aria-label="Table of contents">
+    {heads.length ? heads.map(head => <button key={head.id} type="button" data-level={head.level} title={head.text}
+      aria-label={head.text} aria-current={current === head.id ? 'location' : undefined} onClick={() => jump(head.id)}>
+      <i aria-hidden /><span>{head.text}</span>
+    </button>) : <span className="outline-empty" title="No headings">No headings</span>}
+  </nav>
+}
+
 export function TocBlock({ pageId }: { pageId: string }): JSX.Element {
   const blocks = useData((d) => d.pages[pageId]?.blocks)
-  const heads = useMemo(() => (blocks ?? []).filter((b) => HEAD_LEVEL[b.type] && b.text.trim()).map((b) => ({ id: b.id, text: plainText(b.text), level: HEAD_LEVEL[b.type] })), [blocks])
+  const heads = useMemo(() => outlineHeadings(blocks ?? []), [blocks])
   if (!heads.length) return <div className="toc toc-empty">No headings</div>
   return (
     <nav className="toc">

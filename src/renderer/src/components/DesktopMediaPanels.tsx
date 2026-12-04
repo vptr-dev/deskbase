@@ -84,7 +84,13 @@ const vocabulary = [
 
 export function WordPanel({ config, set }: { config: Config; set: SetConfig }): JSX.Element {
   const [now, setNow] = useState(Date.now)
-  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 60000); return () => clearInterval(timer) }, [])
+  const [revealed, setRevealed] = useState('')
+  useEffect(() => {
+    if (config.wordEvery === 'manual') return
+    setNow(Date.now())
+    const timer = setInterval(() => setNow(Date.now()), 60000)
+    return () => clearInterval(timer)
+  }, [config.wordEvery])
   const custom = String(config.words ?? '').split('\n').flatMap(line => {
     const at = line.indexOf('|')
     const word = at < 0 ? '' : line.slice(0, at).trim()
@@ -96,8 +102,12 @@ export function WordPanel({ config, set }: { config: Config; set: SetConfig }): 
   const step = config.wordEvery === 'manual' ? 0 : config.wordEvery === 'hour' ? Math.floor(now / 3600000) : Math.floor(day / 86400000)
   const offset = Number(config.wordOffset) || 0
   const [word, definition] = words[((step + Math.trunc(offset)) % words.length + words.length) % words.length] ?? words[0]
-  return <button type="button" className="word-panel" title="Next word" data-widget-action="Next word" onClick={() => set('wordOffset', (Number.isFinite(offset) ? offset : 0) + 1)}>
-    <strong>{word}</strong><span>{definition}</span>
+  const key = `${step}:${offset}:${word}`
+  const masked = config.wordReveal && revealed !== key
+  const action = masked ? 'Reveal definition' : 'Next word'
+  return <button type="button" className="word-panel" title={action} data-widget-action={action}
+    onClick={() => masked ? setRevealed(key) : set('wordOffset', (Number.isFinite(offset) ? offset : 0) + 1)}>
+    <strong>{word}</strong><span>{masked ? 'Reveal definition' : definition}</span>
   </button>
 }
 
@@ -134,9 +144,9 @@ export function ScreenTimePanel({ config, preview }: { config: Config; preview?:
     </div>
     {error && <small role="status">Couldn’t change tracking.</small>}
     {!reading.enabled && <small className="muted">{preview ? 'Available on your desktop.' : 'Tracking is paused.'}</small>}
-    {config.screenLook !== 'total' && reading.apps.slice(0, 8).map(app => <div className="screen-app" key={app.name}>
+    {config.screenLook !== 'total' && reading.apps.slice(0, Math.max(1, Math.min(12, Number(config.screenApps) || 8))).map(app => <div className="screen-app" key={app.name}>
       <span className="ellipsis" title={app.name}>{app.name}</span><span>{formatUsage(app.seconds)}</span>
-      <progress max={reading.total || 1} value={app.seconds} aria-label={app.name} />
+      {config.screenBars !== false && <progress max={reading.total || 1} value={app.seconds} aria-label={app.name} />}
     </div>)}
   </div>
 }

@@ -409,9 +409,10 @@ function register(win: BrowserWindow, spec: DeskSpec): void {
   })
   win.on('minimize', () => { if (!win.isDestroyed()) win.restore() })
   win.on('closed', () => {
-    if (wins.get(spec.id)?.win === win) {
-      wins.delete(spec.id)
-      if (host && !host.isDestroyed()) host.send('desk:closed', spec.id)
+    const id = e.spec.id
+    if (wins.get(id)?.win === win) {
+      wins.delete(id)
+      if (host && !host.isDestroyed()) host.send('desk:closed', id)
     }
   })
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -452,8 +453,8 @@ export function attachDesktopHost(main: BrowserWindow, openExternal: (url: strin
   main.on('closed', () => { closeAllWidgets(); host = null })
 }
 
-export function deskPrepare(spec: DeskSpec): Electron.Rectangle {
-  pending.set(spec.id, spec)
+export function deskPrepare(spec: DeskSpec, windowKey: string): Electron.Rectangle {
+  pending.set(windowKey, spec)
   return visibleBounds(spec)
 }
 
@@ -489,10 +490,20 @@ export function deskUpdate(spec: DeskSpec): void {
   if (prev.title !== spec.title) e.win.setTitle(spec.title || 'Panel')
 }
 
+export function deskReassign(previous: string, spec: DeskSpec): boolean {
+  const entry = wins.get(previous)
+  if (!entry || entry.win.isDestroyed() || entry.drag || wins.has(spec.id)) return false
+  wins.delete(previous)
+  wins.set(spec.id, entry)
+  deskUpdate(spec)
+  if (entry.win.isFocused()) entry.win.blur()
+  return true
+}
+
 export function deskClose(id: string): void {
   const e = wins.get(id)
   wins.delete(id)
-  pending.delete(id)
+  for (const [key, spec] of pending) if (spec.id === id) pending.delete(key)
   if (e && !e.win.isDestroyed()) e.win.destroy()
 }
 

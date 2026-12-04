@@ -5,7 +5,7 @@ import { api } from '../lib/api'
 import { DAYS_SHORT, MONTHS_LONG } from '../lib/util'
 import { Icon } from './Icon'
 import { NetSpeed } from './PanelKit3'
-import { GB, PlacePrompt, deg, pad, sunAltitude, sunTimes, sysHistory, usePlace, useSys, useTick, useTimeFormat, useWeather, wmo } from './PanelKit'
+import { GB, PlacePrompt, deg, pad, sunAltitude, sunTimes, sysHistory, usePlace, useSys, useTick, useTimeFormat, useWeather, useWeatherUnits, wmo } from './PanelKit'
 
 type Cfg = Record<string, any>
 type SetConfig = (key: string, value: any) => void
@@ -299,7 +299,7 @@ export function DaylightStyles({ cfg }: { cfg: Cfg }): JSX.Element {
 // ---------- weather styles ----------
 export function WeatherStyles({ cfg }: { cfg: Cfg }): JSX.Element {
   const place = usePlace(cfg)
-  const fahrenheit = useData((d) => d.settings.fahrenheit)
+  const fahrenheit = useWeatherUnits(cfg)
   const w = useWeather(place, fahrenheit)
   const fmt = useTimeFormat()
   if (!place) return <PlacePrompt />
@@ -443,11 +443,15 @@ export function BatteryWidget({ cfg }: { cfg: Cfg }): JSX.Element {
   const pct = Math.round(b.level * 100)
   const plugged = b.charging && pct >= 100
   const sub = plugged ? 'Plugged in' : b.charging ? (Number.isFinite(b.time) && b.time > 0 ? `Full in ${dur(b.time * 1000)}` : 'Charging') : Number.isFinite(b.time) && b.time > 0 ? `${dur(b.time * 1000)} left` : 'On battery'
-  const low = !b.charging && pct <= 20
+  const threshold = Number(cfg.batteryLow ?? 20)
+  const low = !b.charging && threshold > 0 && pct <= threshold
+  if (cfg.look === 'number') return <div className={`pk pk-batt-number ${low ? 'low' : ''}`}>
+    <strong className="w-stat-num glass-text">{pct}%</strong>{cfg.details !== false && <span className="muted small">{sub}</span>}
+  </div>
   if (cfg.look === 'bar') {
     return (
       <div className={`pk pk-batt-bar ${low ? 'low' : ''}`}>
-        <div className="pk-batt-row"><Icon name={b.charging ? 'batteryCharging' : 'battery'} size={18} /><b>{pct}%</b><span className="muted">{sub}</span></div>
+        <div className="pk-batt-row"><Icon name={b.charging ? 'batteryCharging' : 'battery'} size={18} /><b>{pct}%</b>{cfg.details !== false && <span className="muted">{sub}</span>}</div>
         <span className="pk-batt-track"><span style={{ width: pct + '%' }} /></span>
       </div>
     )
@@ -485,7 +489,7 @@ export function StopwatchWidget({ cfg, setConfig }: { cfg: Cfg; setConfig: SetCo
       <button className="pk-sw-time" onClick={toggle} title={running ? 'Pause' : 'Start'}>{swText(elapsed, cfg.hundredths !== false)}</button>
       <div className="pk-sw-actions">
         <button data-widget-action={running ? 'Pause stopwatch' : 'Start stopwatch'} className="pk-sw-btn" onClick={toggle}>{running ? 'Pause' : elapsed ? 'Resume' : 'Start'}</button>
-        {cfg.laps !== false && <button data-widget-action="Record lap" className="pk-sw-btn" disabled={!running} onClick={() => setConfig('laps', [elapsed, ...laps].slice(0, 20))}>Lap</button>}
+        {(cfg.lapButton ?? cfg.laps !== false) && <button data-widget-action="Record lap" className="pk-sw-btn" disabled={!running} onClick={() => setConfig('laps', [elapsed, ...laps].slice(0, 20))}>Lap</button>}
         <button data-widget-action="Reset stopwatch" className="pk-sw-btn" disabled={!elapsed} onClick={() => { setConfig('startedAt', null); setConfig('elapsed', 0); setConfig('laps', []) }}>Reset</button>
       </div>
       {laps.length > 0 && cfg.showLaps !== false && (
@@ -769,14 +773,14 @@ export function QuoteWidget({ cfg, setConfig }: { cfg: Cfg; setConfig: SetConfig
   const now = useTick(60_000)
   const own = String(cfg.lines ?? '').split('\n').map((s) => s.trim()).filter(Boolean)
   const list = own.length ? (cfg.builtIn ? [...own, ...LINES] : own) : LINES
-  const step = cfg.every === 'hour' ? Math.floor(now / 3600e3) : Math.floor((now - new Date().getTimezoneOffset() * 60e3) / 864e5)
+  const step = cfg.every === 'manual' ? 0 : cfg.every === 'hour' ? Math.floor(now / 3600e3) : Math.floor((now - new Date().getTimezoneOffset() * 60e3) / 864e5)
   const idx = ((step + (Number(cfg.shift) || 0)) % list.length + list.length) % list.length
   const [quote, author] = (list[idx] ?? list[0]).split(' | ', 2)
   return (
     <button data-widget-action="Next quote" className={`pk pk-quote ${cfg.look ?? 'plain'}`} onClick={() => setConfig('shift', (Number(cfg.shift) || 0) + 1)} title="Next">
       {cfg.look === 'mark' && <Icon name="quote" size={22} className="pk-quote-mark" />}
       <span className="pk-quote-text">{quote}</span>
-      {author && <span className="quote-author">{author}</span>}
+      {author && cfg.quoteAuthor !== false && <span className="quote-author">{author}</span>}
     </button>
   )
 }

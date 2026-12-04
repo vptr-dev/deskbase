@@ -32,13 +32,16 @@ export function connectionPanel(block: Block, connections: AppData['connections'
     config: { conns: [connection.id], count: 8, summary: true, ...block.panelConfig, conn: connection.id } }
 }
 
-export function linkedPanel(d: AppData, source: WidgetSource): Pick<Widget, 'id' | 'type' | 'title' | 'config'> | undefined {
+export function linkedPanel(d: AppData, source: WidgetSource): Pick<Widget, 'id' | 'type' | 'title' | 'config' | 'style'> | undefined {
   const page = source.page ? d.pages[source.page] : undefined
   if (source.pageView) return page && !page.deletedAt ? pagePanel(page, source.whole) : undefined
   if (!source.block) return sourceWidget(d, source)
   if (!page || page.deletedAt) return
   const block = panelBlock(page.blocks, source.id)
-  if (block?.type === 'connection') return connectionPanel(block, d.connections)
+  if (block?.type === 'connection') {
+    const panel = connectionPanel(block, d.connections)
+    return panel && { ...panel, style: block.panelConfig?.panelStyle }
+  }
   if (block && isMoodBoard(block)) return {id:block.id,type:'mood-board',title:boardTitle(block),config:{pageId:page.id,blockId:block.id}}
   if ((block?.type === 'tool' || block?.type === 'database') && block.ref) {
     const target = d.pages[block.ref]
@@ -46,12 +49,14 @@ export function linkedPanel(d: AppData, source: WidgetSource): Pick<Widget, 'id'
     return panel ? { ...panel, id: block.id } : undefined
   }
   if (block?.type === 'widget' && block.widgetSource?.page) return sourceWidget(d, block.widgetSource)
-  if (block?.panelType) return { id: block.id, type: block.panelType, title: block.text || undefined, config: block.panelConfig ?? {} }
+  if (block?.panelType) return { id: block.id, type: block.panelType, title: block.text || undefined,
+    config: block.panelConfig ?? {}, style: block.panelConfig?.panelStyle }
 }
 
 export function desktopPanelConfig(source: Pick<Widget, 'config' | 'id' | 'type'>, panel: DeskWidget): Widget['config'] {
   const { panelModes, ...presentation } = panel.config.presentation ?? {}
-  const config = { ...source.config, ...presentation }
+  const config = { ...source.config, ...panel.config.sourceView, ...presentation }
+  if (presentation.panelLayout) config.panelLayout = { ...source.config.panelLayout, ...presentation.panelLayout }
   if (panelModes) {
     config.panelModes = { ...source.config.panelModes }
     for (const [mode, settings] of Object.entries(panelModes)) {

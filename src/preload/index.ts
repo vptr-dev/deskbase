@@ -85,7 +85,8 @@ const api = {
   weather: (lat: number, lon: number, f: boolean) => ipcRenderer.invoke('net:weather', lat, lon, f),
   desk: {
     active: (on: boolean, spaces?: { id: string; name: string }[], current?: string) => ipcRenderer.invoke('desk:active', on, spaces, current),
-    prepare: (spec: unknown) => ipcRenderer.invoke('desk:prepare', spec),
+    prepare: (spec: unknown, windowKey: string) => ipcRenderer.invoke('desk:prepare', spec, windowKey),
+    reassign: (previous: string, spec: unknown) => ipcRenderer.invoke('desk:reassign', previous, spec),
     show: (id: string) => ipcRenderer.invoke('desk:show', id),
     update: (spec: unknown) => ipcRenderer.invoke('desk:update', spec),
     close: (id: string) => ipcRenderer.invoke('desk:close', id),
