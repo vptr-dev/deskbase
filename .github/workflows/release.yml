@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   windows:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'Release v')
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'Publish Deskbase ')
     runs-on: windows-latest
     defaults:
       run:
@@ -36,7 +36,7 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [[ "$GITHUB_REF_NAME" == main ]]
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            [[ "$(git log -1 --format=%s)" == "Release v$version" ]]
+            [[ "$(git log -1 --format=%s)" == "Publish Deskbase $version for Windows" ]]
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - run: npm ci

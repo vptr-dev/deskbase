@@ -50,6 +50,6 @@ log = log.replace('## Unreleased', `## Unreleased\n\n## ${next} — ${date}`)
 fs.writeFileSync('CHANGELOG.md', log)
 
 run('git add package.json package-lock.json CHANGELOG.md README.md')
-run(`git commit -m "Release v${next}"`)
+run(`git commit -m "Publish Deskbase ${next} for Windows"`)
 run('git push origin HEAD:main')
 console.log(`\nPushed v${next}. GitHub Actions builds and checks the installer before publishing.`)
