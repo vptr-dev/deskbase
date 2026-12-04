@@ -48,9 +48,9 @@ function CollectionSettings({page,close}:{page:Page;close:()=>void}) {
   return <Modal title="Customize list" width={700} onClose={close}><div className="modal-body doc-tool-dialog custom-list-settings">
     <label>Description<textarea className="input" value={description} onChange={event=>setDescription(event.target.value)}/></label>
     <label>Display<select className="input" value={layout} onChange={event=>setLayout(event.target.value==='checklist'?'checklist':'list')}>
-      <option value="list">List</option><option value="checklist">Checklist</option>
+      <option value="list">Plain list</option><option value="checklist">Checklist</option>
     </select></label>
-    <label><input type="checkbox" checked={progress} onChange={event=>setProgress(event.target.checked)}/> Show progress amounts</label>
+    <label><input type="checkbox" checked={progress} onChange={event=>setProgress(event.target.checked)}/> Track completed and target amounts</label>
     <label>Group by<select className="input" value={groupBy} onChange={event=>setGroupBy(event.target.value)}>
       <option value="category">Category</option><option value="status">Status</option><option value="none">None</option>
       {fields.map(field=><option key={field.id} value={field.id}>{field.name}</option>)}
@@ -282,8 +282,15 @@ export function Collection({page}:{page:Page}):JSX.Element{
   }
   return <section className="list-tracker custom-list" data-list-layout={options.layout} aria-label="Custom list">
     {options.description.trim() && <p className="list-description">{options.description}</p>}
+    <form className="tracker-add" onSubmit={e=>{e.preventDefault();saveEntry()}}>
+      <label>Item name<input className="input" aria-label="List item" required value={title} onChange={e=>{setTitle(e.target.value);confirm(false)}}/></label>
+      <label>Category (optional)<input className="input" list={categoryList} placeholder="Optional" value={category} onChange={e=>setCategory(e.target.value)}/></label>
+      <datalist id={categoryList}>{categories.map(c=><option key={c}>{c}</option>)}</datalist>
+      <button className="btn btn-sm">{duplicate?'Save anyway':edit?'Save':'Add'}</button>{edit&&<Button small onClick={clear}>Cancel</Button>}
+      {duplicate && <span className="danger small" role="alert">An entry already has that title.</span>}
+    </form>
     <div className="row wrap gap-sm">
-      <input className="input input-sm list-search" type="search" placeholder="Search entries" aria-label="Search entries" value={query} onChange={event=>setQuery(event.target.value)}/>
+      {rows.length > 0 && <input className="input input-sm list-search" type="search" placeholder="Search entries" aria-label="Search entries" value={query} onChange={event=>setQuery(event.target.value)}/>}
       {!!categories.length && <SourceSelect label="Category" value={categories.includes(filter)?filter:''} onChange={setFilter} options={[{value:'',label:'All categories'},...categories.map(value=>({value,label:value}))]} />}
       {!!statuses.length && <SourceSelect label="Status" value={statuses.includes(status)?status:''} onChange={setStatus} options={[{value:'',label:'All statuses'},...statuses.map(value=>({value,label:value}))]} />}
       <MenuButton title="List options" icon="ellipsis" items={[
@@ -291,22 +298,12 @@ export function Collection({page}:{page:Page}):JSX.Element{
         ...(rows.length ? [{ label: 'Select entries', checked: selecting, onClick: () => { setSelecting(!selecting);changeSelection([]) } }] : []),
         { label: 'Import CSV', icon: 'upload', onClick: () => setModal('csv') },
         { label: 'Export', icon: 'download', onClick: () => setModal('export') },
-        ...[{value:'added',label:'Added order'},{value:'asc',label:'Title A–Z'},{value:'desc',label:'Title Z–A'}].map(item=>({label:item.label,checked:sort===item.value,onClick:()=>setSort(item.value)})),
+        ...(rows.length ? [{value:'added',label:'Added order'},{value:'asc',label:'Title A–Z'},{value:'desc',label:'Title Z–A'}].map(item=>({label:item.label,checked:sort===item.value,onClick:()=>setSort(item.value)})) : []),
         ...(rows.some(row=>row.series)?[{ label: 'Group by series', checked: group, onClick: () => groupBySeries(!group) }]:[])
       ]} />
     </div>
-    {!!rows.length && <PreferenceGroup label="Pick an entry"><div className="row wrap gap-xs">
-      {rows.some(row=>row.minutes) && <input className="input input-sm w-80" type="number" aria-label="Available minutes" min="1" placeholder="Min" value={time} onChange={e=>setTime(e.target.value)}/>}
-      <Button small disabled={!visible.length} onClick={()=>pick(visible[Math.floor(Math.random()*visible.length)].id)}>Pick an entry</Button>
-      {visible.some(r=>r.id===picked) && <strong>{visible.find(r=>r.id===picked)?.name}</strong>}
-    </div></PreferenceGroup>}
-    <form className="tracker-add" onSubmit={e=>{e.preventDefault();saveEntry()}}>
-      <label>Title<input className="input" aria-label="List item" required value={title} onChange={e=>{setTitle(e.target.value);confirm(false)}}/></label>
-      <label>Category<input className="input" list={categoryList} placeholder="Optional" value={category} onChange={e=>setCategory(e.target.value)}/></label>
-      <datalist id={categoryList}>{categories.map(c=><option key={c}>{c}</option>)}</datalist>
-      <button className="btn btn-sm">{duplicate?'Save anyway':edit?'Save':'Add'}</button>{edit&&<Button small onClick={clear}>Cancel</Button>}
-      {duplicate && <span className="danger small" role="alert">An entry already has that title.</span>}
-    </form>
+
+
     {!!selection.length && <div className="row gap-sm wrap"><span>{selection.length} selected</span><input className="input" aria-label="Move selection to category" value={moveTo} onChange={e=>setMoveTo(e.target.value)}/>
       <Button small disabled={!moveTo.trim()} onClick={()=>{updatePage(page.id,p=>{for(const r of p.entries || [])if(selection.includes(r.id))r.category=moveTo.trim()});changeSelection([]);setMoveTo('');toast('Entries moved',{undo:true})}}>Move selected</Button>
     </div>}
@@ -315,7 +312,7 @@ export function Collection({page}:{page:Page}):JSX.Element{
       if(group)entries.sort((a,b)=>(a.installment ?? Infinity)-(b.installment ?? Infinity))
       const next=group && name!=='Standalone' ? entries.find(r=>r.status!==options.statuses.at(-1) || !r.status) : undefined
       const description=!group && options.groupBy==='category' ? options.categories.find(item=>item.name===name)?.description : undefined
-      return <section key={name} className="list-group">{name && <h3>{name}</h3>}{description && <p className="list-description">{description}</p>}{entries.map(row=><div key={row.id} data-widget-item={row.name}>
+      return <section key={name} className="list-group">{name && (name !== 'Unsorted' || groups.size > 1) && <h3>{name}</h3>}{description && <p className="list-description">{description}</p>}{entries.map(row=><div key={row.id} data-widget-item={row.name}>
         <div className="list-entry">
           {selecting && <input type="checkbox" aria-label={'Select '+row.name} checked={selection.includes(row.id)} onChange={e=>changeSelection(e.target.checked?[...selection,row.id]:selection.filter(id=>id!==row.id))}/>}
           {(options.progress || options.layout==='checklist') && <Checkbox checked={row.done>=row.target} onChange={checked=>editRow(row.id,{done:checked?row.target:0})}/>}
@@ -339,6 +336,11 @@ export function Collection({page}:{page:Page}):JSX.Element{
         })}/>}
       </div>)}</section>
     })}
+    {!!rows.length && <PreferenceGroup label="Pick an entry"><div className="row wrap gap-xs">
+      {rows.some(row=>row.minutes) && <input className="input input-sm w-80" type="number" aria-label="Available minutes" min="1" placeholder="Min" value={time} onChange={e=>setTime(e.target.value)}/>}
+      <Button small disabled={!visible.length} onClick={()=>pick(visible[Math.floor(Math.random()*visible.length)].id)}>Pick an entry</Button>
+      {visible.some(r=>r.id===picked) && <strong>{visible.find(r=>r.id===picked)?.name}</strong>}
+    </div></PreferenceGroup>}
     {!!page.removedEntries?.length && <details><summary>Recently removed ({page.removedEntries.length})</summary>{page.removedEntries.map(row=><div className="row between" key={row.id}>
       {row.name}<Button small onClick={()=>updatePage(page.id,p=>{
         if(!p.entries?.some(r=>r.id===row.id))(p.entries??=[]).push(row)

@@ -1,3 +1,5 @@
+import { MIN_PANEL_WIDTH, MIN_PANEL_HEIGHT } from '../../../shared/panelBounds'
+import { PanelResizeEdges } from '../components/PanelResizeEdges'
 import { CatalogTagEditor, CatalogTagLabels, type CatalogTagCard } from '../components/CatalogTagEditor'
 import { cardTags, catalogTagNames } from '../lib/catalogTags'
 import { isDesktopLauncher } from '../../../shared/desktop-launcher'
@@ -13,7 +15,7 @@ import { scheduledSwitch, switchRules, WEEKDAYS } from '../lib/workspaceSchedule
 import type { WorkspaceSwitchRule } from '../types'
 import { groupPanelChoices, panelFamily } from '../../../shared/panel-families'
 import { joinedPanelEdges } from '../../../shared/panel-joins'
-import { combineDesktopPanels, desktopJoinStyle, desktopPanelMinimum, desktopPanelStyle, moveStackPanel, panelDisplay, resetDesktopPanelPosition, samePanelStack, setStackControls, showStackPanel, stackDesktopPanels, stackMembers, syncStackPosition, unstackDesktopPanel, visibleDesktopPanels } from '../lib/desktop'
+import { combineDesktopPanels, desktopJoinStyle, desktopPanelStyle, moveStackPanel, panelDisplay, resetDesktopPanelPosition, samePanelStack, setStackControls, showStackPanel, stackDesktopPanels, stackMembers, syncStackPosition, unstackDesktopPanel, visibleDesktopPanels } from '../lib/desktop'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { NewWorkspace } from '../components/NewWorkspace'
 import { act, getData, useData } from '../store'
@@ -26,7 +28,7 @@ import { WidgetBody, WIDGETS, widgetDef, widgetTitle } from '../components/Widge
 import { PanelBody } from '../components/PanelBody'
 import { DeskLookPicker, PanelAppearanceFields, PanelSettingsTabs, TitleField, WidgetConfigFields, Field } from '../components/WidgetConfig'
 import { Button, MenuButton, Modal, PreferenceGroup, Segmented, SourceSelect, Toggle } from '../components/ui'
-import { gridAppearance, gridInterval, gridMode, gridOrigin, gridPattern, snapPanel, type GridAppearance, type GridOrigin } from '../../../shared/desktop-grid'
+import { gridAppearance, gridInterval, gridMode, gridOrigin, gridPattern, snapPanel, resizePanel, type PanelDragMode, type GridAppearance, type GridOrigin } from '../../../shared/desktop-grid'
 import { uid } from '../lib/util'
 import { Glyph, Icon } from '../components/Icon'
 import { initialConfig } from './DashboardPage'
@@ -73,7 +75,7 @@ function mapWorkArea(rect: Rect, displays: DisplayInfo[], fallback: Rect): Rect 
   return area
 }
 
-/** Miniature of all screens with every widget; drag to move, drag the corner to resize. */
+/** Miniature of all screens with every widget; drag to move, drag a border to resize. */
 function ScreenMap({ widgets, displays, selected, onSelect, readOnly, movingGrid, canArrange = !readOnly }: { readOnly?: boolean; canArrange?: boolean; movingGrid?: boolean; widgets: DeskWidget[]; displays: DisplayInfo[]; selected: string | null; onSelect: (id: string) => void }): JSX.Element {
   const data = useData(d => d)
   const ref = useRef<HTMLDivElement>(null)
@@ -99,21 +101,20 @@ function ScreenMap({ widgets, displays, selected, onSelect, readOnly, movingGrid
   const map = useRef<HTMLDivElement>(null)
   const [stackTarget, setStackTarget] = useState<string | null>(null)
   const px = (r: Rect): React.CSSProperties => ({ left: (r.x - box.x) * k, top: (r.y - box.y) * k, width: r.width * k, height: r.height * k })
-  const snapAt = (rect: Rect, step: number, panel: DeskWidget, mode: 'move' | 'resize') => {
+  const snapAt = (rect: Rect, step: number, panel: DeskWidget, mode: PanelDragMode) => {
     const area = mapWorkArea(rect, displays, box)
     const neighbors = widgets.filter(w => w.id !== panel.id && !samePanelStack(w, panel) && !w.hidden && (!panel.group || w.group !== panel.group))
     const next = snapPanel(rect, area, neighbors.map(w => rectOf(w, displays)), origin, step, mode)
     return { ...next, right: next.x + next.width, bottom: next.y + next.height }
   }
 
-  const drag = (e: React.PointerEvent, w: DeskWidget, mode: 'move' | 'resize'): void => {
+  const drag = (e: React.PointerEvent, w: DeskWidget, mode: PanelDragMode): void => {
     if (readOnly || e.button !== 0) return
     if (!canArrange) { onSelect(w.id); return }
     e.preventDefault()
     e.stopPropagation()
     onSelect(w.id)
     const start = rectOf(w, displays)
-    const [minWidth,minHeight] = desktopPanelMinimum(w,data)
     const sx = e.clientX
     const sy = e.clientY
     const mates=widgets.filter(panel=>panel.id===w.id || (w.group && panel.group===w.group && !panel.hidden))
@@ -147,9 +148,10 @@ function ScreenMap({ widgets, displays, selected, onSelect, readOnly, movingGrid
         }},{key:'deskmap:'+w.id})
         return
       }
-      const size = snapAt({ ...start, width: Math.max(minWidth, start.width + dx), height: Math.max(minHeight, start.height + dy) }, step, w, mode)
+      const snapped = snapAt(resizePanel(start, dx, dy, mode, MIN_PANEL_WIDTH, MIN_PANEL_HEIGHT), step, w, mode)
+      const size = resizePanel(snapped, 0, 0, mode, MIN_PANEL_WIDTH, MIN_PANEL_HEIGHT)
       patchDesk(w.id, (x) => {
-        x.x = start.x; x.y = start.y; x.w = Math.max(minWidth, size.right - start.x); x.h = Math.max(minHeight, size.bottom - start.y)
+        x.x = size.x; x.y = size.y; x.w = size.width; x.h = size.height
       }, 'deskmap:' + w.id)
     }
     const up = (event: PointerEvent): void => {
@@ -180,13 +182,12 @@ function ScreenMap({ widgets, displays, selected, onSelect, readOnly, movingGrid
     const dx=e.key==='ArrowLeft'?-distance:e.key==='ArrowRight'?distance:0
     const dy=e.key==='ArrowUp'?-distance:e.key==='ArrowDown'?distance:0
     const fit=(n:number,min:number,max:number)=>Math.max(min,Math.min(max,n))
-    const [minWidth,minHeight] = desktopPanelMinimum(w,data)
     const r=rectOf(w,displays)
     const snapped = e.shiftKey ? snapAt({ ...r, width: r.width + dx, height: r.height + dy }, distance, w, 'resize')
       : snapAt({ ...r, x: r.x + dx, y: r.y + dy }, distance, w, 'move')
     if(e.shiftKey)patchDesk(w.id,panel=>{
-        if(dx)panel.w=fit(snapped.right-r.x,minWidth,box.x+box.width-r.x)
-        if(dy)panel.h=fit(snapped.bottom-r.y,minHeight,box.y+box.height-r.y)
+        if(dx)panel.w=fit(snapped.right-r.x,MIN_PANEL_WIDTH,box.x+box.width-r.x)
+        if(dy)panel.h=fit(snapped.bottom-r.y,MIN_PANEL_HEIGHT,box.y+box.height-r.y)
     },'deskmap:'+w.id)
     else {
       const moveX=dx ? fit(snapped.x,box.x,box.x+box.width-r.width)-r.x : 0
@@ -236,7 +237,7 @@ function ScreenMap({ widgets, displays, selected, onSelect, readOnly, movingGrid
               <Icon name={widgetDef(w.type).icon} size={Math.max(10, Math.min(18, r.height * k * 0.4))} />
               {count > 1 && <span className="map-stack-count" aria-label={count + ' stacked panels'}>{count}</span>}
               {stackTarget === w.id && <span className="map-stack-drop">Drop to stack</span>}
-              {canArrange && selected === w.id && <span className="map-resize" onPointerDown={(e) => drag(e, w, 'resize')} />}
+              {canArrange && selected === w.id && <PanelResizeEdges onDrag={(event, edge) => drag(event, w, edge)} />}
             </div>
           )
         })}
@@ -291,10 +292,12 @@ function Preview({ w, st, patch, displays, max = 300, dimensions }: {
   const heading = desktopTitleLayout(config.panelLayout, w.config)
   return (
     <div className="desk-preview" ref={preview}>
-      <div className="desk-preview-scale" style={{ width: r.width, height: r.height, transform: `scale(${k})`, marginBottom: (r.height * k) - r.height, marginRight: (r.width * k) - r.width }}>
+      <div className="desk-preview-frame" style={{ width: r.width * k, height: r.height * k }}>
+        <div className="desk-preview-scale" style={{ width: r.width, height: r.height, transform: `scale(${k})` }}>
         <div className={`dw preview wt-${type} ${widgetClass(st)}`} data-theme={st.theme === 'auto' ? undefined : st.theme} style={widgetVars(st)}>
           {st.header && title && heading.title !== 'hidden' && <div className="dw-head" data-position={heading.title} data-align={heading.titleAlign}><span className="widget-title ellipsis">{title}</span></div>}
           <PanelBody desktop config={config}><DesktopPanelContent w={w} patch={patch} /></PanelBody>
+        </div>
         </div>
       </div>
     </div>
@@ -719,11 +722,10 @@ function PlaceFields({ w, displays }: { w: DeskWidget; displays: DisplayInfo[] }
   const savedButton=w.type!=='button' ? source?.config.footerButton : undefined
   const [movingButton,setMovingButton]=useState(false)
   const r = rectOf(w, displays)
-  const [minWidth,minHeight]=desktopPanelMinimum(w)
   const set = (k: string, v: any): void => patchDesk(w.id, (x) => { x.config[k] = v }, 'dcfg:' + w.id + k)
   const num = (k: 'x' | 'y' | 'w' | 'h', v: number): void => patchDesk(w.id, (x) => {
     if (x.w <= 0 || x.h <= 0) { x.x = r.x; x.y = r.y; x.w = r.width; x.h = r.height }
-    x[k] = k === 'w' ? Math.max(minWidth, v) : k === 'h' ? Math.max(minHeight, v) : v
+    x[k] = k === 'w' ? Math.max(MIN_PANEL_WIDTH, v) : k === 'h' ? Math.max(MIN_PANEL_HEIGHT, v) : v
   }, 'dnum:' + w.id + k)
   return (
     <div className="form-grid">
@@ -748,14 +750,14 @@ function PlaceFields({ w, displays }: { w: DeskWidget; displays: DisplayInfo[] }
       <Field label="Reset"><Button small icon="refresh" onClick={() => void resetDesktopPanelPosition(w.id)}>Reset position</Button></Field>
       <Field label="Position">
         <div className="panel-number-pair">
-          <label>X<input className="input input-sm" type="number" value={Math.round(r.x)} onChange={(e) => num('x', Number(e.target.value) || 0)} /></label>
-          <label>Y<input className="input input-sm" type="number" value={Math.round(r.y)} onChange={(e) => num('y', Number(e.target.value) || 0)} /></label>
+          <PanelCoordinate label="X" value={r.x} save={value => num('x', value)} />
+          <PanelCoordinate label="Y" value={r.y} save={value => num('y', value)} />
         </div>
       </Field>
       <Field label="Size">
         <div className="panel-number-pair">
-          <label>Width<input className="input input-sm" type="number" min={minWidth} value={Math.round(r.width)} onChange={(e) => num('w', Number(e.target.value) || 0)} /></label>
-          <label>Height<input className="input input-sm" type="number" min={minHeight} value={Math.round(r.height)} onChange={(e) => num('h', Number(e.target.value) || 0)} /></label>
+          <PanelCoordinate label="Width" min={MIN_PANEL_WIDTH} value={r.width} save={value => num('w', value)} />
+          <PanelCoordinate label="Height" min={MIN_PANEL_HEIGHT} value={r.height} save={value => num('h', value)} />
         </div>
       </Field>
       {displays.length > 0 && (
@@ -779,6 +781,19 @@ function PlaceFields({ w, displays }: { w: DeskWidget; displays: DisplayInfo[] }
 }
 
 /** Settings of one panel, opened right under its row. */
+function PanelCoordinate({ label, value, min, save }: { label: string; value: number; min?: number; save: (n: number) => void }): JSX.Element {
+  return <label>{label}<input className="input input-sm" type="number" min={min} key={Math.round(value)}
+    defaultValue={Math.round(value)} onKeyDown={event => {
+      if (event.key === 'Enter') event.currentTarget.blur()
+      if (event.key === 'Escape') { event.currentTarget.value = String(Math.round(value)); event.currentTarget.blur() }
+    }} onBlur={event => {
+      const field = event.currentTarget
+      const next = Number.isFinite(field.valueAsNumber) ? Math.max(min ?? -Infinity, Math.round(field.valueAsNumber)) : Math.round(value)
+      field.value = String(next)
+      if (next !== Math.round(value)) save(next)
+    }} /></label>
+}
+
 function Inspector({ w, displays, editing }: { w: DeskWidget; displays: DisplayInfo[]; editing: boolean }): JSX.Element {
   const [tab, setTab] = useState<'content' | 'layout' | 'style' | 'place' | 'stack'>('content')
   const [size,setSize]=useState<'actual'|'compact'|'wide'>('actual')
@@ -911,9 +926,14 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
   const [scale, setScale] = useState(1)
   const [screen, setScreen] = useState<number | undefined>(undefined)
   const [tab, setTab] = useState<'content' | 'layout' | 'style'>('content')
-  const [draft, setDraft] = useState<DeskWidget>(() => draftOf('clock', 1))
+  const [draft, setDraft] = useState<DeskWidget | null>(null)
   const [count, setCount] = useState(0)
-  const patch: Patch = (fn) => setDraft((d) => { const c: DeskWidget = JSON.parse(JSON.stringify(d)); fn(c); return c })
+  const patch: Patch = edit => setDraft(current => {
+    if (!current) return null
+    const copy = structuredClone(current)
+    edit(copy)
+    return copy
+  })
   const term = q.trim().toLowerCase()
   const available = WIDGETS.filter(w => isStandaloneDesktopPanel(w.type) &&
     (w.name + ' ' + w.desc + ' ' + (panelFamily(w.type,true)?.name ?? '')).toLowerCase().includes(term))
@@ -924,18 +944,18 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
   const list = available.filter(w => categoryOf(w) === cat)
   const groups = cat === 'Launchers' ? list.map(item => ({ key: item.type, name: item.name, desc: item.desc, items: [item] })) : groupPanelChoices(list,true)
   const family=groups.find(group=>group.key===familyKey)
-  const link = draft.config.deskLink as WidgetSource | undefined
+  const link = draft?.config.deskLink as WidgetSource | undefined
   const selectedSource = link && sourceItems.find(item=>item.key===panelSourceKey(link))
-  const showDraft = cat==='Page panels' ? !!selectedSource : !link && categoryOf(widgetDef(draft.type))===cat
+  const showDraft = draft && (cat !== 'Page panels' || !!selectedSource)
 
   const pick = (type: WidgetType): void => { setDraft(draftOf(type, scale)); setTab('content') }
   const fromSource = (item: NamedPanel): DeskWidget => ({ ...draftOf(item.type,scale),config:{deskLink:item.source} })
   const pickSource=(item:NamedPanel):void=>{setDraft(fromSource(item));setTab('content')}
   const resize = (k: number): void => {
+    if (!draft) return
     setScale(k)
     const [w,h]=panelSize(draft.type)
-    const [minWidth,minHeight]=desktopPanelMinimum(draft,data)
-    patch(x=>{x.w=Math.max(minWidth,Math.round(w*k));x.h=Math.max(minHeight,Math.round(h*k))})
+    patch(x=>{x.w=Math.max(MIN_PANEL_WIDTH,Math.round(w*k));x.h=Math.max(MIN_PANEL_HEIGHT,Math.round(h*k))})
   }
   const add = async (d: DeskWidget, close: boolean): Promise<void> => {
     if (d.config.deskLink && !linkedPanel(getData(),d.config.deskLink)) return
@@ -944,14 +964,13 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
     setCount((n) => n + 1)
     if (close) { useDesk.setState({ selected: id }); onClose() }
   }
-  const def = widgetDef(draft.type)
   return (
     <Modal onClose={onClose} width={1080} className="add-panel panel-settings" title="Add a panel">
       <div className="add-panel-layout">
         <nav className="add-panel-cats">
-          <div className="add-panel-search"><Icon name="search" size={14} /><input autoFocus className="input-bare" placeholder="Search panels" value={q} onChange={e=>{setQ(e.target.value);setFamilyKey('')}} /></div>
+          <div className="add-panel-search"><Icon name="search" size={14} /><input autoFocus className="input-bare" placeholder="Search panels" value={q} onChange={e=>{setQ(e.target.value);setFamilyKey('');setDraft(null)}} /></div>
           {CATS.map((c) => (
-            <button key={c.id} className={cat === c.id ? 'active' : ''} onClick={()=>{setCat(c.id);setFamilyKey('')}}>
+            <button key={c.id} className={cat === c.id ? 'active' : ''} onClick={()=>{setCat(c.id);setFamilyKey('');setDraft(null)}}>
               <Icon name={c.icon} size={14} /><span className="grow">{c.id}</span>
               <span className="muted small">{c.id === 'Page panels' ? sourceItems.length : c.id === 'Launchers' ? available.filter(w => categoryOf(w) === c.id).length : groupPanelChoices(available.filter(w=>categoryOf(w)===c.id),true).length}</span>
             </button>
@@ -962,7 +981,7 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
             <header className="panel-family-header"><Button small kind="ghost" icon="left" title={`Back to ${cat}`} onClick={()=>setFamilyKey('')}/><h3>{family.name}</h3></header>
             <div className="desktop-picker-variants">
             {family.items.map((w) => (
-            <button key={w.type} className={`widget-pick glass ${!link && draft.type === w.type ? 'active' : ''}`} onClick={() => pick(w.type)} onDoubleClick={() => { void add(draftOf(w.type, scale), true) }}>
+            <button key={w.type} className={`widget-pick glass ${showDraft && !link && draft.type === w.type ? 'active' : ''}`} onClick={() => pick(w.type)} onDoubleClick={() => { void add(draftOf(w.type, scale), true) }}>
               <span className="widget-pick-icon"><Icon name={w.icon} size={18} /></span>
               <span className="strong">{w.name}</span>
               <span className="muted small">{w.desc}</span>
@@ -970,8 +989,8 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
             ))}</div></section> : groups.map(group=>{
               const item=group.items[0]
               const multiple=group.items.length>1
-              return <button type="button" key={group.key} className={'widget-pick glass'+(!link && group.items.some(w=>w.type===draft.type)?' active':'')}
-                onClick={()=>multiple?setFamilyKey(group.key):pick(item.type)}
+              return <button type="button" key={group.key} className={'widget-pick glass'+(showDraft && !link && group.items.some(w=>w.type===draft.type)?' active':'')}
+                onClick={()=>{ if (multiple) { setFamilyKey(group.key); setDraft(null) } else pick(item.type) }}
                 onDoubleClick={()=>{if(!multiple)void add(draftOf(item.type,scale),true)}}>
                 <span className="widget-pick-icon"><Icon name={item.icon} size={18}/></span>
                 <span className="strong">{multiple?group.name:item.name}</span><span className="muted small">{multiple?group.desc:item.desc}</span>
@@ -982,7 +1001,7 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
         <div className="add-panel-setup">
           {!showDraft ? <p className="muted small">Choose a panel to preview it.</p> : <>
           <Preview w={draft} st={desktopPanelStyle(draft,data)} patch={patch} displays={displays} max={320} />
-          <strong>{selectedSource?.name || def.name}</strong>
+          <strong>{selectedSource?.name || widgetDef(draft.type).name}</strong>
           <PanelSettingsTabs value={tab} onChange={setTab} />
           <div className="add-panel-fields">
             {tab === 'content' ? link ? <p className="panel-link-note">Content follows the linked page or panel.</p>
@@ -1103,7 +1122,7 @@ export function DesktopPage(): JSX.Element {
           </div>
         </details>
         <small className="muted">{movingGrid ? 'Drag the monitor map or use arrow keys to move the grid on every screen.'
-          : 'Drag a panel onto another to stack them. Hold Alt to move without stacking. Use the arrow keys to move a focused panel or Shift and arrows to resize.'}</small>
+          : 'Drag a panel to move it or a border to resize it. Drop onto another panel to stack. Hold Alt for free placement.'}</small>
       </>}
       <ScreenMap widgets={panels} displays={displays} selected={selected} canArrange={editing} movingGrid={editing && movingGrid} onSelect={(id) => useDesk.setState({ selected: id })} />
       <div className="desk-list">

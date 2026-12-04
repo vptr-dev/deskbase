@@ -19,3 +19,7 @@ export function blockWidth(block: Block): number {
   const imageWidth = Number(block.style)
   return block.type === 'image' && validBlockWidth(imageWidth) ? imageWidth : 100
 }
+
+export function panelBlock(block: Block): boolean {
+  return ['panel', 'widget', 'tool', 'database', 'connection', 'studio', 'mood-board'].includes(block.type)
+}

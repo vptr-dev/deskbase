@@ -79,6 +79,15 @@ if (!process.versions.electron) {
       if (!win.isDestroyed() && win.webContents.debugger.isAttached()) win.webContents.debugger.detach()
     }
   }
+  async function mouseDrag(win, from, to) {
+    const debuggerApi = win.webContents.debugger
+    debuggerApi.attach('1.3')
+    try {
+      await debuggerApi.sendCommand('Input.dispatchMouseEvent', { type:'mousePressed', ...from, button:'left', buttons:1, clickCount:1 })
+      await debuggerApi.sendCommand('Input.dispatchMouseEvent', { type:'mouseMoved', ...to, button:'left', buttons:1 })
+      await debuggerApi.sendCommand('Input.dispatchMouseEvent', { type:'mouseReleased', ...to, button:'left', buttons:0, clickCount:1 })
+    } finally { debuggerApi.detach() }
+  }
   async function choose(win, label) {
     const code = '[...document.querySelectorAll(".widget-action-popover button")].find(b => b.innerText.trim() === ' + JSON.stringify(label) + ').click()'
     try {await evaluate(win,code)} catch(error) {
@@ -120,6 +129,16 @@ if (!process.versions.electron) {
       assert.equal(await evaluate(main, '__desk.getData().desktop.screenGrid'), 'off')
       console.log('Saved and native bounds match after a second Electron launch.');return
     }
+    await evaluate(main, `document.querySelector('button[aria-label="Keybinds"]').click()`)
+    const editSearch = 'button[aria-label="Change Search and commands shortcut"]'
+    await waitFor('editable keybinds', () => evaluate(main, '!!document.querySelector('+JSON.stringify(editSearch)+')'))
+    await evaluate(main, `document.querySelector('${editSearch}').click()`)
+    await evaluate(main, `document.querySelector('${editSearch}').dispatchEvent(new KeyboardEvent('keydown', {key:'F8', bubbles:true, cancelable:true}))`)
+    await waitFor('search binding saved', () => evaluate(main, "__desk.getData().settings.shortcuts?.search === 'F8'"))
+    await evaluate(main, `window.dispatchEvent(new KeyboardEvent('keydown', {key:'F8', bubbles:true, cancelable:true}))`)
+    await waitFor('rebound shortcut opens search', () => evaluate(main, `!!document.querySelector('input[placeholder="Search pages, tasks, or commands"]')`))
+    await evaluate(main, `window.dispatchEvent(new KeyboardEvent('keydown', {key:'F8', bubbles:true, cancelable:true}))`)
+    await evaluate(main, `[...document.querySelectorAll('.keybinds-page button')].find(b => b.textContent === 'Restore default app shortcuts').click()`)
     const created = await evaluate(main, `(async () => {
       const previous = __desk.getData().assistant.settings.access
       const now = Date.now()
@@ -235,6 +254,8 @@ if (!process.versions.electron) {
     await choose(tasks.win, 'Switch to desktop Edit')
     await evaluate(main, `__desk.act(d => { d.settings.theme = ${JSON.stringify(priorAppTheme)}; d.desktop.style.theme = ${JSON.stringify(priorDesktopTheme)} })`)
     await waitFor('desktop Edit mode', () => evaluate(tasks.win, '!!document.querySelector(".dw.editing")'))
+    assert.equal(await evaluate(tasks.win, 'document.querySelectorAll(".dw.editing .panel-resize-edge").length'), 8)
+    assert.equal(await evaluate(tasks.win, '!!document.querySelector(".dw.editing .dw-move-surface")'), true)
     await rightClick(tasks.win, '.dw')
     await choose(tasks.win, 'Switch to desktop View')
     await waitFor('desktop View mode', () => evaluate(tasks.win, '!!document.querySelector(".dw:not(.editing)")'))
@@ -393,6 +414,32 @@ if (!process.versions.electron) {
         bounds.right <= innerWidth && bounds.bottom <= innerHeight
     })()`))
     await evaluate(main, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+    await evaluate(main, `__desk.act(d => d.pages['native-linked-planner'].blocks.push(
+      { id:'selection-probe', type:'p', text:'**Select this phrase**' },
+      { id:'sizing-probe', type:'panel', text:'', panelType:'note', panelConfig:{}, layoutWidth:60, panelHeight:150 }
+    ))`)
+    const textStart = await waitFor('formatted text ready to select', () => evaluate(main, `(() => {
+      const text = document.querySelector('[data-block="selection-probe"] .rich strong')
+      if (!text) return
+      text.scrollIntoView({block:'center'})
+      const r = text.getBoundingClientRect()
+      return {x:r.left+1,y:r.top+r.height/2}
+    })()`))
+    await mouseDrag(main, textStart, {x:textStart.x+68,y:textStart.y})
+    assert.match(await evaluate(main, 'getSelection().toString()'), /Select/)
+    const corner = await evaluate(main, `(() => {
+      const handle = document.querySelector('[data-block="sizing-probe"] .inline-panel-resize')
+      handle.scrollIntoView({block:'center'})
+      const r = handle.getBoundingClientRect()
+      return {x:r.left+r.width/2,y:r.top+r.height/2}
+    })()`)
+    await mouseDrag(main, corner, {x:corner.x-42,y:corner.y+48})
+    await waitFor('empty panel keeps its resized frame', () => evaluate(main, `(() => {
+      const b = __desk.getData().pages['native-linked-planner'].blocks.find(b=>b.id==='sizing-probe')
+      const frame = document.querySelector('[data-block="sizing-probe"] .block-main')
+      return b.layoutWidth < 60 && b.panelHeight >= 196 && Math.abs(frame.offsetHeight-b.panelHeight) <= 1
+    })()`))
+    await evaluate(main, `__desk.act(d => { const page=d.pages['native-linked-planner']; page.blocks=page.blocks.filter(b=>!['selection-probe','sizing-probe'].includes(b.id)) })`)
     console.log('Sidebar menu anchoring, page settings, nested headings and merge columns passed.')
 
     await evaluate(main, `__desk.act(d => { d.pages['native-linked-planner'].blocks.push({ id: 'slash-scope-test', type: 'p', text: '' }) })`)
@@ -422,7 +469,7 @@ if (!process.versions.electron) {
     })()`))
     await waitFor('block picker contains only blocks and no panel controls', () => evaluate(main, `(() => {
       const picker = document.querySelector(${JSON.stringify(blockBrowser)})
-      return !!picker?.querySelector('.creation-group[aria-label="Essential blocks"]') &&
+      return ['Writing','Lists','Page layout','Links and media','Data and actions'].every(group => picker?.querySelector('.creation-group[aria-label="' + group + '"]')) &&
         !picker.querySelector('.creation-group[aria-label="Essential panels"], .catalog-secondary-heading, .catalog-pin, .catalog-tag-filters')
     })()`))
     await setInput(main, blockSearch, 'database')
@@ -433,8 +480,9 @@ if (!process.versions.electron) {
     const panelBrowser = '[role="dialog"][aria-label="Insert a panel"]'
     await waitFor('panel-only picker', () => evaluate(main, `(() => {
       const picker = document.querySelector(${JSON.stringify(panelBrowser)})
-      return !!picker?.querySelector('.creation-group[aria-label="Essential panels"]') &&
-        !picker.querySelector('.creation-group[aria-label="Essential blocks"]')
+      return !!picker?.querySelector('.creation-group[aria-label="Planning"]') &&
+        [...picker.querySelectorAll('.type-card strong')].some(label => label.textContent === 'Calendar') &&
+        !picker.querySelector('.catalog-secondary-heading, .creation-group[aria-label="Essential panels"]')
     })()`))
     const panelSearch = panelBrowser + ' input[type="search"]'
     await setInput(main, panelSearch, 'database')
@@ -602,6 +650,21 @@ if (!process.versions.electron) {
     console.log('Confirmed deletion and undo worked for both workspace kinds.')
 
     await setSelect(main, '[aria-label="Desktop mode"]', 'edit')
+    await evaluate(main, `[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Add panel').click()`)
+    await waitFor('desktop catalog opened', () => evaluate(main, '!!document.querySelector(".add-panel-cats")'))
+    await evaluate(main, `[...document.querySelectorAll('.add-panel-cats button')].find(b=>b.textContent.includes('Utilities')).click()`)
+    assert.equal(await evaluate(main, '!!document.querySelector(".add-panel .desk-preview, .add-panel .widget-pick.active")'), false)
+    await evaluate(main, `document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`)
+    await evaluate(main, `document.querySelector('.desk-entry:not(.open) .desk-item')?.click()`)
+    await waitFor('desktop preview', () => evaluate(main, '!!document.querySelector(".desk-entry.open .desk-preview-frame")'))
+    await evaluate(main, `[...document.querySelectorAll('.desk-entry.open .segmented button')].find(b=>b.textContent==='Compact').click()`)
+    await waitFor('compact preview centered on a neutral surface', () => evaluate(main, `(() => {
+      const preview = document.querySelector('.desk-entry.open .desk-preview')
+      const card = preview?.querySelector('.dw.preview')?.getBoundingClientRect()
+      const frame = preview?.getBoundingClientRect()
+      return card && Math.abs((card.left+card.right)-(frame.left+frame.right))<3 &&
+        Math.abs((card.top+card.bottom)-(frame.top+frame.bottom))<3 && getComputedStyle(preview).backgroundImage==='none'
+    })()`))
     const gridPicker = '.desktop-grid-toolbar select'
     await waitFor('Windows grid settings', () => evaluate(main, `!!document.querySelector('${gridPicker}')`))
     await evaluate(main, 'document.querySelector(".desktop-grid-toolbar:not([open]) > summary")?.click()')
@@ -732,6 +795,45 @@ if (!process.versions.electron) {
     const selectTab = (container, name) => evaluate(main, `[...document.querySelectorAll(${JSON.stringify(container + ' .panel-settings-tabs [role=tab]')})].find(tab => tab.textContent === ${JSON.stringify(name)}).click()`)
     const openGroup = (container, name) => evaluate(main, `[...document.querySelectorAll(${JSON.stringify(container + ' details > summary')})].find(summary => summary.textContent.trim() === ${JSON.stringify(name)}).click()`)
     await waitFor('dashboard panel ready', () => evaluate(main, '!!document.querySelector(".dash.editing .wt-note")'))
+    const openGallery = () => evaluate(main, `[...document.querySelectorAll('.dash-toolbar button')].find(b=>b.textContent==='Add panel').click()`)
+    await openGallery()
+    await setInput(main,'.widget-gallery-search input','countdown')
+    await waitFor('direct deadline search result', () => evaluate(main, "document.querySelector('.widget-gallery .strong')?.textContent === 'Deadline'"))
+    await evaluate(main, `document.querySelector('.widget-gallery .widget-pick').click()`)
+    await waitFor('deadline setup before insertion', () => evaluate(main, `!!document.querySelector('.panel-settings .modal-foot .btn-primary') && __desk.getData().pages['panel-catalog-qa'].widgets.length===1`))
+    await evaluate(main, `document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`)
+    await waitFor('cancelled setup leaves dashboard untouched', () => evaluate(main, `!document.querySelector('.panel-settings') && __desk.getData().pages['panel-catalog-qa'].widgets.length===1`))
+    const frameSelector = '.dash-grid > .wt-note'
+    await evaluate(main, `(() => {
+      const frame=document.querySelector('${frameSelector}')
+      frame.focus()
+      for (const shiftKey of [false,true]) frame.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',shiftKey,bubbles:true,cancelable:true}))
+    })()`)
+    await waitFor('keyboard move and resize', () => evaluate(main, `(() => {
+      const w=__desk.getData().pages['panel-catalog-qa'].widgets[0]
+      return w.x===1 && w.w===5
+    })()`))
+    const edge = await evaluate(main, `(() => {
+      const frame=document.querySelector('${frameSelector}'), edge=frame.querySelector('[data-edge=w]')
+      frame.scrollIntoView({block:'center'})
+      const r=edge.getBoundingClientRect(), g=frame.parentElement
+      return {x:r.left+r.width/2,y:r.top+r.height/2,step:(g.clientWidth+parseFloat(getComputedStyle(g).columnGap))/12}
+    })()`)
+    await mouseDrag(main,{x:edge.x,y:edge.y},{x:edge.x+edge.step,y:edge.y})
+    await waitFor('left border keeps the right edge anchored', () => evaluate(main, `(() => {
+      const w=__desk.getData().pages['panel-catalog-qa'].widgets[0]
+      return w.x===2 && w.w===4 && w.h===3 && w.y===0
+    })()`))
+    await evaluate(main, `__desk.act(d=>{
+      const p=d.pages['panel-catalog-qa']
+      d.pages['list-source-qa']={...p,id:'list-source-qa',type:'list',title:'Replacement QA list',widgets:[],entries:[]}
+      p.widgets.push({id:'recovery-qa',type:'list',config:{pageId:'missing-list-qa'},x:0,y:3,w:5,h:3})
+    })`)
+    await waitFor('missing list offers an existing source', () => evaluate(main, `!!document.querySelector('.wt-list [aria-label="Choose an existing source"]')`))
+    await evaluate(main, `document.querySelector('.wt-list [aria-label="Choose an existing source"]').click()`)
+    await evaluate(main, `[...document.querySelectorAll('.source-popover button')].find(b=>b.textContent.includes('Replacement QA list')).click()`)
+    await waitFor('list reconnected in place', () => evaluate(main, `__desk.getData().pages['panel-catalog-qa'].widgets[1].config.pageId==='list-source-qa' && !!document.querySelector('.wt-list .custom-list')`))
+    await evaluate(main, `__desk.act(d=>{ d.pages['panel-catalog-qa'].widgets.pop(); delete d.pages['list-source-qa'] })`)
     await evaluate(main, `window.dispatchEvent(new CustomEvent('desk:panel-settings', { detail:${JSON.stringify(widgetId)} }))`)
     const noteText = settingsPanel + ' .field-body textarea'
     await waitFor('note settings use the full row and advanced settings are closed', () => evaluate(main, `(() => {

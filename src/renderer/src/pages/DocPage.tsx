@@ -1,3 +1,4 @@
+import { insertPanelCategory } from '../components/NamedSources'
 import { linkedPanel } from '../lib/widgetSources'
 import { askAboutBlocks, BLOCK_SKILLS } from '../lib/assistant'
 import { RenameSource } from '../components/RenameSource'
@@ -8,7 +9,6 @@ import { isMoodBoard } from '../../../shared/mood-board'
 import { pagePanel } from '../../../shared/page-panel-sources'
 import { WORKFLOW_BLOCKS, isWorkflowType, workflowFields, type WorkflowType } from '../lib/workflowBlocks'
 import { InlinePanel, inlineWidgetChoices } from '../components/InlinePanel'
-import { panelCategory } from '../components/NamedSources'
 import { InlineConnection } from '../components/InlineConnection'
 import { confirmAction } from '../lib/confirmation'
 import { creativeBlock } from '../lib/creativeProjects'
@@ -20,7 +20,7 @@ import { splitAtHeading } from '../lib/documentTools'
 import { makeChecklistTask, openChecklistTask } from '../lib/checklistTasks'
 import { EmbeddedWidget } from '../components/EmbeddedWidget'
 import { blockTextColor } from '../lib/look'
-import { blockAlignment, blockWidth } from '../lib/blockLayout'
+import { blockAlignment, blockWidth, panelBlock } from '../lib/blockLayout'
 import { blockDropAt, placeBeside } from '../lib/columnLayout'
 import { ResizableColumns } from '../components/ResizableColumns'
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -41,8 +41,14 @@ import {
   blockLink, findBlock, imageFromFile, mentionOptions, parseBlockLink, type MentionState
 } from '../components/Blocks'
 
-interface SlashItem { type: BlockType; label: string; icon: string; hint: string; cols?: number; tool?: PageType; creative?: string; category?: string; keywords?: string; panel?: WidgetType; panelConfig?: Record<string, any>; databaseStarter?: DatabaseStarter; tagKey?: string; choices?: SlashItem[] }
-const blockCategory = (item: SlashItem): string => item.category ?? 'Essential blocks'
+interface SlashItem { type: BlockType; label: string; icon: string; hint: string; cols?: number; tool?: PageType; creative?: string; category?: string; keywords?: string; panel?: WidgetType; panelConfig?: Record<string, any>; databaseStarter?: DatabaseStarter; tagKey?: string; initial?: Partial<Block>; choices?: SlashItem[] }
+const blockGroups: Partial<Record<BlockType, string>> = {
+  bullet: 'Lists', number: 'Lists', todo: 'Lists', toggle: 'Lists',
+  divider: 'Page layout', columns: 'Page layout', tabs: 'Page layout',
+  link: 'Links and media', bookmark: 'Links and media', embed: 'Links and media', image: 'Links and media',
+  code: 'Data and actions', equation: 'Data and actions', table: 'Data and actions', button: 'Data and actions', panel: 'Data and actions'
+}
+const blockCategory = (item: SlashItem): string => item.category ?? blockGroups[item.type] ?? 'Writing'
 
 function groupedBlockItems(items: SlashItem[], choose: (item: SlashItem) => void): MenuItem[] {
   const categories = [...new Set(items.map(blockCategory))]
@@ -63,11 +69,9 @@ const DOCUMENT_BLOCKS: SlashItem[] = [
     { type:'toggle-h2', label:'Toggle heading 2', icon:'heading2', hint:'>##', keywords:'collapsible heading' },
     { type:'toggle-h3', label:'Toggle heading 3', icon:'heading3', hint:'>###', keywords:'collapsible heading' }
   ] },
-  { type:'bullet', label:'List', icon:'list', hint:'Bullets, numbers, or checkboxes', choices:[
-    { type:'bullet', label:'Bulleted list', icon:'list', hint:'-' },
-    { type:'number', label:'Numbered list', icon:'list-ordered', hint:'1.' },
-    { type:'todo', label:'To-do checklist', icon:'square-check-big', hint:'[]', keywords:'checkbox to-do todo checklist' }
-  ] },
+  { type:'bullet', label:'Bulleted list', icon:'list', hint:'Unordered items' },
+  { type:'number', label:'Numbered list', icon:'list-ordered', hint:'Ordered steps' },
+  { type:'todo', label:'To-do checklist', icon:'square-check-big', hint:'Check off items' },
   { type:'toggle', label:'Toggle', icon:'list-collapse', hint:'>>' },
   { type: 'quote', label: 'Quote', icon: 'quote', hint: '"' },
   { type: 'callout', label: 'Callout', icon: 'lightbulb', hint: '!' },
@@ -84,23 +88,25 @@ const DOCUMENT_BLOCKS: SlashItem[] = [
   ] },
   { type: 'image', label: 'Image', icon: 'image', hint: '' },
   { type: 'equation', label: 'Equation', icon: 'sigma', hint: '$$' },
+  { type: 'date', label: 'Date', icon: 'calendar', hint: 'Pick a date', category: 'Data and actions' },
+  { type: 'divider', label: 'Spacer', icon: 'move-vertical', hint: 'Leave blank space between blocks', initial: { style: 'space' } },
+  { type: 'callout', label: 'Warning', icon: 'triangle-alert', hint: 'Highlight a warning', initial: { icon: 'triangle-alert', bg: 'orange' } },
+  { type: 'panel', panel: 'value', label: 'Tracked value', icon: 'gem', hint: 'Display a live workspace number' },
   { type: 'button', label: 'Button', icon: 'pointer', hint: '' }
 ]
 
-const ESSENTIAL_PANELS = 'Essential panels'
-const BASE_PANEL_TOOLS = new Set<PageType>(['list', 'tasks', 'calendar'])
 const PANEL_BLOCKS: SlashItem[] = [
-  { type: 'tool', tool: 'database', label: 'Database', icon: 'database', hint: 'Create a database with custom fields', category: ESSENTIAL_PANELS, tagKey: 'page-type:database' },
+  { type: 'tool', tool: 'database', label: 'Database', icon: 'database', hint: 'Create a database with custom fields', category: 'Data and sources', tagKey: 'page-type:database' },
   ...pageCatalog.flatMap<SlashItem>(item => {
     if (item.creative) return [{ type: item.name === 'Mood board' ? 'mood-board' : 'studio', creative: item.name,
       label: item.name, icon: item.icon, hint: item.desc, category: item.group, keywords: item.keywords, tagKey: item.tagKey }]
     if (item.type === 'doc') return []
-    return [{ type: 'tool', tool: item.type, label: item.type === 'calendar' ? 'Planner calendar' : item.name,
-      icon: item.icon, hint: item.desc, category: BASE_PANEL_TOOLS.has(item.type) ? ESSENTIAL_PANELS : item.group, keywords: item.keywords, tagKey: item.tagKey }]
+    return [{ type: 'tool', tool: item.type, label: item.type === 'calendar' ? 'Calendar planner' : item.name,
+      icon: item.icon, hint: item.desc, category: item.group, keywords: item.keywords, tagKey: item.tagKey }]
   }),
-  { type: 'panel', panel: 'custom-tracker', label: 'Custom tracker', icon: 'activity', hint: 'Build a workflow from your own fields', category: ESSENTIAL_PANELS, keywords: 'workflow', tagKey: 'panel-type:custom-tracker' },
-  { type: 'database', label: 'Existing database', icon: 'database', hint: 'Show a database you already use', category: ESSENTIAL_PANELS },
-  { type: 'widget', label: 'Linked panel', icon: 'layout', hint: 'Show a named panel from another page', category: ESSENTIAL_PANELS, keywords: 'source embed widget' },
+  { type: 'panel', panel: 'custom-tracker', label: 'Custom tracker', icon: 'activity', hint: 'Build a workflow from your own fields', category: 'Workflows', keywords: 'workflow', tagKey: 'panel-type:custom-tracker' },
+  { type: 'database', label: 'Existing database', icon: 'database', hint: 'Show a database you already use', category: 'Data and sources' },
+  { type: 'widget', label: 'Linked panel', icon: 'layout', hint: 'Show a named panel from another page', category: 'Data and sources', keywords: 'source embed widget' },
   { type: 'tool', label: 'Existing tool', icon: 'pageLink', hint: 'Show an existing page tool', category: 'Utilities' },
   ...databaseStarters.map<SlashItem>(preset => ({
     type: 'tool', tool: 'database', databaseStarter: preset.id, label: preset.name, icon: preset.icon,
@@ -118,11 +124,9 @@ function inlinePanelBlocks(): SlashItem[] {
   return inlineWidgetChoices().filter(({ type }) => type !== 'custom-tracker').map(panel => {
     const starter = pageCatalog.find(item => !item.creative && item.type === panel.type)
     return {
-      type: 'panel', panel: panel.type, label: panel.type === 'database' ? 'Database view' : starter ? panel.name + ' panel' : panel.name,
+      type: 'panel', panel: panel.type, label: panel.type === 'database' ? 'Database view' : panel.type === 'calendar' ? 'Calendar' : starter ? panel.name + ' panel' : panel.name,
       icon: panel.icon, hint: panel.desc,
-      category: panel.type === 'checklist' || panel.type === 'button' ? ESSENTIAL_PANELS :
-        panelCategory(panel.type, panel.group) === 'Connections' ? 'Connections' :
-          panel.group === 'Plan' ? 'Planning' : panel.group === 'Track' ? 'Tracking' : 'Utilities',
+      category: insertPanelCategory(panel),
       tagKey: starter?.tagKey ?? 'panel-type:' + panel.type,
       panelConfig: panel.config
     }
@@ -149,7 +153,7 @@ function BlockLibrary({ catalog, panelsOnly, close, choose, templates }: {
   const pins = useData(d => d.settings.blockPins)
   const [family, setFamily] = useState<SlashItem | null>(null)
   const entry = (item: SlashItem, group = blockCategory(item)): CatalogEntry => {
-    const key = [item.type, item.tool, item.panel, item.creative, item.cols, item.databaseStarter].filter(Boolean).join(':')
+    const key = [item.type, item.initial && item.label, item.tool, item.panel, item.creative, item.cols, item.databaseStarter].filter(Boolean).join(':')
     const id = item.choices ? `family:${key}` : key
     return {
       id, label: item.label, icon: item.icon, group, description: item.hint || undefined, tagKey: panelsOnly ? item.tagKey : undefined,
@@ -169,14 +173,14 @@ function BlockLibrary({ catalog, panelsOnly, close, choose, templates }: {
   const pinned = !panelsOnly || family ? [] : [...entries, ...catalog.flatMap(item => item.choices ?? []).map(item => entry(item))]
     .filter(item => item.pinned).map(item => ({ ...item, id: 'pin:' + item.id, group: 'Pinned' }))
   const items = [...pinned, ...entries]
-  const groups = [...new Set([...(panelsOnly ? ['Pinned', ESSENTIAL_PANELS] : ['Essential blocks']), ...items.map(item => item.group)])]
+  const groups = [...new Set([...(panelsOnly ? ['Pinned'] : []), ...items.map(item => item.group)])]
   return <Modal title={panelsOnly ? 'Insert a panel' : 'Insert a block'} width={820} className="creation-dialog" onClose={close}>
     {family && <div className="block-picker-path"><Button small kind="ghost" icon="chevron-left" onClick={() => setFamily(null)}>{panelsOnly ? 'All panels' : 'All blocks'}</Button>
       <strong>{family.label}</strong></div>}
     <CatalogBrowser key={family?.label ?? 'root'} items={items} groups={groups}
       searchLabel={family ? 'Search ' + family.label.toLowerCase() : panelsOnly ? 'Search panels' : 'Search blocks'}
       empty={panelsOnly ? 'No matching panels.' : 'No matching blocks.'}
-      secondarySection={panelsOnly && !family ? { after: ESSENTIAL_PANELS, title: 'Custom panels', collapse: true } : undefined} filterTags={panelsOnly} focusSearch />
+      filterTags={panelsOnly} focusSearch />
     {!panelsOnly && !family && templates && <div className="modal-foot"><Button small kind="ghost" icon="copy" onClick={templates}>Block templates</Button></div>}
   </Modal>
 }
@@ -201,7 +205,7 @@ const SHORTCUTS: [RegExp, BlockType][] = [
 const TEXT_TYPES = new Set<BlockType>(['p', 'h1', 'h2', 'h3', 'todo', 'bullet', 'number', 'quote', 'callout', 'code', 'toggle', 'toggle-h1', 'toggle-h2', 'toggle-h3'])
 const TOGGLES = new Set<BlockType>(['toggle', 'toggle-h1', 'toggle-h2', 'toggle-h3'])
 /** Blocks with no text line of their own: a new empty line follows them when they are added. */
-const OBJECT_TYPES = new Set<BlockType>(['divider', 'table', 'columns', 'tabs', 'database', 'toc', 'link', 'bookmark', 'image', 'embed', 'connection', 'panel', 'widget', 'mood-board'])
+const OBJECT_TYPES = new Set<BlockType>(['date', 'divider', 'table', 'columns', 'tabs', 'database', 'toc', 'link', 'bookmark', 'image', 'embed', 'connection', 'panel', 'widget', 'mood-board'])
 
 const DIVIDERS = [['line', 'Line'], ['dashed', 'Dashed'], ['dotted', 'Dotted'], ['thick', 'Thick'], ['fade', 'Fade'], ['space', 'Space only']] as const
 
@@ -595,9 +599,14 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
       if (s.panel) {
         x.panelType = s.panel
         x.panelConfig = structuredClone(s.panelConfig ?? {})
+        if (s.panel === 'value') {
+          const values = Object.keys(getData().values)
+          if (values.length === 1) x.panelConfig.valueId = values[0]
+        }
       }
     })
     changeType(id, s.type, s.cols)
+    if (s.initial) setBlock(id, block => { Object.assign(block, s.initial) })
   }
 
   const openBlockPicker = (near?: string, above?: boolean, panelsOnly?: boolean): void => {
@@ -1003,6 +1012,8 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
         }
         let content: JSX.Element
         switch (b.type) {
+          case 'date': content = <input type="date" className="input block-date" aria-label="Block date" readOnly={locked}
+            value={b.text} onChange={event => set(block => { block.text = event.target.value })} />; break
           case 'divider': content = <hr className={`hr-${b.style || 'line'}`} />; break
           case 'table': content = <TableBlock block={b} locked={locked} onEdit={(fn) => setBlock(b.id, (x) => { x.rows = x.rows?.length ? x.rows : [['']]; fn(x.rows) }, 'tbl:' + b.id)} />; break
           case 'toc': content = <TocBlock pageId={pageId} />; break
@@ -1129,8 +1140,42 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
                 </button>
               </div>
             )}
-            <div className="block-main" data-layout-align={blockAlignment(b)} style={width < 100 ? { width: `${width}%` } : undefined}>
+            <div className="block-main" data-layout-align={blockAlignment(b)} data-panel-height={b.panelHeight && panelBlock(b) ? true : undefined}
+              style={{ width: width < 100 ? `${width}%` : undefined, height: panelBlock(b) ? b.panelHeight : undefined }}>
               {content}
+              {!locked && panelBlock(b) && <button type="button" className="inline-panel-resize" title="Resize panel"
+                aria-label="Resize panel" onClick={() => setLayoutEditor({id: b.id, ids: [b.id]})}
+                onPointerDown={event => {
+                  if (event.button !== 0) return
+                  const handle = event.currentTarget
+                  const frame = handle.parentElement!
+                  const available = frame.getBoundingClientRect().width * 100 / width
+                  const start = frame.getBoundingClientRect()
+                  const x = event.clientX, y = event.clientY, pid = event.pointerId
+                  let moved = false
+                  handle.setPointerCapture(pid)
+                  const move = (e: PointerEvent): void => {
+                    if (e.pointerId !== pid || Math.hypot(e.clientX - x, e.clientY - y) < 3 && !moved) return
+                    moved = true
+                    const alignment = blockAlignment(b)
+                    const delta = (e.clientX - x) * (alignment === 'center' ? 2 : alignment === 'right' ? -1 : 1)
+                    set(block => {
+                      block.layoutWidth = Math.max(10, Math.min(100, Math.round((start.width + delta) * 100 / available)))
+                      block.panelHeight = Math.max(48, Math.min(4000, Math.round(start.height + e.clientY - y)))
+                    }, 'resize-panel:' + b.id)
+                  }
+                  const end = (): void => {
+                    handle.removeEventListener('pointermove', move)
+                    handle.removeEventListener('lostpointercapture', end)
+                    if (moved) {
+                      const cancelClick = (e: MouseEvent): void => e.stopImmediatePropagation()
+                      handle.addEventListener('click', cancelClick, {once:true})
+                      setTimeout(() => handle.removeEventListener('click', cancelClick), 0)
+                    }
+                  }
+                  handle.addEventListener('pointermove', move)
+                  handle.addEventListener('lostpointercapture', end)
+                }}><Icon name="resize" size={13}/></button>}
             </div>
           </div>
         )

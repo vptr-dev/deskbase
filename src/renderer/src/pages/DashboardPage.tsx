@@ -1,9 +1,11 @@
+import { resizePanel, type ResizeEdge } from '../../../shared/desktop-grid'
+import { PanelResizeEdges } from '../components/PanelResizeEdges'
 import { isDesktopOnlyPanel } from '../../../shared/page-panel-sources'
 import { panelLayout } from '../../../shared/panel-layout'
 import { groupPanelChoices, panelFamily } from '../../../shared/panel-families'
 import { isWorkflowType } from '../lib/workflowBlocks'
 import { confirmAction } from '../lib/confirmation'
-import { panelCategory, panelUsesNamedSource, type PanelCategory } from '../components/NamedSources'
+import { insertPanelCategory, panelUsesNamedSource } from '../components/NamedSources'
 import { WidgetActionHost } from '../components/WidgetActionHost'
 import { PanelBody } from '../components/PanelBody'
 import { useEffect, useRef, useState } from 'react'
@@ -59,25 +61,30 @@ function reflowPanels(widgets: Widget[], columns: number): void {
 /** Widget picker grouped by kind. Used by dashboards and the desktop. */
 export function WidgetGallery({ onPick, extra }: { onPick: (type: WidgetType) => void; extra?: JSX.Element }): JSX.Element {
   const [query, setQuery] = useState('')
-  const [scope, setScope] = useState<'All' | PanelCategory>('All')
+  const [scope, setScope] = useState('All')
   const [family, setFamily] = useState('')
   const term = query.trim().toLowerCase()
-  const available = WIDGETS.filter(widget => widget.type !== 'dashboard' && widget.type !== 'mood-board' && widget.type !== 'reading' && !isDesktopOnlyPanel(widget.type) &&
-    (!isWorkflowType(widget.type)||widget.type==='custom-tracker') &&
-    (scope === 'All' || scope === panelCategory(widget.type, widget.group)) &&
-    (widget.name + ' ' + widget.desc + ' ' + (panelFamily(widget.type,false)?.name ?? '')).toLowerCase().includes(term))
-  const grouped = groupPanelChoices(available,false)
+  const catalog = WIDGETS.filter(widget => !['dashboard', 'mood-board', 'reading'].includes(widget.type) &&
+    !isDesktopOnlyPanel(widget.type) && (!isWorkflowType(widget.type) || widget.type === 'custom-tracker'))
+  const categories = [...new Set(catalog.map(insertPanelCategory))].sort()
+  const available = catalog.filter(widget => (scope === 'All' || scope === insertPanelCategory(widget)) &&
+    (widget.type + ' ' + widget.name + ' ' + widget.desc + ' ' + (panelFamily(widget.type,false)?.name ?? '')).toLowerCase().includes(term))
+  // A search should take you straight to a matching panel, even when it belongs to a family.
+  const grouped = term ? available.map(item => ({key:item.type, name:item.name, desc:item.desc, items:[item]}))
+    : groupPanelChoices(available,false)
   const selected=grouped.find(group=>group.key===family)
-  const groups = [...new Set(grouped.map(group=>group.items[0].group))]
+  const groups = [...new Set(grouped.map(group=>insertPanelCategory(group.items[0])))]
   return (
     <div className="widget-gallery-groups">
       {extra}
       <div className="row gap-sm widget-gallery-search">
         <input className="input input-sm grow" type="search" aria-label="Find a panel" placeholder="Find a panel" value={query} onChange={event => {setQuery(event.target.value);setFamily('')}} />
       </div>
-      <Segmented small value={scope} onChange={value=>{setScope(value);setFamily('')}} options={[
-        ...(['All', 'Page data', 'Utilities', 'Connections', 'Custom workflows'] as const).map(value => ({ value, label: value }))
-      ]} />
+      <label className="widget-category-filter">Category<select className="input input-sm" value={scope}
+        onChange={event => { setScope(event.target.value); setFamily('') }}>
+        <option value="All">All categories</option>
+        {categories.map(name => <option key={name}>{name}</option>)}
+      </select></label>
       {!groups.length && <p>No matching panels.</p>}
       {selected ? <div className="panel-family-level">
         <header className="panel-family-header"><Button small kind="ghost" icon="left" title="Back to all panels" onClick={()=>setFamily('')}/><h3>{selected.name}</h3></header>
@@ -89,7 +96,7 @@ export function WidgetGallery({ onPick, extra }: { onPick: (type: WidgetType) =>
         <div key={g}>
           <div className="section-label">{g}</div>
           <div className="widget-gallery">
-            {grouped.filter(group=>group.items[0].group===g).map(group=>(
+            {grouped.filter(group=>insertPanelCategory(group.items[0])===g).map(group=>(
               <button key={group.key} className="widget-pick glass" onClick={()=>group.items.length===1?onPick(group.items[0].type):setFamily(group.key)}>
                 <span className="widget-pick-icon"><Icon name={group.items[0].icon} size={18} /></span>
                 <span className="strong">{group.items.length===1?group.items[0].name:group.name}</span>
@@ -133,7 +140,7 @@ function AddWidgetDialog({ pageId, onClose }: { pageId: string; onClose: () => v
     const def = widgetDef(type)
     return {id:uid(),type,x:0,y:0,w:Math.min(def.w,cols),h:def.h,config:initialConfig(type,d,pageId),style:{}}
   }
-  const add = (widget: Widget, configure = false): void => {
+  const add = (widget: Widget): void => {
     act(data => {
       const page = data.pages[pageId]
       if (!page || page.locked || page.deletedAt) return
@@ -141,12 +148,11 @@ function AddWidgetDialog({ pageId, onClose }: { pageId: string; onClose: () => v
       widgets.push({...widget,...freeSpot(widgets,widget.w,widget.h,cols)})
     })
     onClose()
-    if (configure) setTimeout(() => window.dispatchEvent(new CustomEvent('desk:panel-settings', { detail: widget.id })), 50)
   }
   const pick = (type: WidgetType): void => {
     const widget = makeDraft(type)
-    if (panelUsesNamedSource(type)) setDraft(widget)
-    else add(widget, NEEDS_SETUP.includes(type))
+    if (panelUsesNamedSource(type) || NEEDS_SETUP.includes(type)) setDraft(widget)
+    else add(widget)
   }
   const patch = (fn:(widget:AnyWidget)=>void):void => setDraft(current => {
     if (!current) return null
@@ -210,6 +216,31 @@ function removeDashboardPanel(pageId: string, id: string, done?: () => void): vo
 
 /** Dashboard cards default to in-app glass. */
 const DASH_STYLE: Partial<WidgetStyle> = { material: 'auto', opacity: 60, radius: 20, padding: 14, header: true }
+type GridPosition = Pick<Widget, 'x' | 'y' | 'w' | 'h'>
+type GridGesture = 'move' | ResizeEdge
+
+function dashboardPosition(w: GridPosition, mode: GridGesture, dx: number, dy: number, cols: number): GridPosition {
+  if (mode === 'move') return { w:w.w, h:w.h, x: Math.max(0, Math.min(cols - w.w, w.x + dx)), y: Math.max(0, w.y + dy) }
+  const rect = resizePanel({ x:w.x, y:w.y, width:w.w, height:w.h },
+    mode.includes('w') ? Math.max(-w.x, dx) : Math.min(cols - w.x - w.w, dx),
+    mode.includes('n') ? Math.max(-w.y, dy) : dy, mode, 1, 1)
+  return { x:rect.x, y:rect.y, w:rect.width, h:rect.height }
+}
+
+function placePanel(pageId: string, id: string, geometry: (panel: Widget, columns: number) => GridPosition): void {
+  act(data => {
+    const page = data.pages[pageId]
+    if (!page || page.locked || page.deletedAt) return
+    const list = page.widgets
+    const panel = list?.find(w => w.id === id)
+    if (!list || !panel) return
+    const position = geometry(panel, page.view?.cols ?? 12)
+    if (panel.x === position.x && panel.y === position.y && panel.w === position.w && panel.h === position.h) return
+    Object.assign(panel, {x:position.x, y:position.y, w:position.w, h:position.h})
+    settle(list,id)
+  })
+}
+
 /** The widget grid. `bare` hides editing chrome (desktop widget window). */
 export function DashboardGrid({ pageId, bare, layoutReadOnly }: { pageId: string; bare?: boolean; layoutReadOnly?: boolean }): JSX.Element {
   const page = useData((d) => d.pages[pageId])
@@ -233,7 +264,7 @@ export function DashboardGrid({ pageId, bare, layoutReadOnly }: { pageId: string
   if (!page) return <div />
   const widgets = page.widgets ?? []
 
-  const startDrag = (e: React.PointerEvent, w: Widget, mode: 'move' | 'resize'): void => {
+  const startDrag = (e: React.PointerEvent, w: Widget, mode: GridGesture): void => {
     if (e.button !== 0 || !e.isPrimary) return
     e.preventDefault()
     e.stopPropagation()
@@ -253,9 +284,7 @@ export function DashboardGrid({ pageId, bare, layoutReadOnly }: { pageId: string
       if (ev.pointerId !== pointer) return
       const dx = Math.round((ev.clientX - sx) / cellW)
       const dy = Math.round((ev.clientY - sy) / cellH)
-      cur = mode === 'move'
-        ? { ...cur, x: Math.max(0, Math.min(cols - w.w, w.x + dx)), y: Math.max(0, w.y + dy) }
-        : { ...cur, w: Math.max(1, Math.min(cols - w.x, w.w + dx)), h: Math.max(1, w.h + dy) }
+      cur = { id:w.id, ...dashboardPosition(w, mode, dx, dy, cols) }
       setDrag(cur)
     }
     const cancel = (): void => {
@@ -275,13 +304,7 @@ export function DashboardGrid({ pageId, bare, layoutReadOnly }: { pageId: string
       if (ev.pointerId !== pointer) return
       cancel()
       if (cur.x === w.x && cur.y === w.y && cur.w === w.w && cur.h === w.h) return
-      act((dd) => {
-        const list = dd.pages[pageId]?.widgets
-        const t = list?.find((x) => x.id === w.id)
-        if (!list || !t) return
-        Object.assign(t, { x: cur.x, y: cur.y, w: cur.w, h: cur.h })
-        settle(list, t.id)
-      })
+      placePanel(pageId, w.id, () => cur)
     }
     cancelDrag.current = cancel
     setDrag(cur)
@@ -312,6 +335,7 @@ export function DashboardGrid({ pageId, bare, layoutReadOnly }: { pageId: string
 
         </div>
       )}
+      {editing && <span className="dashboard-key-hint small muted" id={'dashboard-keys-' + pageId}>Use arrow keys to move a focused panel. Hold Shift and use arrow keys to resize.</span>}
       {widgets.length === 0 && editing ? (
         <button className="dash-empty glass" onClick={() => setAdding(true)}>
           <Icon name="layout" size={22} /><span>Add your first panel</span>
@@ -326,7 +350,17 @@ export function DashboardGrid({ pageId, bare, layoutReadOnly }: { pageId: string
             const layout = panelLayout(w.config.panelLayout)
             return (
               <WidgetActionHost key={w.id} data-panel-id={w.id} widget={w} name={widgetTitle(w,d) || widgetDef(w.type).name} source={{page:pageId,id:w.id}}
+                data-theme={st.theme === 'auto' ? undefined : st.theme}
+                aria-label={title || widgetDef(w.type).name} aria-describedby={editing ? 'dashboard-keys-' + pageId : undefined}
                 tabIndex={editing ? 0 : undefined} onKeyDown={e => {
+                  if (editing && e.target === e.currentTarget && !e.altKey && !e.ctrlKey && !e.metaKey &&
+                    ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    const dx = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0
+                    const dy = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0
+                    placePanel(pageId, w.id, (panel, columns) => dashboardPosition(panel, e.shiftKey ? 'se' : 'move', dx, dy, columns))
+                  }
                   if (editing && e.key === 'Delete' && e.target === e.currentTarget) {
                     e.preventDefault()
                     removeDashboardPanel(pageId, w.id)
@@ -342,7 +376,7 @@ export function DashboardGrid({ pageId, bare, layoutReadOnly }: { pageId: string
                 {((title && st.header && layout.title !== 'hidden') || editing) && (
                   <div className="widget-head" data-position={layout.title} data-align={layout.titleAlign} onPointerDown={editing ? (e) => startDrag(e, w, 'move') : undefined}>
                     {editing && <Icon name="grip" size={14} className="muted" />}
-                    <span className="widget-title ellipsis">{layout.title !== 'hidden' && title}</span>
+                    <span className="widget-title ellipsis">{st.header && layout.title !== 'hidden' && title}</span>
                     {editing && <>
                       <button className="icon-btn" title="Panel settings" onPointerDown={(e) => e.stopPropagation()} onClick={() => setSettingsFor(w.id)}><Icon name="settings" size={14} /></button>
                     </>}
@@ -350,7 +384,7 @@ export function DashboardGrid({ pageId, bare, layoutReadOnly }: { pageId: string
                 )}
                 <PanelBody config={w.config}><WidgetBody w={w} patchConfig={edit=>patchWidget(pageId,w.id,x=>edit(x.config))}
                   setConfig={(k, v) => patchWidget(pageId, w.id, (x) => { x.config[k] = v }, 'wcfg:' + w.id + k)} /></PanelBody>
-                {editing && <span className="widget-resize" title="Resize" onPointerDown={(e) => startDrag(e, w, 'resize')}><Icon name="resize" size={12} /></span>}
+                {editing && <PanelResizeEdges onDrag={(event, edge) => startDrag(event, w, edge)} />}
               </WidgetActionHost>
             )
           })}

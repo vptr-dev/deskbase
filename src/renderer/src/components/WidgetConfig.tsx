@@ -1,3 +1,4 @@
+import { formatValue, valueNow } from '../lib/values'
 import { isDesktopLauncher } from '../../../shared/desktop-launcher'
 import { isDesktopOnlyPanel } from '../../../shared/page-panel-sources'
 import { activePanelMode, editPanelMode, panelModeConfig } from '../../../shared/panel-families'
@@ -242,10 +243,10 @@ function PanelConfigFields({ w, set, patch, selfPageId, section, desktop, fixedS
     </Field>
   )
 
-  const valuePicker = (
+  const valuePicker = () => (
     <Field label="Value">
       <SourceSelect label="Value" value={c.valueId ?? ''} onChange={id => set('valueId', id || null)}
-        options={[{value:'',label:'Choose a value'},...values.map(v => ({value:v.id,label:v.name || 'Untitled'}))]}/>
+        options={[{value:'',label:'Choose a value'},...values.map(v => ({value:v.id,label:(v.name || 'Untitled') + ' · ' + formatValue(v, valueNow(v, d.settings.weekStart))}))]}/>
       <Button small kind="ghost" icon="plus" onClick={() => { const id = createValue('New value'); set('valueId', id) }}>New value</Button>
     </Field>
   )
@@ -338,7 +339,7 @@ function PanelConfigFields({ w, set, patch, selfPageId, section, desktop, fixedS
           options={[{ value: 'top', label: 'Top' }, { value: 'bottom', label: 'Bottom' }]}
           onChange={value => set('trackerControls', value)} /></Field>}
       </>}
-      {w.type === 'value' && <>{valuePicker}
+      {w.type === 'value' && <>{valuePicker()}
         <Field label="Step"><input className="input input-sm w-80" type="number" step="any" value={c.step ?? 1} onChange={(e) => set('step', Number(e.target.value) || 1)} /></Field>
         <Field label="Show" layout>
           <Chip label="Value name" on={c.valueName !== false} onChange={value => set('valueName', value)} />
@@ -357,7 +358,7 @@ function PanelConfigFields({ w, set, patch, selfPageId, section, desktop, fixedS
             <option value="metric">A tracker</option>
           </select>
         </Field>
-        {c.source === 'value' && <>{valuePicker}<Field label="Running total"><Toggle checked={!!c.cumulative} onChange={(v) => set('cumulative', v)} /></Field></>}
+        {c.source === 'value' && <>{valuePicker()}<Field label="Running total"><Toggle checked={!!c.cumulative} onChange={(v) => set('cumulative', v)} /></Field></>}
         {c.source === 'metric' && (
           <Field label="Tracker">
             <SourceSelect label="Tracker" value={c.metricId ?? ''} onChange={id => set('metricId',id || null)}
@@ -370,7 +371,7 @@ function PanelConfigFields({ w, set, patch, selfPageId, section, desktop, fixedS
       </>}
       {w.type === 'progress' && <>
         <Field label="Track"><Segmented small value={c.source ?? 'value'} onChange={(v) => set('source', v)} options={[{ value: 'value', label: 'Value vs goal' }, { value: 'db', label: 'Database rows' }]} /></Field>
-        {(c.source ?? 'value') === 'value' ? valuePicker : dbPicker(true)}
+        {(c.source ?? 'value') === 'value' ? valuePicker() : dbPicker(true)}
         <Field label="Progress display" layout><Segmented small value={c.progressView ?? 'ring'}
           options={[{value:'ring',label:'Ring'},{value:'bar',label:'Bar'},{value:'number',label:'Percentage'}]}
           onChange={value => set('progressView',value)} /></Field>

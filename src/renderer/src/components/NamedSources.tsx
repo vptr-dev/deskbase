@@ -23,6 +23,20 @@ export function panelCategory(type: WidgetType, group: string): PanelCategory {
   if (isWorkflowType(type)) return 'Custom workflows'
   return panelUsesNamedSource(type) ? 'Page data' : 'Utilities'
 }
+export function insertPanelCategory(panel: { type: WidgetType; group: string }): string {
+  if (panelCategory(panel.type, panel.group) === 'Connections') return 'Connections'
+  if (['clock', 'worldclock', 'timer', 'stopwatch', 'focus', 'countdown'].includes(panel.type)) return 'Clocks and timers'
+  if (['list', 'checklist', 'tasks', 'week', 'calendar', 'agenda', 'quickadd'].includes(panel.type)) return 'Planning'
+  if (['value', 'database', 'dbchart', 'chart', 'table', 'stat'].includes(panel.type)) return 'Data and sources'
+  if (['moon','daylight','weather'].includes(panel.type)) return 'Weather and sky'
+  if (['word-definition','image','quote','media'].includes(panel.type)) return 'Media and reference'
+  if (isWorkflowType(panel.type)) return 'Workflows'
+  if (panel.group === 'Track') return 'Tracking'
+  if (panel.group === 'Plan') return 'Planning'
+  if (panel.group === 'Work' || panel.group === 'Blocks') return 'Workspace tools'
+  return 'Utilities'
+}
+
 const aggregateWidgets = new Set<WidgetType>(['week','agenda','calendar','activity','deadlines','stat','chart'])
 const hasOwnDataSource = (w: AnyWidget): boolean =>
   (w.type === 'chart' && ['value', 'metric', 'focus'].includes(w.config.source)) ||
@@ -49,9 +63,19 @@ export function NamedToolWidget({type,id,setId,shortcut}:{type:'study'|'list'|'r
     {type==='workout'?<WorkoutLog key={p.id} page={p}/>:type==='study'?<StudyDeck key={p.id} page={p}/>:<ListTracker key={p.id} page={p}/>}
   </div>
   const taken = sourceNameTaken(pages, type, name)
-  return <form className="source-create" onSubmit={e => {e.preventDefault();const created=createSource(type,name);if(created)setId(created)}}>
-    <input aria-label="Source name" className="input input-sm" value={name} placeholder={type==='study'?'Subject name':'List name'} onChange={e=>setName(e.target.value)}/><button className="btn btn-sm" disabled={!name.trim() || taken}>Create</button>
-    {taken && <small className="source-error" role="status">This name is already in use.</small>}</form>
+  const sources = Object.values(pages).filter(page => page.type === type && !page.deletedAt && !page.template && !page.rowOf)
+    .sort((a,b) => a.title.localeCompare(b.title))
+  const sourceLabel = typeInfo(type).name
+  return <div className="named-source-recovery">
+    {id && <span className="small muted">{pages[id]?.deletedAt ? 'The source page is in Trash.' : 'The source page is unavailable.'}</span>}
+    {!!sources.length && <SourceSelect label="Choose an existing source" placeholder="Choose an existing source" value="" onChange={setId}
+      options={sources.map(page => ({value:page.id,label:page.title || sourceLabel}))} />}
+    <form className="source-create" onSubmit={e => {e.preventDefault();const created=createSource(type,name);if(created)setId(created)}}>
+      <input aria-label="Source name" className="input input-sm" value={name} placeholder={'New ' + sourceLabel.toLowerCase() + ' name'} onChange={e=>setName(e.target.value)}/>
+      <button className="btn btn-sm" disabled={!name.trim() || taken}>Create</button>
+      {taken && <small className="source-error" role="status">This name is already in use.</small>}
+    </form>
+  </div>
 }
 
 export function NamedSourceFields({w,patch}:{w:AnyWidget;patch:(fn:(w:AnyWidget)=>void)=>void}):JSX.Element|null {

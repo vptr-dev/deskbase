@@ -1,3 +1,4 @@
+import { appCommands, binding, bindingConflict, chord, commandIds, type AppCommand } from '../lib/keybinds'
 import { focusBlock, plainText } from '../lib/links'
 import type { Block } from '../types'
 import { pageCatalog, pageGroups } from '../lib/pageCatalog'
@@ -222,9 +223,9 @@ export function CommandPalette(): JSX.Element {
           const id=createPage('doc',null,url.hostname);updatePage(id,p=>{p.blocks=[{id:uid(),type:'bookmark',text:url.hostname,url:url.href},{id:uid(),type:'p',text:''}]})
         }catch{toast('Copy a web address first and allow clipboard access',{kind:'error'})}
       }},
-      { id: 'c-new', icon: 'plus', title: 'New page', sub: 'Ctrl N', run: () => setOverlay('newPage', { parentId: null }) },
-      { id: 'c-tab', icon: 'app-window', title: 'New tab', sub: 'Ctrl T', run: () => newTab() },
-      { id: 'c-reopen', icon: 'rotate-ccw', title: 'Reopen closed tab', sub: 'Ctrl Shift T', run: () => reopenTab() },
+      { id: 'c-new', icon: 'plus', title: 'New page', sub: binding(data.settings, 'newPage'), run: () => setOverlay('newPage', { parentId: null }) },
+      { id: 'c-tab', icon: 'app-window', title: 'New tab', sub: binding(data.settings, 'newTab'), run: () => newTab() },
+      { id: 'c-reopen', icon: 'rotate-ccw', title: 'Reopen closed tab', sub: binding(data.settings, 'reopen'), run: () => reopenTab() },
       { id: 'c-desktop', icon: 'monitor', title: 'Desktop', sub: 'Panels and workspaces', run: () => openView('@desktop') },
       { id: 'c-look', icon: 'palette', title: 'Appearance', sub: 'Themes, surface, fonts', run: () => openView('@appearance') },
       { id: 'c-assistant', icon: 'sparkle', title: 'Assistant', sub: 'Chats', run: () => openView('@assistant') },
@@ -232,16 +233,16 @@ export function CommandPalette(): JSX.Element {
       ...(['clear', 'glass', 'solid'] as const).map((v) => ({ id: 'c-surface-' + v, icon: 'layers', title: 'Surface: ' + v[0].toUpperCase() + v.slice(1), run: () => setAppearance(x => { x.look.surface = v; if (v !== 'solid' && !x.look.blur) x.look.blur = 28 }) })),
       { id: 'c-values', icon: 'gem', title: 'Values and rules', sub: 'Your own numbers', run: () => setOverlay('values') },
       { id: 'c-quickadd', icon: 'square-check-big', title: 'Quick add task', sub: 'Ctrl Shift Space', run: () => setOverlay('quickAdd') },
-      { id: 'c-settings', icon: 'settings', title: 'Open settings', sub: 'Ctrl ,', run: () => openSettings() },
+      { id: 'c-settings', icon: 'settings', title: 'Open settings', sub: binding(data.settings, 'settings'), run: () => openSettings() },
       { id: 'c-trash', icon: 'trash', title: 'Open trash', run: () => openView('@trash') },
       { id: 'c-theme', icon: 'contrast', title: 'Toggle dark mode', run: () => { const dark = document.documentElement.dataset.theme === 'dark'; setAppearance((s) => { s.theme = dark ? 'light' : 'dark' }) } },
-      { id: 'c-sidebar', icon: 'sidebar', title: 'Toggle sidebar', sub: 'Ctrl \\', run: () => setSettings((s) => { s.sidebarCollapsed = !s.sidebarCollapsed }) },
+      { id: 'c-sidebar', icon: 'sidebar', title: 'Toggle sidebar', sub: binding(data.settings, 'sidebar'), run: () => setSettings((s) => { s.sidebarCollapsed = !s.sidebarCollapsed }) },
       { id: 'c-export', icon: 'download', title: 'Export all data', run: () => exportAll() },
-      { id: 'c-ai', icon: 'sparkles', title: 'Ask the assistant', sub: 'Ctrl J', run: () => toggleAssistant() },
+      { id: 'c-ai', icon: 'sparkles', title: 'Ask the assistant', sub: binding(data.settings, 'assistant'), run: () => toggleAssistant() },
       { id: 'c-notion', icon: 'file-input', title: 'Import from Notion', run: () => setTimeout(() => setOverlay('notionImport'), 0) },
       { id: 'c-undo', icon: 'undo', title: 'Undo', sub: 'Ctrl Z', run: undo },
       { id: 'c-redo', icon: 'redo', title: 'Redo', sub: 'Ctrl Shift Z', run: redo },
-      { id: 'c-keys', icon: 'keyboard', title: 'Keybinds', sub: 'Ctrl /', run: () => openView('@keybinds') },
+      { id: 'c-keys', icon: 'keyboard', title: 'Keybinds', sub: binding(data.settings, 'keybinds'), run: () => openView('@keybinds') },
       ...PAGE_TYPES.filter(t => t.type !== 'list' && t.type !== 'database').map((t) => ({ id: 'c-new-' + t.type, icon: t.icon, title: `New ${t.name.toLowerCase()} page`, run: () => { createToolDocument(t.type, null); setOverlay(null) } }))
     ]
     out.push(...cmds.filter((c) => !ql || matches(c.title)).slice(0, ql ? 6 : 4).map(c => ({ ...c, group: 'Commands' })))
@@ -287,23 +288,22 @@ export function CommandPalette(): JSX.Element {
 // ---------- Shortcuts ----------
 const shortcutGroups: Record<string, [string, string][]> = {
   Workspace: [
-    ['Ctrl K', 'Search and commands'], ['Ctrl N', 'New page'], ['Ctrl S', 'Save workspace'], ['Ctrl \\', 'Toggle sidebar'],
-    ['Ctrl ,', 'Settings'], ['Ctrl J', 'Assistant'], ['Ctrl /', 'Keybinds'], ['Ctrl Shift A', 'Open Appearance'],
-    ['Ctrl Shift L', 'Toggle dark mode'], ['Ctrl + / Ctrl -', 'Zoom text'], ['Ctrl 1…9', 'Open sidebar page 1…9'],
+    ['Ctrl + / Ctrl -', 'Zoom text'], ['Ctrl 1…9', 'Open sidebar page 1…9'],
     ['Ctrl Shift Space', 'Quick add task (anywhere)'], ['F6 / Shift F6', 'Move focus between sidebar, page and panel'],
     ['Alt Shift R', 'Reopen last dialog']
   ],
   'Tabs and splits': [
-    ['Ctrl [ / Ctrl ]', 'Back / forward'], ['Ctrl T / Ctrl W', 'New tab / close tab'],
-    ['Ctrl Tab / Ctrl Shift Tab', 'Next tab / previous tab'], ['Ctrl Page Down / Ctrl Page Up', 'Next tab / previous tab'],
-    ['Ctrl Shift T', 'Reopen closed tab'], ['Ctrl or middle click', 'Open a page in a new tab'], ['Delete', 'Close the focused tab'],
+    ['Ctrl Page Down / Ctrl Page Up', 'Next tab / previous tab'],
+    ['Ctrl or middle click', 'Open a page in a new tab'], ['Delete', 'Close the focused tab'],
     ['Ctrl Alt ↑ ↓ ← →', 'Split with another tab'], ['Ctrl Alt 1…9', 'Focus a split pane'], ['Ctrl Alt Enter', 'Separate the active tab']
   ],
   'Desktop panels': [
-    ['Ctrl Shift D', 'Open Desktop'], ['Ctrl Shift M', 'Toggle desktop panels'],
     ['Ctrl Alt P', 'Customize the selected desktop panel'], ['Ctrl Alt R', 'Reset selected panel position on the Desktop page'],
     ['Shift F10', 'Open panel actions'], ['↑ ↓ ← →', 'Move selected panel on the monitor map'],
     ['Shift ↑ ↓ ← →', 'Resize selected panel on the monitor map'], ['Delete', 'Remove the selected panel in Edit mode']
+  ],
+  'Dashboard panels': [
+    ['↑ ↓ ← →', 'Move a focused dashboard panel'], ['Shift ↑ ↓ ← →', 'Resize a focused dashboard panel']
   ],
   'Editing and blocks': [
     ['Ctrl Z / Ctrl Shift Z', 'Undo / redo'], ['Ctrl Y', 'Redo change'], ['Ctrl / Shift click', 'Select several tasks'],
@@ -319,30 +319,23 @@ const shortcutGroups: Record<string, [string, string][]> = {
 }
 export function KeybindsPage(): JSX.Element {
   const [query,setQuery]=useState('')
-  const [proposed,setProposed]=useState('')
+  const [recording, setRecording] = useState<AppCommand | null>(null)
   const [status,setStatus]=useState('')
   const settings=useData(d=>d.settings)
-  const search=settings.searchKey || 'k'
   const quick=settings.quickAddKey || 'CommandOrControl+Shift+Space'
   const groups = Object.entries(shortcutGroups).map(([name, items]) => ({
     name,
-    keys: items.map(([key, action]) => [
-      action === 'Search and commands' ? 'Ctrl ' + search.toUpperCase() :
-        action.startsWith('Quick add task') ? quick.replace('CommandOrControl', 'Ctrl').split('+').join(' ') : key,
-      action
-    ])
+    keys: [
+      ...commandIds.filter(id => appCommands[id][2] === name).map(id => ({key: binding(settings,id), label:appCommands[id][0], id})),
+      ...items.map(([key, label]) => ({key: label.startsWith('Quick add task') ? quick.replace('CommandOrControl','Ctrl').split('+').join(' ') : key, label, id: undefined}))
+    ]
   }))
-  const occupied=new Map<string,string>()
-  for(const [combo,label] of groups.flatMap(group => group.keys)){
-    for(const item of combo.split(' / ').filter(x=>/^Ctrl [A-Z1-9]$/i.test(x)))occupied.set(item.slice(-1).toLowerCase(),label)
-  }
-  for (const key of '123456789')occupied.set(key,'Open sidebar page')
-  const reserved:Record<string,string>={a:'Select all',c:'Copy',d:'Duplicate block',v:'Paste',x:'Cut',r:'Reload window'}
-  const conflict=occupied.get(proposed) || reserved[proposed]
-  function changeSearch():void{
-    if(!/^[a-z]$/.test(proposed) || (conflict && conflict!=='Search and commands'))return
-    setSettings(s=>{s.searchKey=proposed})
-    setProposed('')
+  function assign(id: AppCommand, key: string): void {
+    const error = bindingConflict(settings, id, key)
+    if (error) { setStatus(error); return }
+    setSettings(s => { (s.shortcuts ??= {})[id] = key })
+    setRecording(null)
+    setStatus('')
   }
   return (
     <section className="page keybinds-page">
@@ -350,17 +343,27 @@ export function KeybindsPage(): JSX.Element {
       <div className="shortcuts doc-tool-dialog">
         <input className="input" type="search" value={query} onChange={e=>setQuery(e.target.value)} aria-label="Find shortcut" placeholder="Find shortcut"/>
         {groups.map(({ name, keys }) => {
-          const matches = keys.filter(([k, v]) => (k + ' ' + v + ' ' + name).toLowerCase().includes(query.trim().toLowerCase()))
+          const matches = keys.filter(({key, label}) => (key + ' ' + label + ' ' + name).toLowerCase().includes(query.trim().toLowerCase()))
           return matches.length > 0 && <section className="keybinds-group" key={name}>
             <h2>{name}</h2>
-            {matches.map(([k, v]) => <div key={k + v} className="shortcut"><span>{v}</span><kbd>{k}</kbd></div>)}
+            {matches.map(({key, label, id}) => <div key={label} className="shortcut"><span>{label}</span>
+              {id ? <button type="button" className="btn btn-sm shortcut-record" aria-label={'Change ' + label + ' shortcut'}
+                aria-pressed={recording === id} onClick={() => {setRecording(id); setStatus('')}}
+                onBlur={() => { if (recording === id) setRecording(null) }}
+                onKeyDown={e => {
+                  if (recording !== id) return
+                  if (e.key === 'Tab' && !e.ctrlKey) { setRecording(null); return }
+                  e.preventDefault(); e.stopPropagation()
+                  if (e.key === 'Escape') { setRecording(null); setStatus(''); return }
+                  if (!['Control','Alt','Shift','Meta'].includes(e.key)) assign(id, chord(e))
+                }}>{recording === id ? 'Press shortcut…' : key}</button> : <kbd>{key}</kbd>}
+            </div>)}
           </section>
         })}
-        <form className="row gap-sm wrap" onSubmit={e=>{e.preventDefault();changeSearch()}}>
-          <label>Search key · Ctrl + <input className="input input-sm w-80" aria-label="New search key" maxLength={1} value={proposed} onChange={e=>setProposed(e.target.value.toLowerCase())}/></label>
-          <Button small type="submit" disabled={!/^[a-z]$/.test(proposed) || !!conflict && conflict!=='Search and commands'}>Set search key</Button>
-          {conflict && conflict!=='Search and commands' && <span role="status">Already used by {conflict}</span>}
-        </form>
+        <Button small disabled={!settings.shortcuts && !settings.searchKey} onClick={() => {
+          setSettings(s => { delete s.shortcuts; delete s.searchKey })
+          setStatus('App shortcuts restored.')
+        }}>Restore default app shortcuts</Button>
         {isDesktop && settings.quickAddHotkey && <label>Quick add key<select className="input input-sm" value={quick} onChange={async e=>{
           const value=e.target.value
           try{

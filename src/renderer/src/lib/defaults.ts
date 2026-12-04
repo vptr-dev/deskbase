@@ -303,6 +303,7 @@ function normBlocks(list: any[]): Block[] {
     if (out.imageAlign !== undefined && !['left', 'center', 'right'].includes(out.imageAlign)) delete out.imageAlign
     if (!blockAlignments.some(option => option.value === out.layoutAlign)) delete out.layoutAlign
     if (!validBlockWidth(out.layoutWidth)) delete out.layoutWidth
+    if (out.panelHeight !== undefined && (!Number.isFinite(out.panelHeight) || out.panelHeight < 48 || out.panelHeight > 4000)) delete out.panelHeight
     if (out.imageAlt !== undefined && typeof out.imageAlt !== 'string') delete out.imageAlt
     if (out.embedHeight !== undefined && (!Number.isFinite(out.embedHeight) || out.embedHeight < 180 || out.embedHeight > 1000)) delete out.embedHeight
     if (out.iconColor !== undefined && !optionalColor(out.iconColor)) delete out.iconColor

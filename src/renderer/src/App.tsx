@@ -1,3 +1,4 @@
+import { binding, chord, commandIds, type AppCommand } from './lib/keybinds'
 import { LayoutViewContext, ModeSwitch } from './components/ModeSwitch'
 import { TrashPage } from './pages/TrashPage'
 import { applyActions } from './lib/assistant'
@@ -363,6 +364,30 @@ function useDesktopWidgets(): void {
 
 const splitEdges: Record<string, TabEdge | undefined> = { arrowleft: 'left', arrowright: 'right', arrowup: 'top', arrowdown: 'bottom' }
 
+function runAppShortcut(command: AppCommand): void {
+  switch (command) {
+    case 'search': setOverlay(useApp.getState().overlay === 'search' ? null : 'search'); break
+    case 'newPage': setOverlay('newPage', { parentId: null }); break
+    case 'save': flushSave(); break
+    case 'sidebar': setSettings(s => { s.sidebarCollapsed = !s.sidebarCollapsed }); break
+    case 'settings': openSettings(); break
+    case 'assistant': toggleAssistant(); break
+    case 'keybinds': openView('@keybinds'); break
+    case 'values': setOverlay('values'); break
+    case 'appearance': openView('@appearance'); break
+    case 'theme': setAppearance(s => { s.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark' }); break
+    case 'newTab': newTab(); break
+    case 'closeTab': closeTab(); break
+    case 'reopen': reopenTab(); break
+    case 'next': cycleTab(1); break
+    case 'previous': cycleTab(-1); break
+    case 'back': goBack(); break
+    case 'forward': goForward(); break
+    case 'desktop': openView('@desktop'); break
+    case 'panels': runCommand('', 'toggle'); break
+  }
+}
+
 function useShortcuts(): void {
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -371,6 +396,13 @@ function useShortcuts(): void {
       const k = e.key.toLowerCase()
       const edge = splitEdges[k]
       if (e.defaultPrevented || document.querySelector('.confirm-action')) return
+      const combo = chord(e)
+      const command = commandIds.find(id => binding(getData().settings, id) === combo)
+      if (command) {
+        e.preventDefault()
+        runAppShortcut(command)
+        return
+      }
       if(e.key==='F6' && !useApp.getState().overlay && !document.querySelector('[role=dialog]')){
         const focused=document.activeElement
         const sidebar=document.querySelector<HTMLElement>('.sidebar:not([aria-hidden=true])')
@@ -406,28 +438,11 @@ function useShortcuts(): void {
         const id = layoutTabs(useTabs.getState().split)[Number(k) - 1]
         if (id) { e.preventDefault(); switchTab(id) }
       }
-      else if (mod && e.shiftKey && !e.altKey && k === 'd') { e.preventDefault(); openView('@desktop') }
-      else if (mod && e.shiftKey && !e.altKey && k === 'a') { e.preventDefault(); openView('@appearance') }
-      else if (mod && e.shiftKey && !e.altKey && k === 'm') { e.preventDefault(); runCommand('', 'toggle') }
-      else if (mod && !e.altKey && !e.shiftKey && k === (getData().settings.searchKey||'k')) { e.preventDefault(); setOverlay(useApp.getState().overlay === 'search' ? null : 'search') }
-      else if (mod && k === 'n') { e.preventDefault(); setOverlay('newPage', { parentId: null }) }
-      else if (mod && k === ',') { e.preventDefault(); openSettings() }
-      else if (mod && k === '/') { e.preventDefault(); openView('@keybinds') }
-      else if (mod && k === 'j') { e.preventDefault(); toggleAssistant() }
-      else if (mod && k === '\\') { e.preventDefault(); setSettings((s) => { s.sidebarCollapsed = !s.sidebarCollapsed }) }
-      else if (mod && e.shiftKey && k === 'l') { e.preventDefault(); const dark = document.documentElement.dataset.theme === 'dark'; setAppearance((s) => { s.theme = dark ? 'light' : 'dark' }) }
-      else if (mod && e.shiftKey && k === 't') { e.preventDefault(); reopenTab() }
-      else if (mod && k === 't') { e.preventDefault(); newTab() }
-      else if (mod && k === 'w') { e.preventDefault(); closeTab() }
-      else if (mod && e.key === 'Tab') { e.preventDefault(); cycleTab(e.shiftKey ? -1 : 1) }
       else if (mod && e.key === 'PageDown') { e.preventDefault(); cycleTab(1) }
       else if (mod && e.key === 'PageUp') { e.preventDefault(); cycleTab(-1) }
-      else if (mod && k === '[') { e.preventDefault(); goBack() }
-      else if (mod && k === ']') { e.preventDefault(); goForward() }
       else if (mod && (k === '=' || k === '+')) { e.preventDefault(); setSettings((s) => { s.fontSize = Math.min(18, s.fontSize + 1) }) }
       else if (mod && k === '-') { e.preventDefault(); setSettings((s) => { s.fontSize = Math.max(12, s.fontSize - 1) }) }
       else if (mod && k === '0') { e.preventDefault(); setSettings((s) => { s.fontSize = 14 }) }
-      else if (mod && k === 's') { e.preventDefault(); flushSave() }
       else if (mod && !e.altKey && /^[1-9]$/.test(k)) {
         e.preventDefault()
         const d = getData()
@@ -563,9 +578,12 @@ function MainApp(): JSX.Element {
   if (!ready) return <main className="boot">{locked?<section className="panel glass"><h2>Unlock Deskbase</h2><WorkspacePassword mode="unlock" onDone={load}/></section>:bootError?<section role="alert">{bootError}{isDesktop&&<button className="btn" onClick={()=>api.openDataFolder()}>Open data folder</button>}<button className="btn" onClick={load}>Retry</button></section>:null}</main>
   const view = isView(current) ? current : null
   const pageActions = (page: Page): JSX.Element => (
-    <MenuButton key={page.id} align="start" side="right" popoverClass="page-options-popover" title="Page settings" icon="sliders-horizontal" items={[
+    <MenuButton key={page.id} align="end" popoverClass="page-options-popover" title="Page settings" icon="ellipsis" items={[
+                { label: page.locked ? 'Switch to Edit mode' : 'Switch to View mode', icon: page.locked ? 'edit' : 'eye',
+                  onClick: () => updatePage(page.id, p => { p.locked = !p.locked }) },
                 { label: page.favorite ? 'Unpin page' : 'Pin page', icon: 'star', onClick: () => updatePage(page.id, (p) => { p.favorite = !p.favorite }) },
-                ...(!page.locked ? [
+                { label: 'Page appearance', heading: true },
+                ...([
                 { label: page.cover ? 'Change cover' : 'Add cover', icon: 'image', disabled: page.locked, onClick: () => setPageArt({ id: page.id, kind: 'cover' }) },
                 ...(page.cover ? [{ label: 'Remove cover', icon: 'x', disabled: page.locked, onClick: () => updatePage(page.id, p => { p.cover = null }) }] : []),
                 { label: page.icon ? 'Change icon' : 'Add icon', icon: 'smile', disabled: page.locked, onClick: () => setPageArt({ id: page.id, kind: 'icon' }) },
@@ -576,6 +594,7 @@ function MainApp(): JSX.Element {
                 ...(page.type === 'doc' ? [{ label: 'Show word count', checked: page.view?.wordCount !== false, onClick: () => updatePage(page.id, p => { (p.view ??= {}).wordCount = p.view?.wordCount === false }) }] : []),
                 { label: 'Table of contents', icon: 'toc', checked: !!page.view?.outline, onClick: () => updatePage(page.id, p => { (p.view ??= {}).outline = !p.view?.outline }) },
                 { label: 'Full width', checked: !!page.fullWidth, onClick: () => updatePage(page.id, (p) => { p.fullWidth = !p.fullWidth }) },
+                { label: 'Page tools', heading: true },
                 { label: page.rowOf ? 'Template for new rows' : 'Use as a template', checked: !!page.template, onClick: () => updatePage(page.id, (p) => { p.template = !p.template || undefined }) },
                 ...(page.type !== 'doc' ? [{ label: 'Show notes area', checked: !!page.view?.notes, onClick: () => updatePage(page.id, (p) => { p.view = { ...(p.view ?? {}), notes: !p.view?.notes } }) }] : []),
                 { divider: true, label: '' },
@@ -585,7 +604,8 @@ function MainApp(): JSX.Element {
                 { label: 'Move to…', icon: 'folder', onClick: () => setOverlay('movePage', { pageId: page.id }) },
                 { label: 'Page accent', icon: 'palette', onClick: () => {const input=document.createElement('input'); input.type='color'; input.value=page.accent||'#6488cc'; input.onchange=()=>updatePage(page.id,p=>{p.accent=input.value}); input.click()} },
                 ...(page.accent?[{ label:'Reset page accent',onClick:()=>updatePage(page.id,p=>{delete p.accent}) }]:[]),
-                ] : []),
+                ].map(item => ({ ...item, disabled: !!page.locked }))),
+                { label: 'Share and history', heading: true },
                 { label: 'Print or save PDF', icon: 'download', onClick: () => window.print() },
                 { label: 'Export as Markdown', icon: 'download', onClick: () => exportPageMarkdown(page.id) },
                 {label:page.view?.reviewedAt?'Reviewed '+new Date(page.view.reviewedAt).toLocaleDateString()+' · Mark reviewed today':'Mark page reviewed today',icon:'check',onClick:()=>updatePage(page.id,p=>{p.view={...p.view,reviewedAt:Date.now()}})},
@@ -608,8 +628,8 @@ function MainApp(): JSX.Element {
         <TabStrip captionSpace={!assistantVisible} />
         <header className="topbar drag under-tabs">
           {collapsed && <AppMenu />}
-          <button className="icon-btn no-drag" title="Back (Ctrl+[)" onClick={goBack}><Icon name="left" size={15} stroke={2} /></button>
-          <button className="icon-btn no-drag" title="Forward (Ctrl+])" onClick={goForward}><Icon name="right" size={15} stroke={2} /></button>
+          <button className="icon-btn no-drag" title="Back" onClick={goBack}><Icon name="left" size={15} stroke={2} /></button>
+          <button className="icon-btn no-drag" title="Forward" onClick={goForward}><Icon name="right" size={15} stroke={2} /></button>
           {view ? <div className="crumbs"><span className="crumb"><Icon name={APP_VIEWS[view].icon} size={14} /> {APP_VIEWS[view].title}</span></div> : page && <Breadcrumbs page={page} />}
           <div className="spacer" />
           <FocusMini />
@@ -623,7 +643,7 @@ function MainApp(): JSX.Element {
           }} />}
           <button className="icon-btn no-drag" title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={undo}><Icon name="undo" size={15} /></button>
           <button className="icon-btn no-drag" title="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo}><Icon name="redo" size={15} /></button>
-          <button className={`icon-btn no-drag ${assistantOpen ? 'accent' : ''}`} title="Assistant (Ctrl+J)" onClick={toggleAssistant}><Icon name="sparkle" size={15} /></button>
+          <button className={`icon-btn no-drag ${assistantOpen ? 'accent' : ''}`} title="Assistant" onClick={toggleAssistant}><Icon name="sparkle" size={15} /></button>
         </header>
         <div className="tab-panes" data-split={!!split}>
           <TabLayoutView layout={split ?? activeTab} render={id => <TabPane key={id} tab={id} active={id === activeTab} split={!!split} pageActions={pageActions}

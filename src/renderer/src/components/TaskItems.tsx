@@ -59,7 +59,7 @@ export function QuickAdd({ pageId, initialTitle, submitButton, resolvePage, defa
         onChange={(e) => setV(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter') submit(); if (e.key === 'Escape') { if (!v && onEscape) onEscape(); else setV('') } }}
       />
-      {<button type="button" className="btn btn-primary btn-sm" disabled={!parsed?.title || (!!schedule && !first)} onClick={submit}>Add</button>}
+      <button type="button" className="btn btn-primary btn-sm quickadd-submit" aria-label="Add task" disabled={!parsed?.title || (!!schedule && !first)} onClick={submit}><span>Add</span><Icon name="plus" size={15}/></button>
       <button type="button" className="icon-btn" title={schedule ? repeatLabel(schedule) : 'Task settings · date, priority and repeat'} aria-label="Task settings"
         aria-expanded={showOptions} onClick={() => setShowOptions(!showOptions)}><Icon name="settings" size={15} /></button>
       {!submitButton && !autoFocus && <button type="button" className="icon-btn" title="Collapse quick add" aria-label="Collapse quick add" onClick={() => setExpanded(false)}><Icon name="x" size={14} /></button>}

@@ -29,12 +29,31 @@ export function gridPattern(appearance: GridAppearance, step: number, x: number,
 
 export type GridRect = { x: number; y: number; width: number; height: number }
 
+export const resizeEdges = ['n', 'e', 's', 'w', 'nw', 'ne', 'sw', 'se'] as const
+export type ResizeEdge = typeof resizeEdges[number]
+export type PanelDragMode = 'move' | 'resize' | ResizeEdge
+
+function sides(mode: PanelDragMode): string {
+  return mode === 'resize' ? 'se' : mode === 'move' ? '' : mode
+}
+
+/** Resize around the opposite edge, including when a panel reaches its minimum size. */
+export function resizePanel(start: GridRect, dx: number, dy: number, mode: PanelDragMode, minWidth: number, minHeight: number): GridRect {
+  const edge = sides(mode)
+  const width = Math.max(minWidth, start.width + (edge.includes('w') ? -dx : edge.includes('e') ? dx : 0))
+  const height = Math.max(minHeight, start.height + (edge.includes('n') ? -dy : edge.includes('s') ? dy : 0))
+  return { x: start.x + (edge.includes('w') ? start.width - width : 0),
+    y: start.y + (edge.includes('n') ? start.height - height : 0), width, height }
+}
+
 /** Nearby screen and panel edges take priority over a grid line. */
-export function snapPanel(rect: GridRect, area: GridRect, neighbors: GridRect[], origin: GridOrigin, step: number, mode: 'move' | 'resize'): GridRect {
+export function snapPanel(rect: GridRect, area: GridRect, neighbors: GridRect[], origin: GridOrigin, step: number, mode: PanelDragMode): GridRect {
   if (step <= 1) return rect
   const threshold = Math.min(10, Math.max(4, step / 2))
   const axis = (start: number, length: number, cross: number, crossLength: number, screenStart: number, screenLength: number, offset: number, vertical: boolean): number => {
     const stop = start + length
+    const leading = sides(mode).includes(vertical ? 'n' : 'w')
+    const edge = mode === 'move' || leading ? start : stop
     const anchors = [screenStart, screenStart + screenLength]
     for (const neighbor of neighbors) {
       const side = vertical ? neighbor.x : neighbor.y
@@ -44,16 +63,18 @@ export function snapPanel(rect: GridRect, area: GridRect, neighbors: GridRect[],
       anchors.push(edge, edge + (vertical ? neighbor.height : neighbor.width))
     }
     let nearest: number | undefined
-    for (const target of anchors) for (const edge of mode === 'move' ? [start, stop] : [stop]) {
-      const delta = target - edge
+    for (const target of anchors) for (const candidate of mode === 'move' ? [start, stop] : [edge]) {
+      const delta = target - candidate
       if (Math.abs(delta) <= threshold && (nearest === undefined || Math.abs(delta) < Math.abs(nearest))) nearest = delta
     }
-    const edge = mode === 'move' ? start : stop
     return nearest === undefined ? snapGridPoint(edge, screenStart + offset, step) : edge + nearest
   }
   const x = axis(rect.x, rect.width, rect.y, rect.height, area.x, area.width, origin.x, false)
   const y = axis(rect.y, rect.height, rect.x, rect.width, area.y, area.height, origin.y, true)
-  return mode === 'move' ? { ...rect, x, y } : { ...rect, width: x - rect.x, height: y - rect.y }
+  if (mode === 'move') return { ...rect, x, y }
+  const edge = sides(mode)
+  return resizePanel(rect, x - (edge.includes('w') ? rect.x : rect.x + rect.width),
+    y - (edge.includes('n') ? rect.y : rect.y + rect.height), mode, 1, 1)
 }
 
 export function gridOrigin(raw?: Partial<GridOrigin> | null): GridOrigin {

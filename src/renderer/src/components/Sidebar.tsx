@@ -1,3 +1,4 @@
+import { binding } from '../lib/keybinds'
 import { useEffect, useRef, useState } from 'react'
 import { act, createSidebarPage, duplicatePage, movePage, openPage, openView, openSettings, renamePageTitle, setOverlay, setSettings, toast, trashPage, updatePage, useApp, useData } from '../store'
 import { newTab, openFromClick } from '../lib/tabs'
@@ -394,12 +395,12 @@ export function Sidebar(): JSX.Element {
 
 
       <nav className="sidebar-nav">
-        <button className="nav-item" onClick={() => setOverlay('search')}><Icon name="search" size={15} /> <span>Search</span><kbd>Ctrl K</kbd></button>
+        <button className="nav-item" onClick={() => setOverlay('search')}><Icon name="search" size={15} /> <span>Search</span><kbd>{binding(data.settings,'search')}</kbd></button>
+        <button className="nav-item" aria-label="Values" title="Values and rules" onClick={() => setOverlay('values')}><Icon name="gem" size={15}/><span>Values</span></button>
         <div className="sidebar-tools" role="group" aria-label="Workspace tools">
           <button className={'icon-btn' + (current === '@desktop' ? ' active' : '')} aria-current={current === '@desktop' ? 'page' : undefined} title="Desktop" aria-label="Desktop" onClick={() => openView('@desktop')}><Icon name="monitor" size={15} /></button>
           <button className={'icon-btn' + (current === '@assistant' ? ' active' : '')} aria-current={current === '@assistant' ? 'page' : undefined} title="Assistant" aria-label="Assistant" onClick={() => openView('@assistant')}><Icon name="sparkle" size={15} /></button>
           <button className={'icon-btn' + (current === '@connections' ? ' active' : '')} aria-current={current === '@connections' ? 'page' : undefined} title="Connections" aria-label="Connections" onClick={() => openView('@connections')}><Icon name="plug" size={15} /></button>
-          <button className="icon-btn" title="Values" aria-label="Values" onClick={() => setOverlay('values')}><Icon name="diamond" size={15} /></button>
         </div>
       </nav>
 
@@ -459,7 +460,7 @@ export function Sidebar(): JSX.Element {
       <div className="sidebar-bottom">
         <UpdatePill />
         <div className="sidebar-footer-icons">
-          <button className={'icon-btn' + (current === '@keybinds' ? ' active' : '')} title="Keybinds (Ctrl+/)" aria-label="Keybinds"
+          <button className={'icon-btn' + (current === '@keybinds' ? ' active' : '')} title={'Keybinds (' + binding(data.settings,'keybinds') + ')'} aria-label="Keybinds"
             aria-current={current === '@keybinds' ? 'page' : undefined} onClick={() => openView('@keybinds')}><Icon name="keyboard" size={15} /></button>
           <button className={'icon-btn' + (current === '@trash' ? ' active' : '')} title="Trash" aria-label="Trash" aria-current={current === '@trash' ? 'page' : undefined} onClick={() => openView('@trash')}><Icon name="trash" size={15} /></button>
           <button className={'icon-btn' + (current === '@appearance' ? ' active' : '')} title="Appearance" aria-label="Appearance" onClick={() => openView('@appearance')}><Icon name="palette" size={15} /></button>

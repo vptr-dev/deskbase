@@ -1,3 +1,4 @@
+import { PanelResizeEdges } from '../components/PanelResizeEdges'
 import { LayoutViewContext } from '../components/ModeSwitch'
 import { desktopPanelConfig, editLinkedPanel, linkedPanel, openPanelSource, type WidgetSource } from './widgetSources'
 import { ensureDesktopPanelSource, pagePanel } from '../../../shared/page-panel-sources'
@@ -5,7 +6,7 @@ import { scheduledSwitch } from './workspaceSchedule'
 import { confirmAction } from './confirmation'
 import { rememberWorkspaceNavigation, showWorkspaceNavigation } from './tabs'
 import { copyDesktopSpaces, currentAppWorkspace, deleteWorkspace, desktopSpaceName, desktopSpaces, panelInWorkspace } from './workspaces'
-import { gridAppearance, gridMode, gridOrigin, type DesktopGrid } from '../../../shared/desktop-grid'
+import { gridAppearance, gridMode, gridOrigin, type DesktopGrid, type PanelDragMode } from '../../../shared/desktop-grid'
 import { WidgetActionHost } from '../components/WidgetActionHost'
 import { PanelBody } from '../components/PanelBody'
 import { createRoot, type Root } from 'react-dom/client'
@@ -14,7 +15,7 @@ import { create } from 'zustand'
 import { act, getData, openView, toast, useApp, useData } from '../store'
 import type { AppData, DeskWidget, WidgetStyle, WidgetType } from '../types'
 import { api, type DeskSpec, type Backdrop, type DisplayInfo, isDesktop } from './api'
-import { panelMinimum } from '../../../shared/panelBounds'
+import { MIN_PANEL_WIDTH, MIN_PANEL_HEIGHT, panelMinimum } from '../../../shared/panelBounds'
 import { desktopTitleLayout } from '../../../shared/panel-layout'
 import { joinedPanelEdges, panelDock } from '../../../shared/panel-joins'
 import { activePanelMode } from '../../../shared/panel-families'
@@ -287,9 +288,8 @@ export function stackDesktopPanels(anchorId: string, otherId: string): void {
       member.config.stackControls = anchor.config.stackControls
       member.config.stackWheel = anchor.config.stackWheel
     })
-    const [width, height] = desktopPanelMinimum(anchor, d)
-    anchor.w = Math.max(anchor.w, width)
-    anchor.h = Math.max(anchor.h, height)
+    anchor.w = Math.max(anchor.w, MIN_PANEL_WIDTH)
+    anchor.h = Math.max(anchor.h, MIN_PANEL_HEIGHT)
     syncStackPosition(d.desktop.widgets, anchor)
   })
 }
@@ -418,9 +418,8 @@ export async function resetDesktopPanelPosition(id: string): Promise<void> {
     const group = shown.filter(item => item.id !== id && !samePanelStack(item, panel) &&
       panel.group && item.group === panel.group && item.space === panel.space)
     if (!group.length) {
-      const [minWidth, minHeight] = desktopPanelMinimum(panel, data)
-      panel.w = Math.max(minWidth, Math.min(panel.w, area.width - 24))
-      panel.h = Math.max(minHeight, Math.min(panel.h, area.height - 24))
+      panel.w = Math.max(MIN_PANEL_WIDTH, Math.min(panel.w, area.width - 24))
+      panel.h = Math.max(MIN_PANEL_HEIGHT, Math.min(panel.h, area.height - 24))
     }
     const moving = [panel, ...group]
     const taken = shown.filter(item => item.w > 0 && item.h > 0 && !moving.some(member => samePanelStack(item, member) || item.id === member.id))
@@ -465,7 +464,7 @@ export async function addDesktopWidget(type: WidgetType, init: Partial<DeskWidge
   const def = widgetDef(type)
   const [width,height] = init.w && init.h ? [init.w,init.h] : panelSize(type)
   const [minWidth,minHeight]=panelMinimum(activePanelMode(type,init.config ?? {},true),usesWorkflowBounds(type))
-  const w=Math.max(minWidth,width),h=Math.max(minHeight,height)
+  const w=Math.max(init.w ? MIN_PANEL_WIDTH : minWidth,width),h=Math.max(init.h ? MIN_PANEL_HEIGHT : minHeight,height)
   const pos = typeof init.x === 'number' && typeof init.y === 'number' ? { x: init.x, y: init.y } : await freePlace(w, h, display)
   const id = uid()
   act((d) => {
@@ -491,15 +490,7 @@ export function desktopPanelName(w: DeskWidget, data = getData()): string {
   return source ? widgetTitle(source,data,true) || widgetDef(source.type).name : widgetTitle(w,data,true) || widgetDef(w.type).name
 }
 
-export function desktopPanelMinimum(w: DeskWidget, data = getData()): readonly [number,number] {
-  const mins = stackMembers(w, data.desktop.widgets).map(member => {
-    const source = member.config.deskLink ? linkedPanel(data, member.config.deskLink) : undefined
-    const panel = source ?? member
-    const type = activePanelMode(panel.type, source ? desktopPanelConfig(source, member) : member.config, true)
-    return panelMinimum(type, usesWorkflowBounds(type))
-  })
-  return [Math.max(...mins.map(size => size[0])), Math.max(...mins.map(size => size[1]))]
-}
+
 
 // ---------- context menu ----------
 export function runCommand(id: string, cmd: string): void {
@@ -661,7 +652,7 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
     if (link) act(d => editLinkedPanel(d, link, edit), { key })
     else patchDesk(id, x => edit(x.config), key)
   }
-  const drag = (e: React.PointerEvent, mode: 'move' | 'resize'): void => {
+  const drag = (e: React.PointerEvent, mode: PanelDragMode): void => {
     if (e.button !== 0 || !e.isPrimary || !useDesk.getState().editing) return
     endDrag.current?.()
     e.stopPropagation()
@@ -762,9 +753,11 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
           }
         }}
       >
-        {editing && <div className="dw-mode-grip" title="Drag to move panel" aria-hidden onPointerDown={e => drag(e, 'move')}>
-          <Icon name="grip" size={14} />
-        </div>}
+        {editing && <div className="dw-move-surface" title="Drag to move panel" onPointerDown={e => {
+          useDesk.setState({ selected: id })
+          e.currentTarget.parentElement?.focus({ preventScroll: true })
+          drag(e, 'move')
+        }} />}
         {st.header && title && heading.title !== 'hidden' && (
           <div className="dw-head" data-position={heading.title} data-align={heading.titleAlign}>
             <span className="widget-title ellipsis">{title}</span>
@@ -784,7 +777,10 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
             <span className="dw-edit-size">{Math.round(w.w)} × {Math.round(w.h)}</span>
           </div>
         )}
-        {editing && <div className="dw-resize" title="Resize" onPointerDown={(e) => drag(e, 'resize')}><Icon name="resize" size={11} /></div>}
+        {editing && <PanelResizeEdges onDrag={(event, edge) => {
+          useDesk.setState({ selected: id })
+          drag(event, edge)
+        }} />}
       </WidgetActionHost>
     </DocContext.Provider>
   )
@@ -798,9 +794,8 @@ const windowStack = (w: DeskWidget): string | null =>
 
 function specOf(w: DeskWidget, data: AppData): DeskSpec {
   const {style:st,joined}=deskAppearance(w,data)
-  const [minWidth,minHeight] = desktopPanelMinimum(w)
   return {
-    id: w.id, x: w.x, y: w.y, w: w.w, h: w.h, minWidth, minHeight, displayId: w.config.displayId ?? null,
+    id: w.id, x: w.x, y: w.y, w: w.w, h: w.h, minWidth: MIN_PANEL_WIDTH, minHeight: MIN_PANEL_HEIGHT, displayId: w.config.displayId ?? null,
     // With the wallpaper at hand, the panel draws its own blur (see Frost) instead of Windows'.
     material: st.material === 'auto' || frosted(st.material) ? 'glass' : st.material, layer: 'desktop', radius: joined ? 0 : st.radius, clickThrough: !!w.config.clickThrough,
     title: desktopPanelName(w), group: w.group ?? null

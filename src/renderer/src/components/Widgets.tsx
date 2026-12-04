@@ -95,7 +95,7 @@ export const WIDGETS: { type: WidgetType; name: string; icon: string; desc: stri
   { type: 'stat', name: 'Number', icon: 'hash', desc: 'Tasks done, overdue, focus time, rows…', w: 2, h: 2, group: 'Track', config: { stat: 'tasksToday' } },
   { type: 'chart', name: 'Chart', icon: 'chart-column', desc: 'Tasks, focus, habits or a value over time', w: 4, h: 3, group: 'Track', config: { source: 'tasks', days: 14, kind: 'bar' } },
   { type: 'progress', name: 'Progress', icon: 'gauge', desc: 'A value toward its goal, or database rows done', w: 2, h: 2, group: 'Track', config: { source: 'value' } },
-  { type: 'value', name: 'Counter', icon: 'gem', desc: 'One of your values with + and −', w: 3, h: 2, group: 'Track', config: { showChart: true, step: 1 } },
+  { type: 'value', name: 'Tracked value', icon: 'gem', desc: 'Display a workspace value and adjust its counter', w: 3, h: 2, group: 'Track', config: { showChart: true, step: 1 } },
   { type: 'sections', name: 'Progress by section', icon: 'listChecks', desc: 'How far along each toggle or heading is, like subjects to revise', w: 3, h: 4, group: 'Track', config: { next: 3 } },
   { type: 'table', name: 'Table', icon: 'table', desc: 'A table from a page, with a total and the next due dates', w: 4, h: 3, group: 'Track', config: { table: 0 } },
   { type: 'system', name: 'System', icon: 'cpu', desc: 'CPU, memory and disk as rings, bars, numbers or a graph', w: 2, h: 3, group: 'Track', config: {} },
@@ -181,10 +181,20 @@ function series(d: AppData, cfg: Record<string, any>): { label: string; value: n
 }
 
 // ---------- widget bodies ----------
-function ValueWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
+function ValueSource({ choose }: { choose?: (id: string) => void }): JSX.Element {
+  const values = useData(d => d.values)
+  const weekStart = useData(d => d.settings.weekStart)
+  return <div className="panel-value-source">
+    {choose && Object.keys(values).length > 0 && <SourceSelect label="Display a value" value="" placeholder="Choose a value" onChange={choose}
+      options={Object.values(values).sort((a,b) => a.order-b.order).map(v => ({value:v.id, label:v.name + ' · ' + formatValue(v,valueNow(v,weekStart))}))} />}
+    <Button small kind="ghost" icon="gem" onClick={() => setOverlay('values')}>Manage values</Button>
+  </div>
+}
+
+function ValueWidget({ cfg, choose }: { cfg: Record<string, any>; choose?: (id: string) => void }): JSX.Element {
   const v = useData((d) => d.values[cfg.valueId])
   const weekStart = useData((d) => d.settings.weekStart)
-  if (!v) return <Missing text="Choose a value in the panel settings." action={() => setOverlay('values')} actionLabel="Open values" />
+  if (!v) return <ValueSource choose={choose} />
   const n = valueNow(v, weekStart)
   const step = Number(cfg.step) || 1
   return (
@@ -577,7 +587,7 @@ function WidgetContent({ w, setConfig, locked, desktop, preview, databaseDisplay
     case 'reading': case 'workout': case 'list': case 'study': return <NamedToolWidget type={w.type} id={c.pageId}
       setId={id=>setConfig('pageId',id)} shortcut={c.toolShortcut} />
     case 'wishlist': return <WishlistWidget pageId={c.pageId} setPage={id => setConfig('pageId', id)} compact={c.wishlistLayout !== 'full'} />
-    case 'value': return <ValueWidget cfg={c} />
+    case 'value': return <ValueWidget cfg={c} choose={locked ? undefined : id => setConfig('valueId', id)} />
     case 'chart': return <ChartWidget cfg={c} />
     case 'progress': return <ProgressWidget cfg={c} />
     case 'stat': return <StatWidget cfg={c} />
@@ -828,7 +838,8 @@ function MiniBlock({ b, pageId, n }: { b: Block; pageId: string; n: number }): J
     case 'link': return b.ref ? <button className="mb-p mb-link" style={ind} onClick={() => openPanelSource({ page: b.ref!, id: b.ref!, pageView: true }, desktop)}>{b.text || 'Open page'}</button> : null
     case 'toc': return null
     case 'code': return <pre className="mb-code" style={ind}>{b.text}</pre>
-    case 'divider': return <hr className="mb-hr" />
+    case 'date': return <time className="mb-p" dateTime={b.text}>{b.text}</time>
+    case 'divider': return b.style === 'space' ? <div className="mb-gap" /> : <hr className="mb-hr" />
     case 'toggle': return (
       <button className="mb-toggle" style={ind} onClick={() => setBlock(pageId, b.id, (x) => { x.open = !x.open })}>
         <Icon name="chevron" size={12} className={b.open ? 'open' : ''} /><Marks text={b.text} />

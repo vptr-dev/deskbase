@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Drag a panel's border to resize it. Move and resize dashboard panels with the keyboard, and keep empty panels at the size you choose.
+- Select text with the Windows highlight, open page settings from the three-dot menu, and change app shortcuts on the Keybinds page.
+- Browse blocks and panels by category. Add a date, spacer, warning, or tracked value to a page.
+- Preview panels on a neutral background, cancel unfinished panel setup, and reconnect lists to an existing source.
+
 ## 1.11.0 — 2026-12-04
 
 - Customize app and desktop panels with full-width fields, collapsible advanced controls, color swatches and hex input.

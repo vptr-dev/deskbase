@@ -1,3 +1,4 @@
+import { binding } from '../lib/keybinds'
 import { useEffect, useRef, useState } from 'react'
 import { openSettings, openView, redo, reopenOverlay, setOverlay, setSettings, undo, useApp, useData } from '../store'
 import { closeTab, goBack, goForward, newTab, reopenTab, useTabs } from '../lib/tabs'
@@ -12,6 +13,7 @@ export function AppMenu(): JSX.Element {
   const [group, setGroup] = useState<string | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const menu = useRef<HTMLDivElement>(null)
+  const settings = useData(d => d.settings)
   const left=useData(d=>d.settings.submenuSide==='left')
   const current = useApp(s => s.current)
   const page = useData(d => current ? d.pages[current] : undefined)
@@ -20,15 +22,15 @@ export function AppMenu(): JSX.Element {
   const tab = useTabs(s => s.tabs.find(t => t.id === s.active))
   const groups: Record<string, MenuItem[]> = {
     File: [
-      { label: 'New page', hint: 'Ctrl N', onClick: () => setOverlay('newPage', { parentId: null }) },
-      { label: 'New tab', hint: 'Ctrl T', onClick: () => newTab() },
+      { label: 'New page', hint: binding(settings, 'newPage'), onClick: () => setOverlay('newPage', { parentId: null }) },
+      { label: 'New tab', hint: binding(settings, 'newTab'), onClick: () => newTab() },
       { label: 'Export page as Markdown', disabled: !page, onClick: () => page && exportPageMarkdown(page.id) },
-      { label: 'Settings', hint: 'Ctrl ,', onClick: () => openSettings() }
+      { label: 'Settings', hint: binding(settings, 'settings'), onClick: () => openSettings() }
     ],
     Edit: [
       { label: 'Undo', hint: 'Ctrl Z', disabled: !canUndo, onClick: undo },
       { label: 'Redo', hint: 'Ctrl Shift Z', disabled: !canRedo, onClick: redo },
-      { label: 'Search workspace', hint: 'Ctrl K', onClick: () => setOverlay('search') }
+      { label: 'Search workspace', hint: binding(settings, 'search'), onClick: () => setOverlay('search') }
     ],
     View: [
       { label: 'Toggle sidebar', onClick: () => setSettings(s => { s.sidebarCollapsed = !s.sidebarCollapsed }) },
@@ -44,8 +46,8 @@ export function AppMenu(): JSX.Element {
     ],
     Window: [
       { label: 'Reopen last dialog', hint: 'Alt Shift R', onClick: reopenOverlay },
-      { label: 'Close tab', hint: 'Ctrl W', onClick: () => closeTab() },
-      { label: 'Reopen closed tab', hint: 'Ctrl Shift T', onClick: reopenTab },
+      { label: 'Close tab', hint: binding(settings, 'closeTab'), onClick: () => closeTab() },
+      { label: 'Reopen closed tab', hint: binding(settings, 'reopen'), onClick: reopenTab },
       ...(isDesktop ? [
         { label: 'Minimize window', onClick: () => api.win.control('min') },
         { label: 'Maximize or restore window', onClick: () => api.win.control('max') }

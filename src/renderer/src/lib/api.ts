@@ -10,7 +10,7 @@ import { type AiConfig, type AiProvider, type ChatMessage, type ChatOptions, PRO
 import type { ImportResult, NotionPageInfo } from '../../../shared/import-types'
 import type { BrightnessReading } from '../../../shared/brightness'
 import type { AudioDirection, AudioLevel, SystemSetting, WifiState } from '../../../shared/system-controls'
-import type { DesktopGrid } from '../../../shared/desktop-grid'
+import type { DesktopGrid, PanelDragMode } from '../../../shared/desktop-grid'
 import type { PhotoFile, PhotoFolder, ScreenTimeReading } from '../../../shared/desktop-media'
 
 export interface AppInfo {
@@ -106,7 +106,7 @@ export interface Bridge {
     close(id: string): Promise<void>
     edit(on: boolean): Promise<void>
     grid(config: DesktopGrid): Promise<void>
-    drag(id: string, phase: 'start' | 'move', x: number, y: number, mode: 'move' | 'resize', free: boolean, grid: number): void
+    drag(id: string, phase: 'start' | 'move', x: number, y: number, mode: PanelDragMode, free: boolean, grid: number): void
     dragEnd(id: string): Promise<(Rect & { id: string })[]>
     bounds(id: string): Promise<Rect | null>
     menu(id: string, items: DeskMenuItem[]): Promise<string | null>

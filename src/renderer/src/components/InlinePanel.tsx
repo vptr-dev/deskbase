@@ -2,14 +2,14 @@ import { isDesktopOnlyPanel } from '../../../shared/page-panel-sources'
 import { panelFamily } from '../../../shared/panel-families'
 import { panelLayout } from '../../../shared/panel-layout'
 import { isWorkflowType } from '../lib/workflowBlocks'
-import { databaseStarter, pageCatalog, pageGroups, type PageCatalogItem } from '../lib/pageCatalog'
+import { databaseStarter, pageCatalog, type PageCatalogItem } from '../lib/pageCatalog'
 import { isDesktop } from '../lib/api'
 import { addDesktopWidget } from '../lib/desktop'
 import { useData } from '../store'
 import { useState } from 'react'
 import type { Block } from '../types'
 import { Icon } from './Icon'
-import { panelCategory } from './NamedSources'
+import { insertPanelCategory } from './NamedSources'
 import { PanelBody } from './PanelBody'
 import { Button, MenuButton, Modal } from './ui'
 import { CatalogBrowser, connectionCatalog, pageCatalogEntry, type CatalogEntry } from './CatalogBrowser'
@@ -24,11 +24,6 @@ export function inlineWidgetChoices(): typeof WIDGETS {
     (!isWorkflowType(type) || type === 'custom-tracker'))
 }
 const panelStarters = [...pageCatalog, databaseStarter]
-const essentialsOrder = [
-  'page-type:list', 'page-type:database', 'page-type:tasks', 'page-type:calendar',
-  'panel-type:custom-tracker', 'panel-type:checklist', 'panel-type:button', 'page-type:doc'
-]
-
 export function InlinePanel({ block, pageId, locked, patch, createBlock }: {
   block: Block
   pageId: string
@@ -47,16 +42,15 @@ export function InlinePanel({ block, pageId, locked, patch, createBlock }: {
       setChoosing(false)
     }
     const panels = choosing ? inlineWidgetChoices() : []
-    const items: CatalogEntry[] = choosing ? panelStarters.map(item => pageCatalogEntry(item, () => {
+    const items: CatalogEntry[] = choosing ? panelStarters.map(item => ({ ...pageCatalogEntry(item, () => {
       if (!item.creative && item.type === 'doc') choosePanel(widgetDef('pageview'))
       else { setChoosing(false); createBlock(item) }
-    })) : []
+    }), label: !item.creative && item.type === 'calendar' ? 'Calendar planner' : item.name })) : []
     items.push(...panels.map(panel => {
       const starter = panelStarters.find(item => !item.creative && item.type === panel.type)
       const id = `panel-type:${panel.type}`
-      return { id, tagKey: starter?.tagKey ?? id, label: starter ? `${starter.name} panel` : panel.name,
-        group: panelCategory(panel.type, panel.group) === 'Connections' ? 'Connections' : starter ? 'Panel views'
-          : panel.group === 'Plan' ? 'Planning' : panel.group === 'Track' ? 'Tracking' : 'Panel tools',
+      return { id, tagKey: starter?.tagKey ?? id, label: panel.type === 'calendar' ? 'Calendar' : starter ? `${starter.name} panel` : panel.name,
+        group: insertPanelCategory(panel),
         icon: panel.icon, description: panel.desc, keywords: panelFamily(panel.type, false)?.name, choose: () => choosePanel(panel) }
     }))
     if (choosing) items.push(...connectionCatalog(data.connections, (id, name) => {
@@ -69,18 +63,11 @@ export function InlinePanel({ block, pageId, locked, patch, createBlock }: {
       })
       setChoosing(false)
     }))
-    const byId = new Map(items.map(item => [item.id, item]))
-    const essentials = essentialsOrder.flatMap(id => {
-      const item = byId.get(id)
-      if (!item) return []
-      return [{ ...item, group: 'Essential panels', ...(id === 'page-type:doc' ? { description: 'Show an existing page here' } : {}) }]
-    })
-    const custom = items.filter(item => !essentialsOrder.includes(item.id))
     return <div className="widget inline-panel inline-panel-empty">
       {locked ? 'Panel unavailable' : <Button small icon="layout" onClick={() => setChoosing(true)}>Choose a panel</Button>}
       {choosing && !locked && <Modal title="Choose a panel" width={820} className="creation-dialog" onClose={() => setChoosing(false)}>
-        <CatalogBrowser items={[...essentials, ...custom]} groups={['Essential panels', ...pageGroups, 'Connections', 'Panel views', 'Panel tools']}
-          searchLabel="Search panels" empty="No panels match." secondarySection={{ after: 'Essential panels', title: 'Custom panels' }} filterTags focusSearch />
+        <CatalogBrowser items={items} groups={[...new Set(items.map(item => item.group))]}
+          searchLabel="Search panels" empty="No panels match." filterTags focusSearch />
       </Modal>}
     </div>
   }

@@ -1,5 +1,5 @@
 import { BrowserWindow, Menu, type MenuItemConstructorOptions, screen, shell, type WebContents } from 'electron'
-import { gridAppearance, gridInterval, gridMode, gridOrigin, gridPattern, snapPanel, type DesktopGrid } from '../shared/desktop-grid'
+import { gridAppearance, gridInterval, gridMode, gridOrigin, gridPattern, snapPanel, resizePanel, type DesktopGrid, type PanelDragMode } from '../shared/desktop-grid'
 
 /**
  * Desktop widgets: each widget is its own small frameless window. The windows are opened by the
@@ -25,7 +25,7 @@ export interface DeskSpec {
   /** panels with the same group move together */
   group?: string | null
 }
-interface Entry { interacting?: boolean; win: BrowserWindow; spec: DeskSpec; drag?: { mode: 'move' | 'resize'; sx: number; sy: number; start: Electron.Rectangle; mates: { e: Entry; start: Electron.Rectangle }[] } }
+interface Entry { interacting?: boolean; win: BrowserWindow; spec: DeskSpec; drag?: { mode: PanelDragMode; sx: number; sy: number; start: Electron.Rectangle; mates: { e: Entry; start: Electron.Rectangle }[] } }
 
 const pending = new Map<string, DeskSpec>()
 const wins = new Map<string, Entry>()
@@ -340,11 +340,11 @@ function visibleBounds(spec: DeskSpec): Electron.Rectangle {
 }
 
 /** Apply the same edge and grid snapping on screen and in the monitor map. */
-function snap(id: string, r: Electron.Rectangle, mode: 'move' | 'resize', grid: number, skip: string[] = []): Electron.Rectangle {
+function snap(id: string, r: Electron.Rectangle, mode: PanelDragMode, grid: number, skip: string[] = []): Electron.Rectangle {
   const area = screen.getDisplayMatching(r).workArea
   const others = [...wins.values()].filter(e => e.spec.id !== id && !skip.includes(e.spec.id) && !e.win.isDestroyed() && e.win.isVisible()).map(e => e.win.getBounds())
   const result = snapPanel(r, area, others, desktopGrid.origin, grid, mode)
-  return { ...result, width: Math.max(MIN_W, result.width), height: Math.max(MIN_H, result.height) }
+  return result
 }
 
 function watchDisplays(): void {
@@ -516,7 +516,7 @@ export function deskEdit(on: boolean): void {
   syncDesktopGrid()
 }
 
-export function deskDrag(id: string, phase: 'start' | 'move', sx: number, sy: number, mode: 'move' | 'resize', free: boolean, grid: number): void {
+export function deskDrag(id: string, phase: 'start' | 'move', sx: number, sy: number, mode: PanelDragMode, free: boolean, grid: number): void {
   if (!editing) return
   const e = wins.get(id)
   if (!e || e.win.isDestroyed()) return
@@ -535,14 +535,11 @@ export function deskDrag(id: string, phase: 'start' | 'move', sx: number, sy: nu
   const dy = Math.round(c.y - d.sy)
   let r: Electron.Rectangle = d.mode === 'move'
     ? { ...d.start, x: d.start.x + dx, y: d.start.y + dy }
-    : { ...d.start, width: Math.max(MIN_W, d.start.width + dx), height: Math.max(MIN_H, d.start.height + dy) }
+    : resizePanel(d.start, dx, dy, d.mode, MIN_W, MIN_H)
   if (!free) r = snap(id, r, d.mode, grid, d.mates.map((m) => m.e.spec.id))
-  if (d.mode === 'resize') {
-    r.width = Math.max(e.spec.minWidth ?? MIN_W, r.width)
-    r.height = Math.max(e.spec.minHeight ?? MIN_H, r.height)
-  }
+  if (d.mode !== 'move') r = resizePanel(r, 0, 0, d.mode, e.spec.minWidth ?? MIN_W, e.spec.minHeight ?? MIN_H)
   e.win.setBounds(r)
-  if (d.mode === 'resize') applyShape(e)
+  if (d.mode !== 'move') applyShape(e)
   for (const m of d.mates) if (!m.e.win.isDestroyed()) m.e.win.setBounds({ ...m.start, x: m.start.x + r.x - d.start.x, y: m.start.y + r.y - d.start.y })
 }
 

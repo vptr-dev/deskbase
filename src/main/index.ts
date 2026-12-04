@@ -22,7 +22,7 @@ import { openSystemSetting, readOrSetAudio, readWifi } from './system-controls'
 import { backdrop } from './wallpaper'
 import { listVersions, saveVersion } from './history'
 import { attachDesktopHost, closeAllWidgets, deskBounds, deskClose, deskDrag, deskDragEnd, deskEdit, deskFocus, deskGrid, deskMenu, deskPrepare, deskReassign, deskShow, deskUpdate, listDisplays, type DeskSpec } from './desktop'
-import type { DesktopGrid } from '../shared/desktop-grid'
+import type { DesktopGrid, PanelDragMode } from '../shared/desktop-grid'
 
 type Material = 'mica' | 'acrylic' | 'none'
 
@@ -414,7 +414,7 @@ function registerIpc(): void {
   ipcMain.handle('desk:grid', (e, config: DesktopGrid) => {
     if (e.sender === mainWindow?.webContents) deskGrid(config)
   })
-  ipcMain.on('desk:drag', (_e, id: string, phase: 'start' | 'move', x: number, y: number, mode: 'move' | 'resize', free: boolean, grid: number) => deskDrag(id, phase, x, y, mode, free, grid))
+  ipcMain.on('desk:drag', (_e, id: string, phase: 'start' | 'move', x: number, y: number, mode: PanelDragMode, free: boolean, grid: number) => deskDrag(id, phase, x, y, mode, free, grid))
   ipcMain.handle('desk:dragEnd', (_e, id: string) => deskDragEnd(id))
   ipcMain.handle('desk:bounds', (_e, id: string) => deskBounds(id))
   ipcMain.handle('desk:menu', (_e, id: string, items) => deskMenu(id, items))

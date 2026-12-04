@@ -22,6 +22,7 @@ export type PageType =
   | 'dashboard'
 
 export type BlockType =
+  | 'date'
   | 'panel'
   | 'connection'
   | 'studio'
@@ -79,6 +80,7 @@ export interface Block {
   layoutAlign?: 'left' | 'center' | 'right'
   /** Width as a percentage of the current page or column. */
   layoutWidth?: number
+  panelHeight?: number
   imageAlign?: 'left' | 'center' | 'right'
   imageAlt?: string
   embedHeight?: number
@@ -774,6 +776,7 @@ export interface Settings {
   themeDirty?: boolean
   savedThemes?: {name:string; json:string; panels?:WidgetStyle}[]
   searchKey?: string
+  shortcuts?: Record<string, string>
   quickAddKey?: string
   theme: 'system' | 'light' | 'dark'
   /** where weather and daylight panels look, unless a panel picks its own place */

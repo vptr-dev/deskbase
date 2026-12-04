@@ -319,7 +319,7 @@ function testWorkspaces({ migrate, normalize, addSpace, switchAppWorkspace, swit
   console.log('Workspace migration, layout copies, shared sources, switching and reload passed.')
 }
 
-function testDesktopGrid({ migrate, normalize, gridOrigin, snapGridPoint, gridInterval, dotOffset, gridPattern, snapPanel }) {
+function testDesktopGrid({ migrate, normalize, gridOrigin, snapGridPoint, gridInterval, dotOffset, gridPattern, snapPanel, resizePanel }) {
   const before = { schema: 48, pages: {}, desktop: { snap: false, showGrid: true, grid: 8 } }
   const legacy = normalize(migrate(before).data).desktop
   assert.equal(legacy.screenGrid, 'off')
@@ -346,6 +346,11 @@ function testDesktopGrid({ migrate, normalize, gridOrigin, snapGridPoint, gridIn
   assert.equal(snapPanel(panel, area, [nearby], origin, 16, 'resize').width, 96)
   assert.equal(snapPanel(panel, area, [distant], origin, 16, 'move').x, -496)
   assert.deepEqual(snapPanel(panel, area, [nearby], origin, 1, 'move'), panel)
+  assert.deepEqual(resizePanel(panel, 25, 10, 'nw', 48, 36), {x:-471,y:60,width:75,height:70})
+  assert.deepEqual(resizePanel(panel, 100, 100, 'nw', 48, 36), {x:-444,y:94,width:48,height:36})
+  const west = snapPanel({ ...panel, x:-403 }, area, [nearby], origin, 16, 'w')
+  assert.deepEqual(west, {x:-400,y:50,width:97,height:80})
+  assert.deepEqual(snapPanel(panel, area, [], origin, 16, 'n'), {x:-496,y:48,width:100,height:82})
   console.log('Windows grid settings, migration, phase and negative-coordinate snapping passed.')
 }
 

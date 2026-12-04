@@ -4,7 +4,7 @@ import katex from 'katex'
 import 'katex/dist/katex.min.css'
 import { getData, toast, updatePage, useData } from '../store'
 import { api } from '../lib/api'
-import { blockAlignment, blockAlignments, blockWidth, validBlockWidth } from '../lib/blockLayout'
+import { blockAlignment, blockAlignments, blockWidth, validBlockWidth, panelBlock } from '../lib/blockLayout'
 import { typeInfo } from '../lib/defaults'
 import { imageToDataUrl, pickImage } from '../lib/image'
 import { backlinks, hasInline, pageByTitle, pageForLink, parseInline, plainText, scrollToBlock } from '../lib/links'
@@ -53,8 +53,7 @@ function RichView({ text, className, onPlace }: { text: string; className: strin
   const linked = useData((d) => parts.map((p) => { if (p.kind !== 'page') return ''; const t = pageByTitle(d, p.title); return t ? `${t.id}\u0001${t.title}\u0001${t.icon}\u0001${t.iconColor ?? ''}\u0001${t.type}` : '' }).join('\u0002'))
   const targets = useMemo(() => linked.split('\u0002').map((x) => { if (!x) return undefined; const [id, title, icon, iconColor, type] = x.split('\u0001'); return { id, title, icon, iconColor, type } as { id: string; title: string; icon: string; iconColor: string; type: Page['type'] } }), [linked])
   const place = (e: React.MouseEvent): void => {
-    if ((e.target as HTMLElement).closest('[data-act]')) return
-    e.preventDefault()
+    if ((e.target as HTMLElement).closest('[data-act]') || e.currentTarget.ownerDocument.getSelection()?.isCollapsed === false) return
     let pos = text.length
     const r = (document as any).caretRangeFromPoint?.(e.clientX, e.clientY) as Range | null
     const host = r?.startContainer?.parentElement?.closest<HTMLElement>('[data-s]')
@@ -62,7 +61,7 @@ function RichView({ text, className, onPlace }: { text: string; className: strin
     onPlace(Math.max(0, Math.min(text.length, pos)))
   }
   return (
-    <div className={`rich ${className}`} onMouseDown={place}>
+    <div className={`rich ${className}`} onClick={place}>
       {parts.map((p, i) => {
         if (p.kind === 'text') return <span key={i} data-s={p.start} data-e={p.end} data-kind="text">{p.text}</span>
         if (p.kind === 'bold') return <strong key={i} data-s={p.start} data-e={p.end}><Marks text={p.text} /></strong>
@@ -281,6 +280,12 @@ export function BlockLayoutFields({ block, set, narrowOnAlign }: { block: Block;
       <Segmented small value={width} options={BLOCK_WIDTHS.map(value => ({ value, label: value + '%' }))}
         onChange={value => set(b => { b.layoutWidth = value })} />
     </div>
+    {panelBlock(block) && <label>Panel height (px)<input className="input" type="number" min={48} max={4000}
+      placeholder="Automatic" key={block.id + ':' + block.panelHeight} defaultValue={block.panelHeight ?? ''}
+      onBlur={event => {
+        const value = event.target.valueAsNumber
+        set(b => { b.panelHeight = Number.isFinite(value) ? Math.min(4000, Math.max(48, value)) : undefined })
+      }} /></label>}
     <label>Custom width ({width}%)<input type="range" value={width} min={10} max={100} onChange={e => {
       const value = e.target.valueAsNumber
       if (validBlockWidth(value)) set(b => { b.layoutWidth = value }, `block-width:${block.id}`)
