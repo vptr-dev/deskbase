@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.11.0 — 2026-12-04
+
 - Customize app and desktop panels with full-width fields, collapsible advanced controls, color swatches and hex input.
 - Edit linked panel content from Desktop, preview layout and appearance changes, and reset desktop overrides to match the source.
 - Choose task sorting, progress displays, weather units, timer dial marks and how vocabulary answers are revealed.
