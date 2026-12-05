@@ -137,13 +137,17 @@ async function test() {
   fixture.desktop.templates=[{ id:'layout', name:'Board layout', panels:[{...panel,config:{deskLink:{...desktopLink}}}] }]
   for (const type of [...systemPanelTypes,'game-launcher','app-launcher','desktop-mode']) {
     fixture.desktop.widgets.push({id:type,type,config:{},space:fixture.desktop.active})
-    assert.match(render(WidgetBody,{w:{id:type,type,config:{}},setConfig:()=>{}}),/Available on the desktop/)
+    assert.match(render(WidgetBody,{w:{id:type,type,config:{}},setConfig:()=>{}}),/Open this panel in Deskbase for Windows/)
   }
   const embed={id:'embed',type:'widget',text:''}
   const options=embeddablePanels(fixture)
   assert.ok(options.some(option=>option.name==='Ideas' && option.source.block))
-  assert.ok(!options.some(option=>[...systemPanelTypes,'game-launcher','app-launcher','desktop-mode'].includes(option.type)))
-  assert.match(render(EmbeddedWidget,{block:{...embed,widgetSource:{page:null,id:'brightness'}},locked:true,select:()=>{}}),/Panel unavailable/)
+  for (const type of [...systemPanelTypes,'game-launcher','app-launcher','desktop-mode']) {
+    assert.ok(options.some(option=>option.source.page===null && option.type===type),type+' can be linked from the desktop')
+  }
+  const brightnessEmbed=render(EmbeddedWidget,{block:{...embed,widgetSource:{page:null,id:'brightness'}},locked:true,select:()=>{},patchBlock:()=>{}})
+  assert.match(brightnessEmbed,/Brightness/)
+  assert.match(brightnessEmbed,/Open this panel in Deskbase for Windows/)
 
   fixture.focus=[{id:'focus',kind:'focus',start:Date.now(),minutes:27,label:'Focus'}]
   const focusChart={id:'chart',type:'chart',config:{source:'focus',sourcePageId:source.id}}
@@ -212,7 +216,7 @@ async function test() {
   const launcher={favoriteIds:['steam:42']}
   changePanelMode('game-launcher',launcher,'app-launcher',true,{})
   assert.equal(activePanelMode('game-launcher',launcher,true),'app-launcher')
-  assert.equal(activePanelMode('game-launcher',launcher,false),'game-launcher')
+  assert.equal(activePanelMode('game-launcher',launcher,false),'app-launcher')
   assert.deepEqual(launcher.favoriteIds,['steam:42'])
   assert.equal(groupPanelChoices([{type:'timer',name:'Timer',desc:''},{type:'focus',name:'Focus',desc:''}],true).length,1)
   assert.ok(panelMinimum('mood-board')[0]>panelMinimum('text')[0])
