@@ -49,7 +49,15 @@ let log = fs.readFileSync('CHANGELOG.md', 'utf8')
 log = log.replace('## Unreleased', `## Unreleased\n\n## ${next} — ${date}`)
 fs.writeFileSync('CHANGELOG.md', log)
 
-run('git add package.json package-lock.json CHANGELOG.md README.md')
-run(`git commit -m "Publish Deskbase ${next} for Windows"`)
+// GitHub shows the last commit for each file in the repository listing.
+for (const [file, title] of [
+  ['package.json', `Set the Deskbase app version to ${next}`],
+  ['package-lock.json', `Sync the npm lockfile with Deskbase ${next}`],
+  ['README.md', `Show how to install Deskbase ${next} on Windows`],
+  ['CHANGELOG.md', `List the changes in Deskbase ${next}`]
+]) {
+  run(`git commit -m "${title}" -- ${file}`)
+}
+run(`git commit --allow-empty -m "Publish Deskbase ${next} for Windows"`)
 run('git push origin HEAD:main')
 console.log(`\nPushed v${next}. GitHub Actions builds and checks the installer before publishing.`)
