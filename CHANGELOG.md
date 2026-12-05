@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.12.1 — 2026-12-05
+
 - Explain where the app code and Windows installer artwork live. Give release files individual commit titles and link the release notes to the changelog.
 
 ## 1.12.0 — 2026-12-04
