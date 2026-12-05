@@ -321,7 +321,7 @@ if (!process.versions.electron) {
     await waitFor('panel link dialog', () => evaluate(main, '!!document.querySelector(".panel-link-dialog .source-select")'))
     await evaluate(main, 'document.querySelector(".panel-link-dialog .source-select").click()')
     await waitFor('linked planner in page picker', () => evaluate(main, `(() => {
-      const button = [...document.querySelectorAll('.source-popover [role=menuitem]')].find(el => el.innerText === 'Native linked planner')
+      const button = [...document.querySelectorAll('.source-popover .menu-item')].find(el => el.querySelector('.menu-label')?.textContent === 'Native linked planner')
       if (!button) return false
       button.click()
       return true
