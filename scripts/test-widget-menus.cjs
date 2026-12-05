@@ -317,13 +317,16 @@ if (!process.versions.electron) {
     await choose(tasks.win, 'Switch to desktop Edit')
     await waitFor('desktop Edit before embedding', () => evaluate(tasks.win, '!!document.querySelector(".dw.editing")'))
     await rightClick(tasks.win, '.dw')
-    await choose(tasks.win, 'Embed widget in page')
-    await waitFor('linked planner in page picker', () => evaluate(tasks.win, `(() => {
-      const button = [...document.querySelectorAll('.widget-action-popover button')].find(el => el.innerText === 'Native linked planner')
+    await choose(tasks.win, 'Link panel')
+    await waitFor('panel link dialog', () => evaluate(main, '!!document.querySelector(".panel-link-dialog .source-select")'))
+    await evaluate(main, 'document.querySelector(".panel-link-dialog .source-select").click()')
+    await waitFor('linked planner in page picker', () => evaluate(main, `(() => {
+      const button = [...document.querySelectorAll('.source-popover [role=menuitem]')].find(el => el.innerText === 'Native linked planner')
       if (!button) return false
       button.click()
       return true
     })()`))
+    await evaluate(main, `[...document.querySelectorAll('.modal-foot button')].find(button=>button.textContent==='Add linked panel').click()`)
     await evaluate(main, '__desk.openPage("native-linked-planner")')
     await waitFor('desktop action embedded in page', () => evaluate(main, `!!document.querySelector('.embedded-widget .task-title')`))
     await evaluate(main, `__desk.act(d => {
@@ -499,8 +502,8 @@ if (!process.versions.electron) {
     await waitFor('meeting brief inserted with its settings closed', () => evaluate(main, `
       document.querySelector('.inline-panel.wt-custom-tracker .widget-head strong')?.textContent === 'Meeting brief' &&
       !document.querySelector('.inline-panel-settings')`))
-    await evaluate(main, `document.querySelector('.wt-custom-tracker button[aria-label="Panel options"]').click()`)
-    await evaluate(main, `[...document.querySelectorAll('button')].find(button => button.innerText.trim() === 'Panel settings').click()`)
+    await rightClick(main, '.wt-custom-tracker .widget-head')
+    await choose(main, 'Panel settings')
     await waitFor('workflow fields in Panel settings', () => evaluate(main, `!!document.querySelector('.inline-panel-settings .workflow-settings')`))
     await evaluate(main, `[...document.querySelectorAll('.inline-panel-settings [role=tab]')].find(tab => tab.textContent === 'Layout').click()`)
     await waitFor('shared layout controls for inline panels', () => evaluate(main, `!!document.querySelector('.inline-panel-settings .panel-content-layout input[aria-label="Content scale"]')`))
@@ -937,6 +940,26 @@ if (!process.versions.electron) {
       return { app:app.length, desktop:catalog.length }
     })()`)
     console.log('Catalog settings rendered for ' + catalogChecks.app + ' app panels and ' + catalogChecks.desktop + ' desktop panels.')
+
+    const textPanel = await createPanel(main, 'text', { text:'Panel group target', glass:false })
+    const group = await createPanel(main, 'panel-toggle', { toggleTargets:[textPanel.id], toggleCloseLabel:'Close group' })
+    await waitFor('collapsed group closes its own panel window', () => textPanel.win.isDestroyed())
+    await evaluate(group.win, 'document.querySelector(".panel-group-toggle").click()')
+    await waitFor('expanding a group restores its panel window', async () => {
+      const win = visibleWindow('Text')
+      return win && await evaluate(win, 'document.querySelector(".w-text")?.textContent.includes("Panel group target")')
+    })
+    await evaluate(group.win, 'document.querySelector(".panel-group-toggle").click()')
+    await waitFor('collapsing a group hides its panel again', () => !visibleWindow('Text'))
+
+    const orphan = await createPanel(main, 'note', { deskLink:{ page:'absent-panel-page',id:'absent-panel' } })
+    await rightClick(orphan.win, '.dw')
+    await choose(orphan.win, 'Remove panel')
+    await waitFor('confirmation for removing a panel with a missing source', () => evaluate(main, '!!document.querySelector(".confirm-action .btn-danger")'))
+    await evaluate(main, 'document.querySelector(".confirm-action .btn-danger").click()')
+    await waitFor('orphan window closes', () => orphan.win.isDestroyed())
+    assert.equal(await evaluate(main, `__desk.getData().desktop.widgets.some(panel=>panel.id===${JSON.stringify(orphan.id)})`), false)
+    console.log('A desktop group shows and hides its panel, and a panel with a missing source can be removed.')
 
     await evaluate(main,'__desk.api.save(__desk.getData())')
   }
