@@ -1,6 +1,9 @@
+# Dependencies and generated builds
 node_modules/
 out/
 dist/
+
+# Local logs and editor settings
 *.log
 .DS_Store
 .vscode/
