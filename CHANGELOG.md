@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Link panels between pages, dashboards, and the Windows desktop. Share content and keep each placement's own size, layout, and appearance.
+- Add shortcuts from one panel to another. Preview panels before adding them and reconnect a placement when its source is unavailable.
+- Search and filter lists, choose which fields appear on entries, and leave categories blank.
+- Add Text and Panel group panels. Remove Calculator panels, customize launcher categories and defaults, and remove desktop panels even when their source is missing.
+- Customize Today, Weekly Review, and Agenda. Move Values into the sidebar quick actions and reorder those actions.
+
 ## 1.12.1 — 2026-12-05
 
 - Explain where the app code and Windows installer artwork live. Give release files individual commit titles and link the release notes to the changelog.
