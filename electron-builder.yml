@@ -3,6 +3,7 @@ appId: com.vptrdev.planner
 productName: Deskbase
 copyright: Copyright © 2026 vptr-dev
 directories:
+  # Read installer artwork from build/ and write the Windows installer to dist/.
   buildResources: build
   output: dist
 files:
