@@ -8,7 +8,7 @@
 
 ## Install
 
-Download **`Deskbase-Setup-1.12.0.exe`** from the [latest release](https://github.com/vptr-dev/deskbase/releases/latest) and run it on 64-bit Windows. If you already use Deskbase, open **Settings → Updates** and choose **Restart to install** when the update is ready.
+Download **`Deskbase-Setup-1.12.1.exe`** from the [latest release](https://github.com/vptr-dev/deskbase/releases/latest) and run it on 64-bit Windows. If you already use Deskbase, open **Settings → Updates** and choose **Restart to install** when the update is ready.
 
 ## What you can do
 
