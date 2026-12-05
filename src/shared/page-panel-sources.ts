@@ -6,12 +6,12 @@ export interface WidgetSource { page: string | null; id: string; block?: boolean
 
 const standalone = new Set<WidgetType>([
   'desktop-mode','clock','worldclock','timeleft','moon','weather','daylight','system','battery','brightness','network','media',
-  'focus','timer','stopwatch','calculator','search','launcher','game-launcher','app-launcher','workspaces','text','image','quote','countdown','volume','wifi','accessibility','button',
+  'focus','timer','stopwatch','search','launcher','game-launcher','app-launcher','workspaces','text','panel-toggle','image','quote','countdown','volume','wifi','accessibility','button',
   'screen-time','word-definition','agenda'
 ])
 export const isStandaloneDesktopPanel = (type: WidgetType): boolean => standalone.has(type)
-export const isDesktopOnlyPanel = (type: WidgetType): boolean =>
-  type === 'desktop-mode' || type === 'screen-time' || isDesktopLauncher(type) || isSystemPanel(type)
+export const requiresWindowsPanel = (type: WidgetType): boolean =>
+  ['desktop-mode','screen-time','panel-toggle','system','network','battery','media'].includes(type) || isDesktopLauncher(type) || isSystemPanel(type)
 
 export function pagePanel(page: Page, whole = false): Widget | undefined {
   const map: Partial<Record<Page['type'], WidgetType>> = {
@@ -55,6 +55,7 @@ const legacyGameFields = [
 ]
 
 export function migratePagePanels(data: Pick<AppData,'pages'|'rootOrder'|'desktop'>): void {
+  const isCalculator = (type: unknown): boolean => type === 'calculator'
   const retainFields = (config: Record<string, any>): void => {
     if (!Array.isArray(config.fields)) config.fields=legacyGameFields.map(field=>({...field}))
   }
@@ -64,6 +65,9 @@ export function migratePagePanels(data: Pick<AppData,'pages'|'rootOrder'|'deskto
     retainFields(panel.config??={})
   }
   const walk = (blocks: Block[]): void => {
+    for (let index = blocks.length - 1; index >= 0; index--) {
+      if (isCalculator(blocks[index]?.panelType)) blocks.splice(index, 1)
+    }
     for(const block of blocks){
       if(!block || typeof block!=='object')continue
       if ((block.panelType as string)==='game-session') {
@@ -76,9 +80,16 @@ export function migratePagePanels(data: Pick<AppData,'pages'|'rootOrder'|'deskto
   for (const page of Object.values(data.pages)) {
     if (!page || typeof page!=='object') continue
     if (Array.isArray(page.blocks)) walk(page.blocks)
-    if (Array.isArray(page.widgets)) page.widgets.filter(Boolean).forEach(convert)
+    if (Array.isArray(page.widgets)) {
+      page.widgets = page.widgets.filter(panel => panel && !isCalculator(panel.type))
+      page.widgets.forEach(convert)
+    }
   }
-  for (const set of Array.isArray(data.desktop?.templates)?data.desktop.templates:[]) if (Array.isArray(set?.panels)) set.panels.filter(Boolean).forEach(convert)
+  for (const set of Array.isArray(data.desktop?.templates)?data.desktop.templates:[]) if (Array.isArray(set?.panels)) {
+    set.panels = set.panels.filter(panel => panel && !isCalculator(panel.type))
+    set.panels.forEach(convert)
+  }
+  if (Array.isArray(data.desktop?.widgets)) data.desktop.widgets = data.desktop.widgets.filter(panel => panel && !isCalculator(panel.type))
   for (const panel of Array.isArray(data.desktop?.widgets)?data.desktop.widgets:[]) {
     if (!panel || typeof panel.id!=='string' || typeof panel.type!=='string' || !panel.type) continue
     convert(panel)

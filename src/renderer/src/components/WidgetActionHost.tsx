@@ -1,4 +1,3 @@
-import { isDesktopOnlyPanel } from '../../../shared/page-panel-sources'
 import { activePanelMode, editPanelMode, panelFamily, panelModeConfig } from '../../../shared/panel-families'
 import { PanelViewPicker } from './PanelViewPicker'
 import { taskQuickAddDefaults } from '../lib/quickAdd'
@@ -11,7 +10,9 @@ import { isService } from '../../../shared/services'
 import { loadFeed } from '../lib/connections'
 import { api } from '../lib/api'
 import { newPage } from '../lib/defaults'
-import { editLinkedPanel, ensureTaskPlanner, openPanelSource, type WidgetSource } from '../lib/widgetSources'
+import { canEditPanelSource, canonicalPanelSource, editLinkedPanel, ensureTaskPlanner, linkedPanel, openPanelSource, type WidgetSource } from '../lib/widgetSources'
+import { openPanelLinks } from './PanelLinks'
+import { widgetDef, widgetTitle } from './Widgets'
 import { today, uid } from '../lib/util'
 import { QuickAdd } from './TaskItems'
 import { Icon } from './Icon'
@@ -27,6 +28,7 @@ interface MenuState {
   anchor: { x: number; y: number }; title: string; item: Action[]; widget: Action[]
 }
 interface HostProps extends HTMLAttributes<HTMLDivElement> {
+  'data-panel-id'?: string
   widget: Pick<Widget,'id'|'type'|'config'>; source?: WidgetSource; name: string
   globalActions?: Action[]; layoutReadOnly?: boolean; ownerPage?: string; desktopId?: string; resetTimer?: () => void
   namedSource?: WidgetSource
@@ -53,7 +55,7 @@ export function WidgetActionHost({ widget, source, namedSource, name, globalActi
   const desktop=!!desktopId
   const mode=activePanelMode(widget.type,widget.config,desktop)
   const w=mode===widget.type ? widget : {...widget,type:mode,config:panelModeConfig(widget.type,widget.config,mode)}
-  const changeConfig=patchConfig ?? (source?.page && !source.pageView
+  const changeConfig=patchConfig ?? (source && canEditPanelSource(getData(),source)
     ? (edit:(config:Record<string,any>)=>void)=>act(data=>editLinkedPanel(data,source,edit))
     : undefined)
   const root = useRef<HTMLDivElement>(null)
@@ -191,7 +193,20 @@ export function WidgetActionHost({ widget, source, namedSource, name, globalActi
       actions.push({ label: 'Copy widget text', icon: 'copy', onClick: () => copy(content) },
         { label: 'Save snapshot to page', form: true, icon: 'file-plus', onClick: () => choosePage('Save snapshot to page', () => ({ id: uid(), type: 'quote', text: content }), 'quote') })
     }
-    if (source && !layoutReadOnly && !isDesktopOnlyPanel(w.type)) actions.push({ label: 'Embed widget in page', form: true, icon: 'embed', onClick: () => choosePage('Embed widget in page', () => ({ id: uid(), type: 'widget', text: name, widgetSource: namedSource ?? source }), 'widget') })
+    const linkable = namedSource ?? source
+    if (linkable && linkedPanel(getData(),linkable)) actions.unshift({
+      label:'Link panel',icon:'link',onClick:()=>openPanelLinks(linkable,desktop || doc!==document)
+    })
+    const related:WidgetSource[] = Array.isArray(widget.config.relatedPanels) ? widget.config.relatedPanels : []
+    for (const target of related) {
+      const data = getData()
+      const source = canonicalPanelSource(data,target)
+      const panel = source && linkedPanel(data,source)
+      if (source && panel) actions.push({
+        label:'Go to '+(widgetTitle(panel,data) || widgetDef(panel.type).name),
+        icon:'arrow-up-right',onClick:()=>openPanelSource(source,desktop || doc!==document)
+      })
+    }
     setTask(null); setInsert(null);setChoosingView(false)
     window.dispatchEvent(new Event('desk:widget-menu-opening'))
     setMenu({ anchor: { x: e.clientX, y: e.clientY }, title: title || itemTitle, item: rows, widget: actions })
@@ -219,7 +234,7 @@ export function WidgetActionHost({ widget, source, namedSource, name, globalActi
   const className=mode===widget.type ? host.className : [
     ...(host.className ?? '').split(/\s+/).filter(name=>name && name!=='wt-'+widget.type),'wt-'+mode
   ].join(' ')
-  return <div {...host} className={className} ref={root} data-widget-host="" data-panel-id={w.id} data-panel-quiet={w.config.reduceMotion?'true':undefined} onMouseDownCapture={e => {
+  return <div {...host} className={className} ref={root} data-widget-host="" data-panel-id={host['data-panel-id'] ?? w.id} data-panel-quiet={w.config.reduceMotion?'true':undefined} onMouseDownCapture={e => {
     // Let contextmenu toggle the current action menu before the outside-click handler clears it.
     if (menu && e.button === 2 && root.current?.contains(e.target as Node)) e.stopPropagation()
   }} onContextMenu={e => show(e)} onKeyDown={e=>{

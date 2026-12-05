@@ -26,6 +26,16 @@ function rewriteBlockLinks(block: Block, from: string, to: string, ids: Map<stri
   block.text = replace(block.text)
   if (block.body) block.body = replace(block.body)
   if (block.url) block.url = replace(block.url)
+  if (block.panelConfig) rewritePanelShortcuts(block.panelConfig,from,to,ids)
+}
+
+function rewritePanelShortcuts(config:Record<string,any>,from:string,to:string,ids:Map<string,string>):void {
+  for (const settings of [config,config.presentation]) {
+    if (Array.isArray(settings?.relatedPanels)) settings.relatedPanels=settings.relatedPanels.map((link:WidgetSource)=>{
+      const target=link?.block && link.page===from && ids.get(link.id)
+      return target ? {...link,page:to,id:target} : link
+    })
+  }
 }
 
 export function copyArrangement(blocks: Block[], fromPage: string, toPage: string): Block[] {
@@ -49,11 +59,19 @@ export function splitAtHeading(pageId: string, blockId: string): void {
     page.blocks.push({id: uid(), type: 'link', ref: child.id, text: ''})
     page.children.push(child.id)
     d.pages[child.id] = child
-    for (const document of Object.values(d.pages)) walkBlocks(document.blocks, b => rewriteBlockLinks(b, pageId, child.id, moved))
+    for (const document of Object.values(d.pages)) {
+      walkBlocks(document.blocks, b => rewriteBlockLinks(b, pageId, child.id, moved))
+      for (const widget of document.widgets ?? []) {
+        const link = widget.config.panelLink as WidgetSource | undefined
+        if (link?.block && link.page===pageId && moved.has(link.id)) widget.config.panelLink={...link,page:child.id}
+        rewritePanelShortcuts(widget.config,pageId,child.id,moved)
+      }
+    }
     const panels = [...d.desktop.widgets, ...(d.desktop.templates ?? []).flatMap(template => template.panels)]
     for (const panel of panels) {
       const link = panel.config.deskLink as WidgetSource | undefined
       if (link?.block && link.page === pageId && moved.has(link.id)) link.page = child.id
+      rewritePanelShortcuts(panel.config,pageId,child.id,moved)
     }
     page.updatedAt = Date.now()
   })

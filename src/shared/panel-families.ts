@@ -1,19 +1,19 @@
 import type { WidgetType } from '../renderer/src/types'
 
 type Config = Record<string, any>
-type Family = { name: string; description: string; modes: readonly WidgetType[]; desktopOnly?: boolean }
+type Family = { name: string; description: string; modes: readonly WidgetType[] }
 
 const families: readonly Family[] = [
   { name:'Schedule', description:'Calendar, lists and upcoming dates', modes:['calendar','week','agenda','events','deadlines'] },
   { name:'Time tools', description:'Timer, stopwatch and focus sessions', modes:['timer','stopwatch','focus'] },
   { name:'Clocks', description:'Local time and time zones', modes:['clock','worldclock'] },
   { name:'Metrics', description:'Numbers, progress and charts', modes:['stat','progress','chart','dbchart'] },
-  { name:'Launchers', description:'Games, apps and custom shortcuts', modes:['game-launcher','app-launcher','launcher'], desktopOnly:true },
-  { name:'Network', description:'Connection status, shortcuts and traffic', modes:['wifi','network'], desktopOnly:true }
+  { name:'Launchers', description:'Games, apps and custom shortcuts', modes:['game-launcher','app-launcher','launcher'] },
+  { name:'Network', description:'Connection status, shortcuts and traffic', modes:['wifi','network'] }
 ]
 
-export const panelFamily = (type: WidgetType, desktop: boolean): Family | undefined =>
-  families.find(family => (!family.desktopOnly || desktop) && family.modes.includes(type))
+export const panelFamily = (type: WidgetType, _desktop: boolean): Family | undefined =>
+  families.find(family => family.modes.includes(type))
 
 export function groupPanelChoices<T extends {type:WidgetType;name:string;desc:string}>(items: T[], desktop: boolean) {
   const grouped = new Map<string,{ key:string; name:string; desc:string; items:T[] }>()

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { providerNames, type CustomShortcut, type InstalledEntry, type LauncherKind } from '../../../shared/desktop-launcher'
 import { api } from '../lib/api'
-import { refreshLauncher, useLauncherCatalog, type LauncherConfig } from '../lib/launcherLibrary'
+import { launcherCategories, refreshLauncher, useLauncherCatalog, type LauncherConfig } from '../lib/launcherLibrary'
 import { useDoc, SourceSelect } from './ui'
 import { Icon } from './Icon'
 
@@ -11,18 +11,18 @@ type Tab = 'library' | 'favorites' | 'recent' | 'hidden'
 const providers: Record<InstalledEntry['provider'], string> = { steam: 'gamepad-2', epic: 'gamepad-2', gog: 'gamepad-2', windows: 'app-window' }
 const manualIcons: Record<CustomShortcut['kind'], string> = { exe: 'app-window', shortcut: 'link', folder: 'folder', web: 'globe' }
 
-export function DesktopLauncher({ kind, config, patchConfig }: {
-  kind: LauncherKind; config: LauncherConfig; patchConfig: (recipe: (config: LauncherConfig) => void) => void
+export function DesktopLauncher({ kind, config, patchConfig, preview }: {
+  kind: LauncherKind; config: LauncherConfig; patchConfig: (recipe: (config: LauncherConfig) => void) => void; preview?: boolean
 }): JSX.Element {
   const games = kind === 'games'
   const doc = useDoc()
   const discovered = useLauncherCatalog(state => state[kind])
-  const detect = config.detect !== false
+  const detect = !preview && config.detect !== false
   const [tab, setTab] = useState<Tab | null>(null)
   const currentTab = tab ?? config.startTab ?? 'library'
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(64)
-  const [group, setGroup] = useState('')
+  const [group, setGroup] = useState<string|null>(null)
   const [status, setStatus] = useState('')
   const [opening, setOpening] = useState<string | null>(null)
   const busy = useRef(false)
@@ -41,20 +41,27 @@ export function DesktopLauncher({ kind, config, patchConfig }: {
   const manual: LauncherItem[] = (config.shortcuts ?? []).map(item => ({
     id: item.id, name: item.name, detail: item.category || 'Custom', icon: games ? 'gamepad-2' : manualIcons[item.kind], shortcut: item
   }))
-  const library = [...manual, ...installed]
+  const library: LauncherItem[] = [...manual, ...installed]
+  if (preview && !library.length) library.push(...(games ? ['Saved game','Co-op game','New game'] : ['Files','Notes','Calendar'])
+    .map((name,index)=>({id:'sample-'+index,name,detail:'Shortcuts',icon:games?'gamepad-2':'app-window'})))
   const favorites = new Set(config.favoriteIds ?? [])
   const hidden = new Set(config.hiddenIds ?? [])
   const history = config.launchStats ?? {}
-  const groups = [...new Set(library.map(item => item.detail))].sort()
+  const groups = [...new Set([...launcherCategories(config,config.shortcuts ?? []),...library.map(item=>item.detail)])]
+  const category = group ?? config.startCategory ?? ''
   const term = query.trim().toLocaleLowerCase()
   const visible = library.filter(item => {
     if ((currentTab === 'hidden') !== hidden.has(item.id)) return false
     if (currentTab === 'favorites' && !favorites.has(item.id)) return false
     if (currentTab === 'recent' && !history[item.id]) return false
-    if (groups.includes(group) && group !== item.detail) return false
+    if (groups.includes(category) && category !== item.detail) return false
     return !term || (item.name + ' ' + item.detail).toLocaleLowerCase().includes(term)
-  }).sort((a, b) => currentTab === 'recent' ? history[b.id].last - history[a.id].last
-    : Number(favorites.has(b.id)) - Number(favorites.has(a.id)) || a.name.localeCompare(b.name, undefined, { numeric: true }))
+  }).sort((a, b) => {
+    const order = currentTab === 'recent' ? history[b.id].last - history[a.id].last
+      : config.launcherSort === 'used' ? (history[b.id]?.count ?? 0) - (history[a.id]?.count ?? 0)
+        : config.launcherSort === 'name' ? 0 : Number(favorites.has(b.id)) - Number(favorites.has(a.id))
+    return order || a.name.localeCompare(b.name, undefined, { numeric: true })
+  })
 
   function toggle(field: 'favoriteIds' | 'hiddenIds', id: string): void {
     patchConfig(current => {
@@ -64,7 +71,7 @@ export function DesktopLauncher({ kind, config, patchConfig }: {
   }
 
   async function open(item: LauncherItem): Promise<void> {
-    if (busy.current) return
+    if (preview || busy.current) return
     busy.current = true
     setOpening(item.id)
     setStatus('')
@@ -105,7 +112,7 @@ export function DesktopLauncher({ kind, config, patchConfig }: {
         value={query} onChange={event => { setQuery(event.target.value); setLimit(64) }} onKeyDown={event => {
           if (event.key === 'Enter' && visible.length && currentTab !== 'hidden') { event.preventDefault(); void open(visible[0]) }
         }} />
-      {(groups.length > 1 || !!group) && <SourceSelect label={games ? 'Game platform or category' : 'App category'} value={group} onChange={value => { setGroup(value); setLimit(64) }}
+      {(groups.length > 1 || !!category) && <SourceSelect label={games ? 'Game platform or category' : 'App category'} value={groups.includes(category)?category:''} onChange={value => { setGroup(value); setLimit(64) }}
         options={[{ value: '', label: 'All groups' }, ...groups.map(value => ({ value, label: value }))]} />}
     </div>
     {status && <div className="desktop-launcher-status small" role="status">{status}</div>}
@@ -119,7 +126,9 @@ export function DesktopLauncher({ kind, config, patchConfig }: {
           <button type="button" className="desktop-launcher-open" aria-label={'Open ' + item.name} title={item.name}
             disabled={concealed || opening !== null} data-item-action={games ? 'Launch game' : 'Open shortcut'} onClick={() => void open(item)}>
             <span className="desktop-launcher-icon"><Icon name={item.icon} size={18} /></span>
-            <span className="desktop-launcher-label"><strong>{item.name}</strong><small>{item.detail}</small></span>
+            {(config.launcherLabels!==false || config.launcherDetails!==false) && <span className="desktop-launcher-label">
+              {config.launcherLabels!==false && <strong>{item.name}</strong>}{config.launcherDetails!==false && <small>{item.detail}</small>}
+            </span>}
           </button>
           <div className="desktop-launcher-entry-actions">
             {!concealed && <button type="button" className="icon-btn" aria-pressed={favorite}

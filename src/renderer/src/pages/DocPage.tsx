@@ -4,7 +4,8 @@ import { askAboutBlocks, BLOCK_SKILLS } from '../lib/assistant'
 import { RenameSource } from '../components/RenameSource'
 import { CatalogBrowser, type CatalogEntry } from '../components/CatalogBrowser'
 import { isDesktop } from '../lib/api'
-import { addDesktopWidget, showPageOnDesktop } from '../lib/desktop'
+import { showPageOnDesktop } from '../lib/desktop'
+import { openPanelLinks } from '../components/PanelLinks'
 import { isMoodBoard } from '../../../shared/mood-board'
 import { pagePanel } from '../../../shared/page-panel-sources'
 import { WORKFLOW_BLOCKS, isWorkflowType, workflowFields, type WorkflowType } from '../lib/workflowBlocks'
@@ -865,12 +866,8 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
       })
     }
     if (b.type==='link' && b.ref) items.push({label:'Preview linked page',onClick:()=>setRequest({action:'read',id})})
-    if (isDesktop) {
-      const source = { page: pageId, id: b.id, block: true }
-      const panel = linkedPanel(getData(), source)
-      if (panel) items.push({ label: isMoodBoard(b) ? 'Link board to desktop' : 'Add to desktop', icon: 'monitor',
-        onClick: () => void addDesktopWidget(panel.type, { config: { deskLink: source } }) })
-    }
+    const source = { page: pageId, id: b.id, block: true }
+    if (linkedPanel(getData(),source)) items.push({label:'Link panel',icon:'link',onClick:()=>openPanelLinks(source)})
     if (b.type==='columns'||b.type==='tabs') {
       const next=b.type==='columns'?'tabs':'columns'
       items.push({label:next==='tabs'?'Show as tabs':'Show as columns',disabled:next==='columns'&&(b.cols?.length??0)>12,

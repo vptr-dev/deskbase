@@ -6,9 +6,9 @@ export const listFieldKinds = {
 } as const
 export type ListFieldKind = keyof typeof listFieldKinds
 export type ListValue = string | number | boolean | string[]
-export type ListField = { id: string; name: string; kind: ListFieldKind; options?: string[]; category?: string; legacyName?: string }
+export type ListField = { id: string; name: string; kind: ListFieldKind; options?: string[]; category?: string; legacyName?: string; visible?: boolean }
 export type ListCategory = { id: string; name: string; description?: string }
-export type ListOptions = { statuses: string[]; fields: ListField[]; categories: ListCategory[]; description: string; progress: boolean; groupBy: string; layout: 'list' | 'checklist' }
+export type ListOptions = { statuses: string[]; fields: ListField[]; categories: ListCategory[]; description: string; progress: boolean; groupBy: string; layout: 'list' | 'checklist' | 'compact'; showCategory: boolean; showDescription: boolean; showStatus: boolean }
 
 export const listLines = (text: string): string[] => [...new Set(text.split('\n').map(line => line.trim()).filter(Boolean))]
 const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string' && !!entry.trim()) : []
@@ -29,9 +29,12 @@ export function listOptions(page: Page): ListOptions {
   })
   return {
     fields, categories, statuses: strings(settings?.statuses),
-    groupBy: typeof settings?.groupBy === 'string' ? settings.groupBy : 'category',
+    groupBy: typeof settings?.groupBy === 'string' ? settings.groupBy : categories.length ? 'category' : 'none',
     description: typeof settings?.description === 'string' ? settings.description : '',
-    layout: settings?.layout === 'checklist' ? 'checklist' : 'list',
+    layout: settings?.layout === 'checklist' || settings?.layout === 'compact' ? settings.layout : 'list',
+    showCategory: settings?.showCategory === true,
+    showDescription: settings?.showDescription !== false,
+    showStatus: settings?.showStatus !== false,
     progress: typeof settings?.progress === 'boolean' ? settings.progress : page.type === 'reading' || (page.entries ?? []).some(row => row.target > 1 || row.done > 0 || row.unit)
   }
 }

@@ -329,7 +329,7 @@ function SidePanel(): JSX.Element {
   const [listEl, setListEl] = useState<HTMLElement | null>(null)
   return (
     <aside className="assistant" aria-label="Assistant">
-      <div className="assistant-head drag">
+      <div className="assistant-head">
         <button className="chat-title no-drag" title="Chats" onClick={(e) => setListEl(e.currentTarget)}>
           <Icon name="sparkle" size={15} className="accent" /><span className="strong ellipsis">{title && title !== 'New chat' ? title : 'Assistant'}</span><Icon name="down" size={12} />
         </button>

@@ -1,5 +1,5 @@
-// Panels: network speed, calculator, recent pages.
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+// Panels: network speed and recent pages.
+import { useSyncExternalStore } from 'react'
 import { openPage, useData } from '../store'
 import { api, type NetStats } from '../lib/api'
 import { typeInfo } from '../lib/defaults'
@@ -106,102 +106,6 @@ export function NetworkWidget({ cfg }: { cfg: Cfg }): JSX.Element {
         <div className="pk-net-details">
           <span>{s.online ? s.ip || 'Connected' : 'Offline'}</span>
           <span>{[showDown && size(s.rx) + ' in', showUp && size(s.tx) + ' out'].filter(Boolean).join(' · ')}</span>
-        </div>
-      )}
-    </div>
-  )
-}
-
-// ---------- calculator ----------
-/** Works out + − × ÷ ^ %, brackets and a few functions without running any code. */
-export function calc(src: string): number | null {
-  const s = src.replace(/×/g, '*').replace(/÷/g, '/').replace(/,/g, '').replace(/\s+/g, '').toLowerCase()
-  if (!s) return null
-  let i = 0
-  const peek = (): string => s[i] ?? ''
-  const eat = (c: string): boolean => (s.startsWith(c, i) ? ((i += c.length), true) : false)
-  const FN: Record<string, (x: number) => number> = {
-    sqrt: Math.sqrt, sin: (x) => Math.sin((x * Math.PI) / 180), cos: (x) => Math.cos((x * Math.PI) / 180), tan: (x) => Math.tan((x * Math.PI) / 180),
-    log: Math.log10, ln: Math.log, abs: Math.abs, round: Math.round
-  }
-  const primary = (): number => {
-    if (eat('(')) { const v = expr(); eat(')'); return v }
-    if (eat('-')) return -factor()
-    if (eat('+')) return factor()
-    if (eat('pi')) return Math.PI
-    for (const f of Object.keys(FN)) if (eat(f)) return FN[f](primary())
-    const m = /^(\d+\.?\d*|\.\d+)(e[+-]?\d+)?/.exec(s.slice(i))
-    if (!m) throw new Error('bad')
-    i += m[0].length
-    let v = Number(m[0])
-    if (eat('%')) v /= 100
-    return v
-  }
-  const factor = (): number => {
-    const base = primary()
-    return eat('^') || eat('**') ? Math.pow(base, factor()) : base
-  }
-  const term = (): number => {
-    let v = factor()
-    for (;;) {
-      if (eat('*')) v *= factor()
-      else if (eat('/')) v /= factor()
-      else if (/[(a-z]/.test(peek())) v *= factor() // 2(3+1), 2pi
-      else return v
-    }
-  }
-  const expr = (): number => {
-    let v = term()
-    for (;;) {
-      if (eat('+')) v += term()
-      else if (eat('-')) v -= term()
-      else return v
-    }
-  }
-  try {
-    const v = expr()
-    return i === s.length && Number.isFinite(v) ? v : null
-  } catch {
-    return null
-  }
-}
-
-const show = (n: number): string => {
-  if (Math.abs(n) >= 1e15 || (Math.abs(n) < 1e-9 && n !== 0)) return n.toExponential(6).replace(/\.?0+e/, 'e')
-  return Number(n.toPrecision(12)).toLocaleString(undefined, { maximumFractionDigits: 10 })
-}
-
-const KEYS = ['7', '8', '9', '÷', '4', '5', '6', '×', '1', '2', '3', '−', '0', '.', '%', '+']
-
-export function CalculatorWidget({ cfg, setConfig }: { cfg: Cfg; setConfig: (k: string, v: any) => void }): JSX.Element {
-  const [text, setText] = useState('')
-  const input = useRef<HTMLInputElement | null>(null)
-  const history: { q: string; a: string }[] = Array.isArray(cfg.history) ? cfg.history : []
-  const value = useMemo(() => calc(text.replace(/−/g, '-')), [text])
-  const done = (): void => {
-    if (value === null) return
-    setConfig('history', [{ q: text, a: show(value) }, ...history].slice(0, 6))
-    setText(String(Number(value.toPrecision(12))))
-  }
-  const press = (k: string): void => { setText((t) => t + k); input.current?.focus() }
-  return (
-    <div className={`pk pk-calc ${cfg.keys === false ? 'no-keys' : ''}`}>
-      <div className="pk-calc-hist">
-        {history.slice(0, cfg.keys === false ? 4 : 2).reverse().map((h, i) => (
-          <button key={i} className="pk-calc-line" title="Use this answer" onClick={() => setText(h.a.replace(/,/g, ''))}><span>{h.q}</span><b>{h.a}</b></button>
-        ))}
-      </div>
-      <input data-widget-action="Enter calculation" ref={input} className="pk-calc-input" value={text} placeholder="0" spellCheck={false}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === '=') { e.preventDefault(); done() } if (e.key === 'Escape') setText('') }} />
-      <div className="pk-calc-answer">{text && value !== null && String(value) !== text ? '= ' + show(value) : ' '}</div>
-      {cfg.keys !== false && (
-        <div className="pk-calc-keys">
-          {KEYS.map((k) => <button key={k} className={/[÷×−+%]/.test(k) ? 'op' : ''} onClick={() => press(k === '−' ? '-' : k)}>{k}</button>)}
-          <button onClick={() => setText((t) => t.slice(0, -1))} title="Delete"><Icon name="left" size={14} /></button>
-          <button data-widget-action="Clear calculation" onClick={() => setText('')}>C</button>
-          <button onClick={() => press('(')}>(</button>
-          <button data-widget-action="Evaluate calculation" className="eq" onClick={done}>=</button>
         </div>
       )}
     </div>

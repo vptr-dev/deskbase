@@ -88,6 +88,11 @@ export function copyDesktopSpaces(desk: Desktop, originals: DeskSpace[], workspa
   }
   // Copies can contain links shared by panels from several layouts.
   const copied = JSON.parse(JSON.stringify(copies)) as DeskWidget[]
+  for (const panel of copied) {
+    if (panel.type === 'panel-toggle' && Array.isArray(panel.config.toggleTargets)) {
+      panel.config.toggleTargets = panel.config.toggleTargets.map((id: string) => panelIds.get(id) ?? id)
+    }
+  }
   for (const original of originals) {
     const arrangements = original.arrangements?.map(a => ({ id: uid(), name: a.name,
       positions: Object.fromEntries(Object.entries(a.positions).flatMap(([id, position]) => {

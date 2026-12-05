@@ -26,13 +26,17 @@ function layoutCopier(snapshot: AppData, d: AppData, mode: TemplateMode) {
     if (a.kind === 'page') a.target = source(a.target, parent)
     a.then?.forEach(step => action(step, parent))
   }
-  function config(c: PanelConfig, parent: string | null, type: DeskWidget['type']): void {
-    const link=c.deskLink as WidgetSource | undefined
+  function copyLink(link:WidgetSource,parent:string|null):WidgetSource {
     if (link?.page) {
       const page=source(link.page,parent)
-      if (page!==link.page) c.deskLink={...link,page,id:link.pageView?page:link.block?link.id:widgetIds.get(link.page+'/'+link.id) ?? link.id}
-      return
+      if (page!==link.page) return {...link,page,id:link.pageView?page:link.block?link.id:widgetIds.get(link.page+'/'+link.id) ?? link.id}
     }
+    return link
+  }
+  function config(c: PanelConfig, parent: string | null, type: DeskWidget['type']): void {
+    if (Array.isArray(c.relatedPanels)) c.relatedPanels=c.relatedPanels.map((link:WidgetSource)=>copyLink(link,parent))
+    if (c.deskLink) { c.deskLink=copyLink(c.deskLink,parent); return }
+    if (c.panelLink) { c.panelLink=copyLink(c.panelLink,parent); return }
     if(Array.isArray(c.extraSources))c.extraSources=c.extraSources.map((id:string)=>source(id,parent))
     if(Array.isArray(c.calendarSourceIds))c.calendarSourceIds=c.calendarSourceIds.map((id:string)=>source(id,parent))
     if(Array.isArray(c.extraPages))c.extraPages=c.extraPages.map((id:string)=>source(id,parent))
@@ -72,6 +76,11 @@ function layoutCopier(snapshot: AppData, d: AppData, mode: TemplateMode) {
     if(mode==="fresh"&&Array.isArray(p.view?.sourceIds))p.view.sourceIds=p.view.sourceIds.map((id:string)=>source(id,parent))
     if (parent && d.pages[parent]) d.pages[parent].children.push(newId)
     else d.rootOrder.push(newId)
+    for (const widget of p.widgets ?? []) {
+      const next=uid()
+      widgetIds.set(id+'/'+widget.id,next)
+      widget.id=next
+    }
     // Block ids are scoped to a page. Keeping them preserves references to the copied toggles.
     if (mode === 'fresh') {
       if (p.wishlist) { p.wishlist.items = []; p.wishlist.trash = [] }
@@ -100,16 +109,14 @@ function layoutCopier(snapshot: AppData, d: AppData, mode: TemplateMode) {
         if (b.type === 'todo' && mode === 'fresh') b.checked = false
         if (b.type === 'todo' && mode === 'fresh') delete b.linkedTaskId
         if (b.type==='panel' && b.panelType && b.panelConfig) config(b.panelConfig,newId,b.panelType)
+        if (b.type==='widget' && b.widgetSource) b.widgetSource=copyLink(b.widgetSource,newId)
         if (b.action?.kind === 'toggle' && b.action.pageId === id) b.action.pageId = newId
         action(b.action, newId); b.cols?.forEach(walk)
       }
     }
     walk(p.blocks)
     if (mode==='fresh') for (const entry of p.entries ?? []) walk(entry.blocks ?? [])
-    for (const w of p.widgets ?? []) {
-      const next=uid(); widgetIds.set(id+'/'+w.id,next); w.id=next
-      config(w.config, newId, w.type)
-    }
+    for (const w of p.widgets ?? []) config(w.config, newId, w.type)
     if (p.db && mode === 'fresh') for (const row of Object.values(snapshot.pages).filter(r => r.rowOf === id && r.template && !r.deletedAt)) {
       const rid = uid(); d.pages[rid] = { ...structuredClone(row), id: rid, parentId: null, rowOf: newId, children: [], createdAt: now, updatedAt: now }
     }
@@ -143,13 +150,16 @@ export function createFromPanelLayout(templateId: string, name: string): string 
   const space = uid()
   act(d => {
     const groups = new Map<string, string>()
+    const ids = new Map(template.panels.map(panel=>[panel.id,uid()]))
     d.desktop.spaces.push({ id: space, workspaceId: currentAppWorkspace(snapshot.desktop).id, name: name.trim() || template.name, icon: 'monitor' })
     for (const original of template.panels) {
       const w: DeskWidget = structuredClone(original)
-      w.id = uid(); w.space = space; w.createdAt = Date.now()
+      w.id = ids.get(original.id)!; w.space = space; w.createdAt = Date.now()
       if (w.group) { if (!groups.has(w.group)) groups.set(w.group, uid()); w.group = groups.get(w.group) }
       delete w.config.pinnedEverywhere
       delete w.config.visibleInSpaces
+      if (w.config.deskLink?.page===null && ids.has(w.config.deskLink.id)) w.config.deskLink.id=ids.get(w.config.deskLink.id)
+      if (Array.isArray(w.config.toggleTargets)) w.config.toggleTargets=w.config.toggleTargets.map((id:string)=>ids.get(id) ?? id)
       ensureDesktopPanelSource(d,w)
       d.desktop.widgets.push(w)
     }

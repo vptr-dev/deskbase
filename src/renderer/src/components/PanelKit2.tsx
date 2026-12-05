@@ -628,7 +628,7 @@ export function LauncherWidget({ cfg, id, preview = false }: { cfg: Cfg; id: str
   const active = useData(d=>d.desktop.active)
   const view = useApp(s=>s.current)
   const [query, setQuery] = useState('')
-  const [expanded, setExpanded] = useState<string|null>(null)
+  const [expanded, setExpanded] = useState<string|null|undefined>(undefined)
   const [folder, setFolder] = useState<{ root: string; path: string }|null>(null)
   const [files, setFiles] = useState<LauncherFile[]>([])
   const [recent, setRecent] = useState<LauncherFile[]>([])
@@ -695,7 +695,8 @@ export function LauncherWidget({ cfg, id, preview = false }: { cfg: Cfg; id: str
     {it.secondary && <button className="icon-btn" aria-label={'Alternate action for '+(it.label||it.target)} data-item-action="Open alternate target" onClick={()=>void open(it.secondary!).then(ok=>{if(!ok)setFailed(it.secondary!)})}><Icon name="external" size={12}/></button>}
   </div>
   const category=(it:LaunchItem)=>it.category?.trim()||'General'
-  const names=[...new Set(items.map(category))]
+  const names=[...new Set([...(Array.isArray(cfg.categories)?cfg.categories.filter((name:unknown):name is string=>typeof name==='string' && !!name.trim()):[]),...items.map(category)])]
+  const openCategory = expanded === undefined ? cfg.startCategory : expanded
   const matches=items.filter(it=>[it.label,it.aliases,it.target,category(it)].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
   if (folder) return <section className="launcher-folder-view">
     <div className="row gap-xs"><button className="icon-btn" aria-label="Back to shortcuts" onClick={()=>setFolder(null)}><Icon name="left" size={14}/></button>
@@ -715,9 +716,12 @@ export function LauncherWidget({ cfg, id, preview = false }: { cfg: Cfg; id: str
     e.preventDefault()
     if(cfg.look==='folders')setExpanded(names[index])
     else if(cfg.look==='search')setQuery(names[index])
-    else void launch(items.find(it=>category(it)===names[index])!)
+    else {
+      const item=items.find(it=>category(it)===names[index])
+      if(item) void launch(item)
+    }
   }}>
-    {cfg.look==='folders' ? <div className="launch-folders">{names.map((name,i)=><details key={name} open={expanded===name} onToggle={e=>{if(e.currentTarget.open)setExpanded(name);else setExpanded(now=>now===name?null:now)}}>
+    {cfg.look==='folders' ? <div className="launch-folders">{names.map((name,i)=><details key={name} open={openCategory===name} onToggle={e=>{if(e.currentTarget.open)setExpanded(name);else setExpanded(now=>(now===undefined?cfg.startCategory:now)===name?null:now)}}>
       <summary><Icon name="folder" size={14}/> {name}{i<9 && <kbd>Alt {i+1}</kbd>}</summary><div className="pk-launch list">{items.filter(it=>category(it)===name).map(renderItem)}</div>
     </details>)}</div> : cfg.look==='search' ? <div className="launch-search">
       <input className="input input-sm" type="search" aria-label="Search shortcuts" placeholder="Search shortcuts" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&matches[0])void launch(matches[0])}}/>

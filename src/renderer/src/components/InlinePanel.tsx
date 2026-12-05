@@ -1,27 +1,22 @@
-import { isDesktopOnlyPanel } from '../../../shared/page-panel-sources'
 import { panelFamily } from '../../../shared/panel-families'
 import { panelLayout } from '../../../shared/panel-layout'
 import { isWorkflowType } from '../lib/workflowBlocks'
 import { databaseStarter, pageCatalog, type PageCatalogItem } from '../lib/pageCatalog'
-import { isDesktop } from '../lib/api'
-import { addDesktopWidget } from '../lib/desktop'
 import { useData } from '../store'
 import { useState } from 'react'
 import type { Block } from '../types'
 import { Icon } from './Icon'
 import { insertPanelCategory } from './NamedSources'
 import { PanelBody } from './PanelBody'
-import { Button, MenuButton, Modal } from './ui'
+import { Button, Modal } from './ui'
 import { CatalogBrowser, connectionCatalog, pageCatalogEntry, type CatalogEntry } from './CatalogBrowser'
 import { WidgetActionHost } from './WidgetActionHost'
 import { PanelAppearanceFields, PanelSettingsTabs, WidgetConfigFields } from './WidgetConfig'
 import { fullStyle, widgetClass, widgetVars } from '../lib/widgetStyle'
 import { WIDGETS, WidgetBody, widgetDef, widgetTitle } from './Widgets'
 
-const excludedFromInlinePicker = new Set(['dashboard', 'pageview', 'media', 'workspaces', 'network', 'battery', 'system', 'reading', 'mood-board'])
 export function inlineWidgetChoices(): typeof WIDGETS {
-  return WIDGETS.filter(({ type }) => !excludedFromInlinePicker.has(type) && !isDesktopOnlyPanel(type) &&
-    (!isWorkflowType(type) || type === 'custom-tracker'))
+  return WIDGETS.filter(({ type }) => !isWorkflowType(type) || type === 'custom-tracker')
 }
 const panelStarters = [...pageCatalog, databaseStarter]
 export function InlinePanel({ block, pageId, locked, patch, createBlock }: {
@@ -91,6 +86,8 @@ export function InlinePanel({ block, pageId, locked, patch, createBlock }: {
     style={overrides ? widgetVars(style) : undefined}
     data-theme={overrides && style.theme !== 'auto' ? style.theme : undefined}
     className={`widget inline-panel wt-${definition.type}${overrides ? ' ' + widgetClass(style) : ''}`} aria-label={name + ' panel'}
+    tabIndex={locked ? undefined : 0}
+    globalActions={locked ? [] : [{ label: 'Panel settings', icon: 'settings', onClick: () => setConfiguring(true) }]}
     patchConfig={patchConfig} source={{page:pageId,id:block.id,block:true}}
     resetTimer={() => patch(b => {
       const cfg = b.panelConfig ??= {}
@@ -99,10 +96,6 @@ export function InlinePanel({ block, pageId, locked, patch, createBlock }: {
     })}>
     {(showTitle || !locked) && <header className="widget-head" data-position={layout.title} data-align={layout.titleAlign}>
       {showTitle ? <><Icon name={definition.icon} size={15} /><strong className="grow">{name}</strong></> : <div className="spacer" />}
-      {!locked && <MenuButton title="Panel options" icon="ellipsis" items={[
-        { label: 'Panel settings', icon: 'settings', onClick: () => setConfiguring(true) },
-        ...(isDesktop ? [{ label: 'Link to desktop', icon: 'monitor', onClick: () => void addDesktopWidget(widget.type, { config: { deskLink: { page: pageId, id: block.id, block: true } } }) }] : [])
-      ]} />}
     </header>}
     <PanelBody config={widget.config} fitToBounds={false}><WidgetBody w={widget} setConfig={set} patchConfig={patchConfig} /></PanelBody>
     {configuring && !locked && <Modal title="Panel settings" width={860} className="panel-settings" onClose={() => setConfiguring(false)}>

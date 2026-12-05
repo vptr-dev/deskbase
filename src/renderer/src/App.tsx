@@ -43,7 +43,8 @@ import { ConnectionsPage } from './pages/ConnectionsPage'
 import { isDesktop } from './lib/api'
 import { accentInk, applyCustomCss, applyLook, readableOn } from './lib/look'
 import { activePanels, addDesktopWidget, addSpace, runCommand, showPageOnDesktop, startDesktop, switchSpace, useDesk } from './lib/desktop'
-import { isDesktopOnlyPanel, pagePanel } from '../../shared/page-panel-sources'
+import { pagePanel } from '../../shared/page-panel-sources'
+import { PanelLinksDialog } from './components/PanelLinks'
 import { WIDGETS } from './components/Widgets'
 import { watchHistory } from './lib/history'
 import { WindowControls } from './components/WindowControls'
@@ -357,7 +358,7 @@ function useDesktopWidgets(): void {
   // Unpackaged runs and the browser preview only: lets automated checks drive the app.
   useEffect(() => {
     api.info().then((i) => { if (!i.packaged) (window as any).__desk = { act, getData, addDesktopWidget, runCommand, addSpace, switchSpace, applyImport, api, openView, setOverlay, openPage, useFeeds, useMedia, loadFeed, applyActions, undo, redo,
-      panelCatalog: () => WIDGETS.map(({type,name,config}) => ({type,name,config,desktopOnly:isDesktopOnlyPanel(type)}))
+      panelCatalog: () => WIDGETS.map(({type,name,config}) => ({type,name,config,desktopOnly:false}))
     } }).catch(() => {})
   }, [])
 }
@@ -626,7 +627,7 @@ function MainApp(): JSX.Element {
       <Sidebar />
       <main className="main">
         <TabStrip captionSpace={!assistantVisible} />
-        <header className="topbar drag under-tabs">
+        <header className="topbar under-tabs">
           {collapsed && <AppMenu />}
           <button className="icon-btn no-drag" title="Back" onClick={goBack}><Icon name="left" size={15} stroke={2} /></button>
           <button className="icon-btn no-drag" title="Forward" onClick={goForward}><Icon name="right" size={15} stroke={2} /></button>
@@ -655,6 +656,7 @@ function MainApp(): JSX.Element {
         <div className="erase-confirm"><Button small onClick={() => embedIn(createPage('doc'))}>New normal page</Button><PagePicker only="doc" onPick={embedIn} /></div>
       </Modal>}
       <WindowControls />
+      <PanelLinksDialog />
       {overlay === 'search' && <CommandPalette />}
       {overlay === 'notionImport' && <NotionImportDialog />}
       {overlay === 'newPage' && <NewPageDialog />}

@@ -44,14 +44,16 @@ export function connectionCatalog(connections: Connection[], choose: (id?: strin
   })]
 }
 
-export function CatalogBrowser({ items, groups, searchLabel, empty, filterTags, focusSearch, groupContent, secondarySection }: {
+export function CatalogBrowser({ items, groups, searchLabel, empty, filterTags, focusSearch, groupContent, secondarySection, preview }: {
   items: CatalogEntry[]; groups: string[]; searchLabel: string; empty: string
   filterTags?: boolean; focusSearch?: boolean; groupContent?: (group: string) => ReactNode
   secondarySection?: { after: string; title: string; collapse?: boolean }
+  preview?: (entry:CatalogEntry)=>ReactNode
 }): JSX.Element {
   const [category, setCategory] = useState('')
   const [query, setQuery] = useState('')
   const [tag, setTag] = useState('')
+  const [previewId,setPreviewId] = useState('')
   const [tagEditor, setTagEditor] = useState<{ card?: CatalogTagCard } | null>(null)
   const tagSettings = useData(data => filterTags ? data.settings.catalogTags : undefined)
   const results = useRef<HTMLDivElement>(null)
@@ -71,7 +73,8 @@ export function CatalogBrowser({ items, groups, searchLabel, empty, filterTags, 
   })
   const secondaryGroups = secondarySection ? groups.slice(groups.indexOf(secondarySection.after) + 1) : []
   const firstSecondaryGroup = secondaryGroups.find(group => visible.some(({ item }) => item.group === group))
-  return <div className="modal-body creation-browser">
+  const previewEntry = preview && visible.find(({item})=>item.id===previewId)?.item
+  return <div className="modal-body creation-browser" data-preview={!!preview || undefined}>
     <nav className="creation-categories" aria-label="Categories">
       {['', ...availableGroups].map(group => <button type="button" className="chip-btn" key={group} aria-pressed={currentCategory === group}
         onClick={() => setCategory(group)}>{group || 'All'}</button>)}
@@ -109,6 +112,7 @@ export function CatalogBrowser({ items, groups, searchLabel, empty, filterTags, 
               key: item.tagKey ?? item.id, label: item.label, inherited: item.tags, fallbackKey: item.fallbackTagKey
             } })
             const card = <button type="button" className="type-card" aria-current={item.chosen || undefined} onClick={() => item.choose(query)}
+              onFocus={preview?()=>setPreviewId(item.id):undefined} onMouseEnter={preview?()=>setPreviewId(item.id):undefined}
               aria-keyshortcuts={filterTags ? 'Shift+F10 ContextMenu' : undefined}
               title={filterTags ? 'Right-click to assign tags' : undefined}
               onContextMenu={filterTags ? event => { event.preventDefault(); event.stopPropagation(); event.currentTarget.focus(); edit() } : undefined}
@@ -148,6 +152,9 @@ export function CatalogBrowser({ items, groups, searchLabel, empty, filterTags, 
       })}
       {!visible.length && <div className="catalog-empty muted small"><Icon name="search" size={17} />{empty}</div>}
     </div>
+    {preview && <aside className="catalog-source-preview" aria-label="Panel preview">
+      {previewEntry ? preview(previewEntry) : <p className="muted small">Point to a panel or focus it to see what it shows.</p>}
+    </aside>}
     {tagEditor && <CatalogTagEditor names={tags} card={tagEditor.card} close={() => setTagEditor(null)} />}
   </div>
 }

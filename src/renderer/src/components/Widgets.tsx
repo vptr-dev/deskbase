@@ -1,4 +1,5 @@
 import { isDesktopLauncher } from '../../../shared/desktop-launcher'
+import { requiresWindowsPanel } from '../../../shared/page-panel-sources'
 import { BrightnessPanel } from './BrightnessPanel'
 import { NetworkControls, VolumePanel } from './SystemControls'
 import { MoodBoardPanel } from './MoodBoard'
@@ -14,7 +15,8 @@ import { uid } from '../lib/util'
 import { WidgetScope, scopedData, useWidgetData } from '../lib/widgetScope'
 import { NamedToolWidget, usesAggregateSources } from './NamedSources'
 import { activePanelMode, editPanelMode, panelModeConfig } from '../../../shared/panel-families'
-import { editLinkedPanel, ensureTaskPlanner, linkedPanel, openPanelSource } from '../lib/widgetSources'
+import { ensureTaskPlanner, linkedPanel, openPanelSource } from '../lib/widgetSources'
+import { EmbeddedWidget } from './EmbeddedWidget'
 import { taskQuickAddDefaults } from '../lib/quickAdd'
 import { blockTextColor } from '../lib/look'
 import { SERVICES, isService, serviceIds } from '../../../shared/services'
@@ -26,7 +28,7 @@ import { habitDayTarget, habitDoneOn, habitDueToday } from '../lib/habits'
 import { DAYS_SHORT, addDays, dayKey, diffDays, friendlyDay, longDate, parseDay, today, weekStartOf } from '../lib/util'
 import { countRows, datedRows, rowsOf, setRowDone, type DatedRow } from '../lib/db'
 import { BarChart, Button, Checkbox, Progress, Ring, SourceSelect, Sparkline, useDoc } from './ui'
-import { cycleSpace, setDeskEditing, switchSpace, useDesk } from '../lib/desktop'
+import { cycleSpace, panelToggleExpanded, setDeskEditing, switchSpace, togglePanelGroup, useDesk } from '../lib/desktop'
 import { desktopSpaces, panelInWorkspace } from '../lib/workspaces'
 import { Glyph, Icon } from './Icon'
 import { TaskSnooze } from "./TaskTiming"
@@ -44,10 +46,10 @@ import { DatabaseView, DesktopDatabasePanel } from '../pages/DatabasePage'
 import { PhotoSlideshow, ScreenTimePanel, WordPanel, photoFoldersOf } from './DesktopMediaPanels'
 import { DashboardGrid } from '../pages/DashboardPage'
 import { pickImageData } from '../lib/image'
-import { api } from '../lib/api'
+import { api, isDesktop } from '../lib/api'
 import { Marks, findBlock } from './Blocks'
 import { plainText } from '../lib/links'
-import { CalculatorWidget, NetworkWidget, RecentWidget } from './PanelKit3'
+import { NetworkWidget, RecentWidget } from './PanelKit3'
 import { ActivityWidget, DbChartWidget, DeadlinesWidget } from './PanelKit4'
 import { ListPanel, EventsWidget, FeedWidget, GitHubWidget, MailWidget, MediaWidget, TodoistWidget } from './PanelKit5'
 import { eventsByDay, useCalendarEvents } from '../lib/connections'
@@ -120,9 +122,9 @@ export const WIDGETS: { type: WidgetType; name: string; icon: string; desc: stri
   { type: 'screen-time', name: 'Screen time', icon: 'clock', desc: 'Time spent in active Windows apps today or over the last seven days', w: 4, h: 3, group: 'More', config: { screenPeriod: 'day', screenAuto: false } },
   { type: 'weather', name: 'Weather', icon: 'cloudSun', desc: 'Now and the next days where you are', w: 5, h: 3, group: 'More', config: { days: 4 } },
   { type: 'daylight', name: 'Daylight', icon: 'sunrise', desc: "The sun's path today, with sunrise and sunset", w: 3, h: 2, group: 'More', config: {} },
-  { type: 'calculator', name: 'Calculator', icon: 'calculator', desc: 'Sums as you type, with keys and your last answers', w: 3, h: 4, group: 'More', config: { keys: true } },
   { type: 'recent', name: 'Recent pages', icon: 'history', desc: 'Favorites and the pages you opened last', w: 3, h: 3, group: 'Work', config: { count: 8, favorites: true } },
-  { type: 'text', name: 'Heading', icon: 'type', desc: 'A title, rule or reminder in big type', w: 4, h: 2, group: 'More', config: { text: '', size: 28, weight: 650 } },
+  { type: 'text', name: 'Text', icon: 'type', desc: 'Display a label, reminder or paragraph with your own typography', w: 4, h: 2, group: 'More', config: { text: '', size: 24, weight: 450, glass: false } },
+  { type: 'panel-toggle', name: 'Panel group', icon: 'layers', desc: 'Show or hide a group of desktop panels with one control', w: 3, h: 2, group: 'More' },
   { type: 'image', name: 'Photos', icon: 'image', desc: 'One picture or a shuffled slideshow from your photo folders', w: 3, h: 3, group: 'More', config: { src: null, fit: 'cover' } },
   ...Object.entries(WORKFLOW_BLOCKS).map(([type, block]) => ({
     type: type as WorkflowType, name: type==='custom-tracker'?'Workflow':block.name, icon: block.icon, desc: block.description, w: 5, h: 5, group: 'Blocks' as const
@@ -543,6 +545,7 @@ function DesktopModePanel({ cfg }: { cfg: Record<string, any> }): JSX.Element {
 
 type WidgetBodyProps = {
   w: AnyWidget; setConfig: SetConfig; locked?: boolean; desktop?: boolean; preview?: boolean; databaseDisplay?: unknown
+  groupId?: string
   patchConfig?: (edit: (config: Record<string, any>) => void) => void
 }
 
@@ -573,11 +576,14 @@ function ScopedWidgetBody(props: WidgetBodyProps): JSX.Element {
   return <RenderingWidgets.Provider value={[...ancestors,props.w.id]}><WidgetScope.Provider value={scope}><WidgetContent {...props} /></WidgetScope.Provider></RenderingWidgets.Provider>
 }
 
-function WidgetContent({ w, setConfig, locked, desktop, preview, databaseDisplay, patchConfig }: WidgetBodyProps): JSX.Element {
+function WidgetContent({ w, setConfig, locked, desktop, preview, databaseDisplay, patchConfig, groupId }: WidgetBodyProps): JSX.Element {
   const c = w.config
-  if (isDesktopLauncher(w.type)) return desktop && patchConfig
-    ? <DesktopLauncher key={w.id + ':' + w.type} kind={w.type === 'game-launcher' ? 'games' : 'apps'} config={c} patchConfig={patchConfig} />
-    : <Missing text="Available on the desktop." />
+  if (!isDesktop && !preview && requiresWindowsPanel(w.type)) return <Missing text="Open this panel in Deskbase for Windows to use its controls." />
+  if (preview && ['dashboard','pageview','mail','github','feed','todoist','events','media'].includes(w.type)) {
+    return <Missing text={widgetDef(w.type).desc} />
+  }
+  if (isDesktopLauncher(w.type)) return <DesktopLauncher key={w.id + ':' + w.type} kind={w.type === 'game-launcher' ? 'games' : 'apps'}
+    config={c} patchConfig={patchConfig ?? (()=>{})} preview={preview} />
   if (isWorkflowType(w.type)) return <WorkflowBlock type={w.type} config={c} set={setConfig} locked={locked} />
   if (isService(w.type)) return <ListPanel cfg={c} kind={w.type} />
   switch (w.type) {
@@ -606,13 +612,13 @@ function WidgetContent({ w, setConfig, locked, desktop, preview, databaseDisplay
     case 'stopwatch': return <StopwatchWidget cfg={c} setConfig={setConfig} />
     case 'timeleft': return <TimeLeftWidget cfg={c} />
     case 'moon': return <MoonWidget cfg={c} />
-    case 'desktop-mode': return desktop ? <DesktopModePanel cfg={c} /> : <Missing text="Available on the desktop." />
-    case 'brightness': return desktop ? <BrightnessPanel cfg={c} preview={preview} /> : <Missing text="Available on the desktop." />
-    case 'volume': return desktop ? <VolumePanel key={c.direction} cfg={c} preview={preview} /> : <Missing text="Available on the desktop." />
-    case 'wifi': case 'accessibility': return desktop ? <NetworkControls cfg={c} preview={preview} wifi={w.type==='wifi'} /> : <Missing text="Available on the desktop." />
+    case 'desktop-mode': return <DesktopModePanel cfg={c} />
+    case 'brightness': return <BrightnessPanel cfg={c} preview={preview} />
+    case 'volume': return <VolumePanel key={c.direction} cfg={c} preview={preview} />
+    case 'wifi': case 'accessibility': return <NetworkControls cfg={c} preview={preview} wifi={w.type==='wifi'} />
     case 'mood-board': return <MoodBoardPanel pageId={c.pageId} blockId={c.blockId} preview={preview} layout={c.boardPanelLayout} openButton={c.boardOpenButton !== false} />
     case 'workspaces': return <WorkspaceSwitcher config={c}/>
-    case 'launcher': return <LauncherWidget cfg={c} id={w.id} />
+    case 'launcher': return <LauncherWidget cfg={c} id={w.id} preview={preview} />
     case 'search': return <SearchWidget cfg={c} />
     case 'quote': return <QuoteWidget cfg={c} setConfig={setConfig} />
     case 'word-definition': return <WordPanel config={c} set={setConfig} />
@@ -628,7 +634,6 @@ function WidgetContent({ w, setConfig, locked, desktop, preview, databaseDisplay
     case 'mail': return <MailWidget cfg={c} />
     case 'todoist': return <TodoistWidget cfg={c} />
     case 'media': return <MediaWidget cfg={c} />
-    case 'calculator': return <CalculatorWidget cfg={c} setConfig={setConfig} />
     case 'recent': return <RecentWidget cfg={c} />
     case 'timer': return <TimerWidget cfg={c} setConfig={setConfig} />
     case 'sections': return <SectionsPanel cfg={c} />
@@ -644,6 +649,7 @@ function WidgetContent({ w, setConfig, locked, desktop, preview, databaseDisplay
     case 'dashboard': return <DashboardWidget cfg={c} />
     case 'image': return photoFoldersOf(c).length ? <PhotoSlideshow config={c} /> : <ImageWidget cfg={c} setConfig={setConfig} />
     case 'text': return <TextWidget cfg={c} />
+    case 'panel-toggle': return <PanelGroup id={groupId ?? w.id} cfg={c} preview={preview} save={value=>setConfig('toggleExpanded',value)} />
     case 'agenda': return <AgendaWidget cfg={{ ...c, agendaId: c.agendaId ?? w.id }} />
     case 'week': return <WeekWidget cfg={c} />
     default: return <Missing text="This panel is not available." />
@@ -659,7 +665,7 @@ export function widgetTitle(w: AnyWidget, d: AppData, desktop = false): string {
   switch (w.type) {
     case 'value': case 'progress': case 'stat': case 'clock': case 'countdown': case 'quickadd': case 'page': case 'focus': case 'image': case 'text': case 'dashboard': case 'week':
     case 'calendar': case 'weather': case 'daylight': case 'system': case 'timer':
-    case 'desktop-mode': case 'workspaces': case 'worldclock': case 'stopwatch': case 'timeleft': case 'moon': case 'search': case 'quote': case 'battery': case 'launcher': case 'network': case 'calculator': return ''
+    case 'desktop-mode': case 'workspaces': case 'worldclock': case 'stopwatch': case 'timeleft': case 'moon': case 'search': case 'quote': case 'battery': case 'launcher': case 'network': case 'panel-toggle': return ''
     case 'button': case 'tracker': case 'word-definition': case 'screen-time': return ''
     case 'wishlist': return d.pages[w.config.pageId]?.title || 'Wishlist'
     case 'sections': return w.config.section || d.pages[w.config.pageId]?.title || 'Progress'
@@ -856,14 +862,12 @@ function MiniBlock({ b, pageId, n }: { b: Block; pageId: string; n: number }): J
 
 function PageViewPanelBlock({ pageId, block }: { pageId: string; block: Block }): JSX.Element | null {
   const data = useData(d => d)
-  const doc = useDoc()
   const link = { page: pageId, id: block.id, block: true }
   const panel = linkedPanel(data, link)
   if (!panel) return block.text ? <div className="mb-p"><Marks text={block.text} /></div> : null
-  const patch = (edit: (config: Record<string, any>) => void): void => act(d => editLinkedPanel(d, link, edit))
   return <section className="pageview-panel">
-    <div className="mb-h3">{widgetTitle(panel, data) || widgetDef(panel.type).name}</div>
-    <WidgetBody w={panel} desktop={doc !== document} patchConfig={patch} setConfig={(key, value) => patch(config => { config[key] = value })} />
+    <EmbeddedWidget pageId={pageId} locked block={block.type==='widget' ? block : {...block,widgetSource:link}}
+      select={()=>{}} patchBlock={()=>{}}/>
   </section>
 }
 
@@ -978,11 +982,28 @@ function ImageWidget({ cfg, setConfig }: { cfg: Record<string, any>; setConfig: 
 
 function TextWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   return (
-    <div className="w-text" data-wrap={cfg.headingWrap ?? 'wrap'} style={{ fontSize: Number(cfg.size) || 28, fontWeight: Number(cfg.weight) || 650, textAlign: cfg.align === 'center' ? 'center' : cfg.align === 'end' ? 'right' : 'left' }}>
+    <div className="w-text" data-wrap={cfg.headingWrap ?? 'wrap'} data-position={cfg.textPosition} style={{
+      fontSize: Number(cfg.size) || 28, fontWeight: Number(cfg.weight) || 650,
+      fontStyle: cfg.textItalic ? 'italic' : undefined, lineHeight: Number(cfg.textLineHeight) || 1.25,
+      textAlign: cfg.align === 'center' ? 'center' : cfg.align === 'end' ? 'right' : 'left'
+    }}>
       {cfg.text ? <span className={cfg.glass === false ? '' : 'glass-text'} title={cfg.headingWrap === 'single' ? cfg.text : undefined}>{cfg.text}</span> : <span className="muted small">Write the text in the panel settings.</span>}
       {cfg.sub && <div className="w-label">{cfg.sub}</div>}
     </div>
   )
+}
+
+function PanelGroup({ id, cfg, preview, save }: { id: string; cfg: Record<string, any>; preview?: boolean; save:(expanded:boolean)=>void }): JSX.Element {
+  const expanded = useDesk(state => panelToggleExpanded(cfg, state.expandedGroups[id]))
+  const count = useData(data=>Array.isArray(cfg.toggleTargets) ? data.desktop.widgets.filter(panel=>cfg.toggleTargets.includes(panel.id)).length : 0)
+  return <button type="button" className="panel-group-toggle" data-look={cfg.toggleLook ?? 'full'}
+    aria-expanded={expanded} disabled={preview || !count}
+    aria-label={expanded ? cfg.toggleCloseLabel || 'Hide panels' : cfg.toggleOpenLabel || 'Show panels'}
+    onClick={() => togglePanelGroup(id,cfg,save)}>
+    {cfg.toggleLook !== 'text' && <Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={16}/>}
+    {cfg.toggleLook !== 'icon' && <span>{!count ? 'Choose panels in settings' : expanded ? cfg.toggleCloseLabel || 'Hide panels' : cfg.toggleOpenLabel || 'Show panels'}</span>}
+    {cfg.toggleCount && <small>{count}</small>}
+  </button>
 }
 
 /** A database row in a task list: tick it off, or open it. */
@@ -1026,7 +1047,7 @@ function AgendaWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
     openPage(id)
     if (desktop) void api.showMain()
   }
-  const entries = [...new Map([...Object.values(tasks), ...localEntries].map(task => [task.id, task])).values()]
+  const entries = [...new Map([...(cfg.agendaTasks===false ? [] : Object.values(tasks)), ...localEntries].map(task => [task.id, task])).values()]
     .filter(task => task.due && !task.archived && !task.done && allPages[task.pageId] && !allPages[task.pageId].deletedAt)
     .map(task => ({ id: task.id, title: task.title, due: task.due!, time: task.time || '', overdue: true, open: () => openAt(task.pageId) }))
   for (const row of cfg.agendaRows === false ? [] : datedRows(scopedPages)) {
@@ -1046,9 +1067,9 @@ function AgendaWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const order = (a: typeof entries[number], b: typeof entries[number]): number => a.due.localeCompare(b.due) || (a.time || '99').localeCompare(b.time || '99')
   const overdue = cfg.agendaOverdue === false ? [] : entries.filter(entry => entry.overdue && entry.due < t).sort(order)
   const row = (entry: typeof entries[number]): JSX.Element => (
-    <button key={entry.id} className="ag-row" onClick={entry.open}><span className="ag-time">{fmtTime(entry.time)}</span><span className="ellipsis">{entry.title}</span></button>
+    <button key={entry.id} className="ag-row" onClick={entry.open}>{cfg.agendaTimes!==false && <span className="ag-time">{fmtTime(entry.time)}</span>}<span className="ellipsis">{entry.title}</span></button>
   )
-  return <div className="w-agenda" data-quick-add={cfg.agendaAddPosition}>
+  return <div className="w-agenda" data-quick-add={cfg.agendaAddPosition} data-density={cfg.agendaDensity}>
     {cfg.agendaAddPosition !== 'hidden' && <div className="agenda-actions">
       <Button small kind="ghost" icon={adding ? 'x' : 'plus'} onClick={() => setAdding(open => !open)}>{adding ? 'Close' : 'Add entry'}</Button>
     </div>}
@@ -1065,14 +1086,19 @@ function AgendaWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
         {planners.length > 1 && <select className="input input-sm" aria-label="Task planner" value={chosen} onChange={e => setPlanner(e.target.value)}>{planners.map(page => <option key={page.id} value={page.id}>{page.title}</option>)}</select>}
         <Button small kind="primary" type="submit">Add entry</Button>
       </form>}
-      {overdue.length > 0 && <div className="ag-day"><div className="ag-head danger">Overdue <span className="muted">{overdue.length}</span></div>{overdue.slice(0, 5).map(row)}</div>}
+      {overdue.length > 0 && <div className="ag-day"><div className="ag-head danger">Overdue <span className="muted">{overdue.length}</span></div>{overdue.slice(0, Number(cfg.agendaOverdueLimit) || 5).map(row)}</div>}
       {keys.map(k => {
         const list = entries.filter(entry => entry.due === k).sort(order)
         const es = evBy[k] ?? []
         if (cfg.agendaEmpty === false && !list.length && !es.length) return null
         return <div key={k} className="ag-day">
-          <div className={`ag-head ${k === t ? 'today' : ''}`}>{k === t ? 'Today' : friendlyDay(k)}</div>
-          {es.map(e => <button key={e.id + e.conn} className="ag-row ag-event" onClick={() => { if (e.url) void api.openExternal(e.url) }} title={e.location ?? e.title}><span className="ag-time">{e.allDay || e.start !== k ? '' : fmtTime(e.time)}</span><span className="ellipsis"><i className="ag-dot" style={{ background: e.color }} />{e.title}</span></button>)}
+          {cfg.agendaDateStyle!=='none' && <div className={`ag-head ${k === t ? 'today' : ''}`}>{cfg.agendaDateStyle==='date'
+            ? parseDay(k).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'}) : k === t ? 'Today' : friendlyDay(k)}</div>}
+          {es.map(e => <button key={e.id + e.conn} className="ag-row ag-event" onClick={() => { if (e.url) void api.openExternal(e.url) }} title={e.location ?? e.title}>
+            {cfg.agendaTimes!==false && <span className="ag-time">{e.allDay || e.start !== k ? '' : fmtTime(e.time)}</span>}
+            <span className="ellipsis"><i className="ag-dot" style={{ background: e.color }} />{e.title}
+              {cfg.agendaLocations && e.location && <small className="d-block muted ellipsis">{e.location}</small>}
+            </span></button>)}
           {list.map(row)}
           {!list.length && !es.length && <div className="ag-empty">Nothing planned</div>}
         </div>

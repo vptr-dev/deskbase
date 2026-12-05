@@ -258,7 +258,7 @@ export function WeatherWidget({ cfg }: { cfg: Cfg }): JSX.Element {
         {cfg.showPlace !== false && <div className="pk-w-place">{place.name}</div>}
         <div className="pk-w-temp">{deg(c.temperature_2m)}</div>
         {cfg.cond !== false && <div className="pk-w-cond"><Icon name={now.icon} size={16} />{now.label}</div>}
-        <div className="pk-w-hl">H:{deg(dl.temperature_2m_max?.[0])} L:{deg(dl.temperature_2m_min?.[0])}</div>
+        {cfg.hl !== false && <div className="pk-w-hl">H:{deg(dl.temperature_2m_max?.[0])} L:{deg(dl.temperature_2m_min?.[0])}</div>}
       </div>
       {rows.length > 0 && (
         <div className="pk-w-days">

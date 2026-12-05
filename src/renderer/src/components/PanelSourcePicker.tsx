@@ -1,8 +1,12 @@
 import { useState } from 'react'
-import { connectionPanelType, panelSourceKey, type NamedPanel, type WidgetSource } from '../lib/widgetSources'
+import { connectionPanelType, linkedPanel, panelSourceKey, type NamedPanel, type WidgetSource } from '../lib/widgetSources'
+import { requiresWindowsPanel } from '../../../shared/page-panel-sources'
 import { CONN_INFO } from '../lib/connections'
-import { createConnectionPage, openView, useData } from '../store'
-import { widgetDef } from './Widgets'
+import { createConnectionPage, getData, openView, useData } from '../store'
+import { WidgetBody, widgetDef } from './Widgets'
+import { PanelBody } from './PanelBody'
+import { Icon } from './Icon'
+import { fullStyle, widgetClass, widgetVars } from '../lib/widgetStyle'
 import { Button, Modal } from './ui'
 import { CatalogBrowser, type CatalogEntry } from './CatalogBrowser'
 
@@ -36,9 +40,25 @@ export function PanelSourcePicker({ options, source, choose, initialOpen, onDism
   }
   return <>
     {!initialOpen && <Button small icon="link" title="Choose a source" onClick={() => setOpen(true)}>{selected?.name || 'Choose a source'}</Button>}
-    {open && <Modal title="Choose a source" width={820} className="creation-dialog" onClose={close}>
+    {open && <Modal title="Choose a source" width={1080} className="creation-dialog" onClose={close}>
       <CatalogBrowser items={entries} groups={['Pages', 'Page blocks & panels', ...(entries.some(e => e.group === 'Desktop panels') ? ['Desktop panels'] : []), 'Connections']}
-        searchLabel="Search sources" empty="No sources match." filterTags focusSearch />
+        searchLabel="Search sources" empty="No sources match." filterTags focusSearch preview={entry=>{
+          const option=options.find(panel=>panel.key===entry.id)
+          const panel=option && linkedPanel(getData(),option.source)
+          const definition=option && widgetDef(option.type)
+          const st=fullStyle(undefined,panel?.style)
+          return <>
+            <strong className="row gap-sm"><Icon name={entry.icon} size={16}/>{entry.label}</strong>
+            <p className="muted small">{entry.description}</p>
+            {panel && !option?.source.pageView && !['dashboard','pageview','media','image','feed','mail','github','events','todoist'].includes(panel.type) &&
+              <div className="panel-picker-preview" ref={node=>{if(node)node.inert=true}}>
+                <div className={`widget wt-${panel.type} ${widgetClass(st)}`} style={widgetVars(st)}><PanelBody config={panel.config}>
+                  <WidgetBody key={entry.id} w={panel} preview setConfig={()=>{}}/>
+                </PanelBody></div>
+              </div>}
+            {definition && <p className="muted small">{definition.desc}{requiresWindowsPanel(definition.type) ? ' · Deskbase for Windows' : ''}</p>}
+          </>
+        }}/>
       <div className="modal-foot"><Button small kind="ghost" icon="plug" onClick={() => { close(); openView('@connections') }}>Manage connections</Button></div>
     </Modal>}
   </>

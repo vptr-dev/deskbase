@@ -1,4 +1,5 @@
 import { isWorkflowType } from '../lib/workflowBlocks'
+import { isSystemPanel } from '../../../shared/system-controls'
 import { RenameSource } from './RenameSource'
 import { CalendarSources } from './CalendarSources'
 import { Button, SourceSelect } from './ui'
@@ -25,6 +26,9 @@ export function panelCategory(type: WidgetType, group: string): PanelCategory {
 }
 export function insertPanelCategory(panel: { type: WidgetType; group: string }): string {
   if (panelCategory(panel.type, panel.group) === 'Connections') return 'Connections'
+  if (isSystemPanel(panel.type) || ['network','system','battery','screen-time'].includes(panel.type)) return 'System and devices'
+  if (['game-launcher','app-launcher','launcher','search'].includes(panel.type)) return 'Launchers and search'
+  if (['text','note','panel-toggle','desktop-mode','workspaces'].includes(panel.type)) return 'Display and workspace'
   if (['clock', 'worldclock', 'timer', 'stopwatch', 'focus', 'countdown'].includes(panel.type)) return 'Clocks and timers'
   if (['list', 'checklist', 'tasks', 'week', 'calendar', 'agenda', 'quickadd'].includes(panel.type)) return 'Planning'
   if (['value', 'database', 'dbchart', 'chart', 'table', 'stat'].includes(panel.type)) return 'Data and sources'

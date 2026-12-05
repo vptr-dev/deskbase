@@ -386,11 +386,11 @@ export type WidgetType =
   | import('../../shared/services').ServiceId
   | 'value' | 'chart' | 'progress' | 'tasks' | 'habits' | 'database' | 'calendar' | 'clock'
   | 'note' | 'countdown' | 'focus' | 'quickadd' | 'stat' | 'page' | 'goals'
-  | 'pageview' | 'checklist' | 'dashboard' | 'image' | 'text' | 'agenda' | 'week'
+  | 'pageview' | 'checklist' | 'dashboard' | 'image' | 'text' | 'panel-toggle' | 'agenda' | 'week'
   | 'weather' | 'daylight' | 'system' | 'brightness' | 'volume' | 'wifi' | 'accessibility' | 'mood-board' | 'timer' | 'sections' | 'table'
   | 'game-launcher' | 'app-launcher' | 'desktop-mode' | 'worldclock' | 'stopwatch' | 'timeleft' | 'moon' | 'workspaces' | 'launcher' | 'search' | 'quote' | 'battery'
   | 'tracker' | 'wishlist' | 'button' | 'list' | 'study' | 'reading' | 'workout'
-  | 'network' | 'calculator' | 'recent' | 'dbchart' | 'activity' | 'deadlines' | 'events' | 'feed' | 'github' | 'mail' | 'todoist' | 'media'
+  | 'network' | 'recent' | 'dbchart' | 'activity' | 'deadlines' | 'events' | 'feed' | 'github' | 'mail' | 'todoist' | 'media'
 export interface Widget {
   id: string
   type: WidgetType
@@ -789,6 +789,7 @@ export interface Settings {
   density: 'comfortable' | 'compact'
   font: 'system' | 'serif' | 'mono'
   sidebarWidth: number
+  sidebarQuickActions?: { order: string[]; hidden: string[]; presentation: 'icons' | 'labels' }
   sidebarSections?: import('./lib/sidebarSections').SidebarSection[]
   sidebarPages?: { hidden?: boolean; collapsed?: boolean }
   sidebarCollapsed: boolean

@@ -469,6 +469,7 @@ export function duplicatePage(id: string): void {
   let newId = ''
   act((d) => {
     const copies = new Map<string, string>()
+    const panelIds = new Map<string, string>()
     const clone = (pid: string, parent: string | null): string => {
       const o = snapshot.pages[pid]
       const nid = uid()
@@ -477,9 +478,19 @@ export function duplicatePage(id: string): void {
       copy.title = availablePageTitle(d.pages, copy)
       copies.set(pid, nid)
       const renew = (blocks: Page['blocks']): void => {
-        for (const b of blocks) { b.id = uid(); b.cols?.forEach(renew) }
+        for (const b of blocks) {
+          const fresh=uid()
+          panelIds.set(pid+'/block/'+b.id,fresh)
+          b.id=fresh
+          b.cols?.forEach(renew)
+        }
       }
       renew(copy.blocks)
+      for (const panel of copy.widgets ?? []) {
+        const fresh=uid()
+        panelIds.set(pid+'/widget/'+panel.id,fresh)
+        panel.id=fresh
+      }
       d.pages[nid] = copy
       for (const coll of ['tasks', 'habits', 'goals', 'metrics', 'journal'] as const) {
         const c = d[coll] as Record<string, any>
@@ -499,13 +510,24 @@ export function duplicatePage(id: string): void {
       return nid
     }
     newId = clone(id, src.parentId)
+    const relinkPanel = (link: import('../../shared/page-panel-sources').WidgetSource): import('../../shared/page-panel-sources').WidgetSource => {
+      const page = link.page && copies.get(link.page)
+      if (!page) return link
+      const next = link.pageView ? page : panelIds.get(link.page+(link.block?'/block/':'/widget/')+link.id)
+      return next ? {...link,page,id:next} : link
+    }
     const relink = (blocks: Page['blocks']): void => {
       for (const b of blocks) {
         if ((b.type === 'tool' || b.type === 'database') && b.ref) b.ref = copies.get(b.ref) ?? b.ref
+        if (b.widgetSource) b.widgetSource=relinkPanel(b.widgetSource)
         b.cols?.forEach(relink)
       }
     }
-    for (const copied of copies.values()) relink(d.pages[copied].blocks)
+    for (const copied of copies.values()) {
+      const page = d.pages[copied]
+      relink(page.blocks)
+      for (const panel of page.widgets ?? []) if (panel.config.panelLink) panel.config.panelLink=relinkPanel(panel.config.panelLink)
+    }
     if (src.type === 'doc') {
       const oldSource = titledSource(snapshot.pages, src)
       const newSource = oldSource && copies.get(oldSource.id)

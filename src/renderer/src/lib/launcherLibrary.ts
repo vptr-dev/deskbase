@@ -11,6 +11,17 @@ export type LauncherConfig = {
   shortcuts?: CustomShortcut[]
   launcherView?: 'grid' | 'list'
   startTab?: 'library' | 'favorites' | 'recent'
+  categories?: string[]
+  defaultCategory?: string
+  startCategory?: string
+  launcherSort?: 'name' | 'favorites' | 'used'
+  launcherLabels?: boolean
+  launcherDetails?: boolean
+}
+
+export function launcherCategories(config: LauncherConfig, items: { category?: string }[]): string[] {
+  const saved = Array.isArray(config.categories) ? config.categories : []
+  return [...new Set([...saved, ...items.map(item=>item.category)].flatMap(name=>typeof name==='string' && name.trim() ? [name.trim()] : []))]
 }
 
 type Catalog = { entries: InstalledEntry[]; loading: boolean; failed: boolean; checkedAt: number }

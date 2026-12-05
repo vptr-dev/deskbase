@@ -1,6 +1,6 @@
 import { PanelResizeEdges } from '../components/PanelResizeEdges'
 import { LayoutViewContext } from '../components/ModeSwitch'
-import { desktopPanelConfig, editLinkedPanel, linkedPanel, openPanelSource, type WidgetSource } from './widgetSources'
+import { canonicalPanelSource, desktopPanelConfig, editLinkedPanel, linkedPanel, openPanelSource, type WidgetSource } from './widgetSources'
 import { ensureDesktopPanelSource, pagePanel } from '../../../shared/page-panel-sources'
 import { scheduledSwitch } from './workspaceSchedule'
 import { confirmAction } from './confirmation'
@@ -30,8 +30,8 @@ import { Icon } from '../components/Icon'
 import { DESK_LOOKS } from '../components/WidgetConfig'
 
 // ---------- shared UI state ----------
-interface DeskUi { editing: boolean; selected: string | null; adding?: boolean; customizing?: boolean }
-export const useDesk = create<DeskUi>(() => ({ editing: false, selected: null }))
+interface DeskUi { editing: boolean; selected: string | null; adding?: boolean; customizing?: boolean; expandedGroups: Record<string, boolean> }
+export const useDesk = create<DeskUi>(() => ({ editing: false, selected: null, expandedGroups: {} }))
 
 // ---------- frost ----------
 // Windows 11 blurs a window's whole rectangle, ignoring its rounded shape, so Blur and Frosted panels
@@ -251,13 +251,60 @@ export function stackMembers(panel: DeskWidget, panels: DeskWidget[]): DeskWidge
     .sort((a, b) => (Number(a.config.stackOrder) || 0) - (Number(b.config.stackOrder) || 0))
 }
 
+type PanelGroupControl = Pick<WidgetSource,'id'> & { config:Record<string, any> }
+const pageGroupsCache = new WeakMap<AppData['pages'], PanelGroupControl[]>()
+function pageGroups(pages:AppData['pages']):PanelGroupControl[] {
+  const cached = pageGroupsCache.get(pages)
+  if (cached) return cached
+  const groups:PanelGroupControl[] = []
+  const walk = (blocks:AppData['pages'][string]['blocks']):void => {
+    for (const block of blocks) {
+      if (block.panelType==='panel-toggle' && block.panelConfig) groups.push({id:block.id,config:block.panelConfig})
+      for (const column of block.cols ?? []) walk(column)
+    }
+  }
+  for (const page of Object.values(pages)) {
+    if (page.deletedAt || page.template || page.view?.desktopPanelSources) continue
+    for (const panel of page.widgets ?? []) {
+      if (panel.type==='panel-toggle' && !panel.config.panelLink) groups.push(panel)
+    }
+    walk(page.blocks)
+  }
+  pageGroupsCache.set(pages,groups)
+  return groups
+}
+
 export function visibleDesktopPanels(panels: DeskWidget[]): DeskWidget[] {
-  const shown = panels.filter(w => !w.hidden)
+  const { expandedGroups } = useDesk.getState()
+  const concealed = new Set<string>()
+  const data = getData()
+  const groups = new Map(pageGroups(data.pages).map(group=>[group.id,group]))
+  for (const panel of panels) {
+    if (panel.type !== 'panel-toggle' || panel.hidden) continue
+    const link = panel.config.deskLink as WidgetSource | undefined
+    const group = link ? linkedPanel(data,link) : panel
+    if (group?.type==='panel-toggle') groups.set(group.id,group)
+  }
+  for (const group of groups.values()) {
+    if (panelToggleExpanded(group.config,expandedGroups[group.id]) || !Array.isArray(group.config.toggleTargets)) continue
+    for (const id of group.config.toggleTargets) if (typeof id==='string') concealed.add(id)
+  }
+  const shown = panels.filter(w => !w.hidden && (w.type === 'panel-toggle' || !concealed.has(w.id)))
   return shown.filter(w => {
     if (!w.config.stackId) return true
     const members = stackMembers(w, shown)
     return (members.find(member => member.config.stackFront) ?? members[0]).id === w.id
   })
+}
+
+export const panelToggleExpanded = (config: Record<string, any>, session?: boolean): boolean =>
+  (config.toggleRemember ? config.toggleExpanded : session) ?? (config.toggleDefault === true)
+
+export function togglePanelGroup(id: string, config:Record<string,any>, save:(expanded:boolean)=>void): void {
+  const { expandedGroups } = useDesk.getState()
+  const expanded = !panelToggleExpanded(config, expandedGroups[id])
+  if (config.toggleRemember) save(expanded)
+  else useDesk.setState({ expandedGroups: { ...expandedGroups, [id]: expanded } })
 }
 
 export function syncStackPosition(panels: DeskWidget[], panel: DeskWidget): void {
@@ -394,9 +441,11 @@ function freePanelPosition(
   return null
 }
 
-async function freePlace(w: number, h: number, display?: number): Promise<{ x: number; y: number }> {
+async function freePlace(w: number, h: number, display?: number, space?: string): Promise<{ x: number; y: number }> {
   const area = await desktopWorkArea(display)
-  return freePanelPosition(area, activePanels().filter(x => !x.hidden && x.w > 0), w, h) ??
+  const desktop=getData().desktop
+  const taken=desktop.widgets.filter(panel=>panelInWorkspace(panel,space ?? desktop.active) && !panel.hidden && panel.w>0)
+  return freePanelPosition(area, taken, w, h) ??
     { x: Math.round(area.x + (area.width - w) / 2), y: Math.round(area.y + (area.height - h) / 2) }
 }
 
@@ -448,7 +497,7 @@ const SIZE: Partial<Record<WidgetType, [number, number]>> = {
   brightness: [310, 188],
   volume: [265, 164], wifi: [310, 155], accessibility: [360, 215], 'mood-board': [480, 335],
   clock: [260, 260], countdown: [220, 170], stat: [220, 170], progress: [220, 220], value: [300, 190], quickadd: [380, 76], page: [260, 80],
-  focus: [300, 170], text: [420, 150], image: [320, 320], week: [560, 150], calendar: [560, 270], chart: [380, 260],
+  focus: [300, 170], text: [420, 150], 'panel-toggle': [200, 64], image: [320, 320], week: [560, 150], calendar: [560, 270], chart: [380, 260],
   weather: [560, 270], daylight: [260, 260], system: [260, 260], timer: [128, 128], sections: [320, 420], table: [440, 260], tasks: [320, 300],
   worldclock: [300, 240], stopwatch: [260, 220], timeleft: [300, 230], moon: [300, 150], launcher: [360, 130], search: [420, 64], quote: [420, 140], battery: [180, 180],
   dbchart: [320, 260], activity: [440, 200], deadlines: [300, 320], events: [300, 340], feed: [320, 380], github: [380, 360], mail: [320, 380], todoist: [300, 360], media: [380, 150]
@@ -465,7 +514,7 @@ export async function addDesktopWidget(type: WidgetType, init: Partial<DeskWidge
   const [width,height] = init.w && init.h ? [init.w,init.h] : panelSize(type)
   const [minWidth,minHeight]=panelMinimum(activePanelMode(type,init.config ?? {},true),usesWorkflowBounds(type))
   const w=Math.max(init.w ? MIN_PANEL_WIDTH : minWidth,width),h=Math.max(init.h ? MIN_PANEL_HEIGHT : minHeight,height)
-  const pos = typeof init.x === 'number' && typeof init.y === 'number' ? { x: init.x, y: init.y } : await freePlace(w, h, display)
+  const pos = typeof init.x === 'number' && typeof init.y === 'number' ? { x: init.x, y: init.y } : await freePlace(w, h, display, init.space)
   const id = uid()
   act((d) => {
     d.desktop.enabled = true
@@ -506,7 +555,11 @@ export function runCommand(id: string, cmd: string): void {
   if (!w) return
   switch (cmd) {
     case 'reset-position': void resetDesktopPanelPosition(id); break
-    case 'edit': setDeskEditing(true); useDesk.setState({ selected: id, customizing: true }); openView('@desktop'); break
+    case 'edit': {
+      if (!panelInWorkspace(w,getData().desktop.active) && w.space) switchSpace(w.space)
+      setDeskEditing(true); useDesk.setState({ selected: id, customizing: true }); openView('@desktop')
+      break
+    }
     case 'look:shared': patchDesk(id, (x) => { x.style = {} }); break
     case 'header': {
       const on = fullStyle(getData().desktop.style, w.style).header
@@ -557,6 +610,11 @@ export function runCommand(id: string, cmd: string): void {
             if (!panel) return
             const members = stackMembers(panel, d.desktop.widgets)
             d.desktop.widgets = d.desktop.widgets.filter(x => x.id !== id)
+            for (const group of d.desktop.widgets) {
+              if (group.type === 'panel-toggle' && Array.isArray(group.config.toggleTargets) && group.config.toggleTargets.includes(id)) {
+                group.config.toggleTargets = group.config.toggleTargets.filter((target: string) => target !== id)
+              }
+            }
             if (members.length === 2) {
               const remaining = members.find(x => x.id !== id)!
               clearStack(remaining)
@@ -566,6 +624,7 @@ export function runCommand(id: string, cmd: string): void {
           toast('Panel removed', { undo: true })
         }
       })
+      if (isDesktop) void api.showMain().catch(() => {})
       break
     default:
       if (cmd.startsWith('look:')) { const l = DESK_LOOKS.find((x) => 'look:' + x.id === cmd); if (l) patchDesk(id, (x) => { x.style = { ...x.style, ...l.style } }) } else if (cmd.startsWith('timer:')) patchDesk(id, (x) => { x.config.minutes = Number(cmd.slice(6)) || 5; x.config.endsAt = null; x.config.left = null })
@@ -641,6 +700,7 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
   const {style:st,edges,joined}=deskAppearance(w,data)
   const joinStyle=joined?desktopJoinStyle(edges,st.radius):undefined
   const link = w.config.deskLink as WidgetSource | undefined
+  const origin = link && canonicalPanelSource(data,link)
   const source = link ? linkedPanel(data, link) : undefined
   const widget = source ? { ...w, ...source, id: w.id, config: desktopPanelConfig(source, w) } : w
   const heading = desktopTitleLayout(widget.config.panelLayout, w.config)
@@ -667,10 +727,15 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
       doc.documentElement.classList.add('dw-dragging')
     }
     e.preventDefault()
-    begin(e.altKey)
+    let started = false
     const move = (ev: PointerEvent): void => {
       if (ev.pointerId !== pid) return
       if (!useDesk.getState().editing) return
+      if (!started) {
+        if (Math.hypot(ev.screenX - sx, ev.screenY - sy) < 4) return
+        started = true
+        begin(ev.altKey)
+      }
       api.desk.drag(id, 'move', ev.screenX, ev.screenY, mode, ev.altKey || !snap, grid)
     }
     const up = async (): Promise<void> => {
@@ -682,6 +747,7 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
       endDrag.current = null
       if (el.hasPointerCapture(pid)) el.releasePointerCapture(pid)
       doc.documentElement.classList.remove('dw-dragging')
+      if (!started) return
       const moved = await api.desk.dragEnd(id).catch(() => [])
       if (moved.length) {
         act((d) => {
@@ -706,7 +772,7 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
     <DocContext.Provider value={doc}>
       {frosted(st.material) && <Frost doc={doc} w={w} material={st.material} radius={String(joinStyle?.borderRadius ?? st.radius+'px')} amount={st.blur} />}
       <WidgetActionHost widget={widget} name={title || widgetDef(widget.type).name} source={{page:null,id}}
-        namedSource={source ? link : undefined} desktopId={id} patchConfig={!link || (source && !link.pageView) ? setContent : undefined}
+        namedSource={origin} desktopId={id} patchConfig={!link || (source && !origin?.pageView) ? setContent : undefined}
         resetTimer={() => setContent(config => { config.endsAt = null; config.left = null })}
         layoutReadOnly={!editing}
         globalActions={[
@@ -715,8 +781,10 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
             ...(link.page && data.pages[link.page]?.deletedAt ? [{label:'Open Trash',icon:'trash',onClick:()=>openView('@trash')}] : [])
           ] : []),
           { label: editing ? 'Switch to desktop View' : 'Switch to desktop Edit', icon: editing ? 'eye' : 'edit', onClick: () => setDeskEditing(!editing) },
-          { label: 'Reset panel position', icon: 'refresh', onClick: () => runCommand(id, 'reset-position') },
+          { label: 'Panel settings', icon: 'settings', onClick: () => { runCommand(id, 'edit'); void api.showMain() } },
+          { label: 'Remove panel', icon: 'trash', onClick: () => runCommand(id, 'remove') },
           ...(editing ? [
+          { label: 'Reset panel position', icon: 'refresh', onClick: () => runCommand(id, 'reset-position') },
           ...(touchingPanels(w).length>1 ? [{label:'Combine nearby panels',icon:'layers',onClick:()=>runCommand(id,'group')}] : []),
           ...(w.group ? [{label:'Separate panel',icon:'ungroup',onClick:()=>runCommand(id,'ungroup')}] : []),
           { label: 'Duplicate panel', icon: 'copy', onClick: () => runCommand(id,'duplicate') },
@@ -753,7 +821,7 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
           }
         }}
       >
-        {editing && <div className="dw-move-surface" title="Drag to move panel" onPointerDown={e => {
+        {editing && <div className="dw-move-surface" aria-label="Drag to move or right-click for settings" onPointerDown={e => {
           useDesk.setState({ selected: id })
           e.currentTarget.parentElement?.focus({ preventScroll: true })
           drag(e, 'move')
@@ -765,9 +833,12 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
         )}
         <PanelBody desktop config={widget.config}><LayoutViewContext.Provider value={!editing}>{link && !source ? <div className="w-missing panel-recovery">
           <span>{link.page && data.pages[link.page]?.deletedAt ? 'The page is in Trash.' : 'Page panel unavailable'}</span>
-          <button type="button" className="link small" onClick={()=>{runCommand(id,'edit');void api.showMain()}}>Change page panel</button>
+          <div className="row wrap gap-sm">
+            <button type="button" className="link small" onClick={()=>{runCommand(id,'edit');void api.showMain()}}>Change page panel</button>
+            <button type="button" className="link small danger" onClick={()=>runCommand(id,'remove')}>Remove panel</button>
+          </div>
         </div> :
-          <WidgetBody desktop w={widget} databaseDisplay={w.config.databaseDisplay} patchConfig={setContent}
+          <WidgetBody desktop w={widget} groupId={source?.id} databaseDisplay={w.config.databaseDisplay} patchConfig={setContent}
             setConfig={(key, value) => setContent(config => { config[key] = value }, 'dcfg:' + id + key)} />}
         </LayoutViewContext.Provider></PanelBody>
         {stack.length > 1 && <StackRail panel={w} members={stack} index={stackIndex} switchBy={switchStackBy} />}
@@ -956,7 +1027,7 @@ async function reconcile(): Promise<void> {
       if (entry.stack && wantedStacks.has(entry.stack) && !entry.win.closed && !reusable.has(entry.stack)) reusable.set(entry.stack, entry)
       else closeWidget(id)
     }
-    await Promise.all(want.map(async w=>{
+    await Promise.allSettled(want.map(async w=>{
       const spec = specOf(w, d)
       const cur = open.get(w.id)
       if (!cur || cur.win.closed) {
@@ -1041,6 +1112,9 @@ export function startDesktop(): () => void {
   const offWall = useWall.subscribe((s, previous) => {
     if (s.displays !== previous.displays) { reconcile(); syncWall() }
   })
+  const offGroups = useDesk.subscribe((s, previous) => {
+    if (s.expandedGroups !== previous.expandedGroups) { void reconcile(); syncWall() }
+  })
   let last = getData().desktop
   let lastSurface = surfaceMaterial(getData().settings.look, true)
   const unsub = useApp.subscribe((s, previous) => {
@@ -1051,9 +1125,14 @@ export function startDesktop(): () => void {
       const before = linkedPanel(previous.data, link)
       const after = linkedPanel(s.data, link)
       return before?.type !== after?.type || before?.title !== after?.title || before?.style !== after?.style ||
+        (after?.type === 'panel-toggle' && before?.config !== after.config) ||
         before?.config.panelMode !== after?.config.panelMode
     })
-    if (s.data.desktop !== last || surface !== lastSurface || changedSource) {
+    const beforeGroups = pageGroups(previous.data.pages)
+    const afterGroups = pageGroups(s.data.pages)
+    const changedGroups = beforeGroups!==afterGroups && (beforeGroups.length!==afterGroups.length ||
+      afterGroups.some((group,index)=>group.config!==beforeGroups[index]?.config))
+    if (s.data.desktop !== last || surface !== lastSurface || changedSource || changedGroups) {
       last = s.data.desktop; lastSurface = surface
       syncGrid(last)
       reconcile(); syncWall()
@@ -1077,7 +1156,7 @@ export function startDesktop(): () => void {
     clearInterval(displayTimer)
     if (wallTimer) clearInterval(wallTimer)
     wallGeneration++
-    unsub(); offClosed(); offCmd(); offWall()
+    unsub(); offClosed(); offCmd(); offWall(); offGroups()
     window.removeEventListener('beforeunload', onUnload)
   }
 }

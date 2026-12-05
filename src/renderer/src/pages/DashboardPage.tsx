@@ -1,24 +1,25 @@
 import { resizePanel, type ResizeEdge } from '../../../shared/desktop-grid'
 import { PanelResizeEdges } from '../components/PanelResizeEdges'
-import { isDesktopOnlyPanel } from '../../../shared/page-panel-sources'
+import { requiresWindowsPanel } from '../../../shared/page-panel-sources'
 import { panelLayout } from '../../../shared/panel-layout'
 import { groupPanelChoices, panelFamily } from '../../../shared/panel-families'
-import { isWorkflowType } from '../lib/workflowBlocks'
 import { confirmAction } from '../lib/confirmation'
-import { insertPanelCategory, panelUsesNamedSource } from '../components/NamedSources'
+import { insertPanelCategory } from '../components/NamedSources'
 import { WidgetActionHost } from '../components/WidgetActionHost'
 import { PanelBody } from '../components/PanelBody'
 import { useEffect, useRef, useState } from 'react'
 import { act, toast, updatePage, useData } from '../store'
 import type { Widget, WidgetStyle, WidgetType } from '../types'
 import { type AnyWidget, WIDGETS, WidgetBody, widgetDef, widgetTitle } from '../components/Widgets'
-import { PanelAppearanceFields, PanelSettingsTabs, TitleField, WidgetConfigFields } from '../components/WidgetConfig'
+import { Field, PanelAppearanceFields, PanelSettingsTabs, TitleField, WidgetConfigFields } from '../components/WidgetConfig'
 import { Button, Modal, Segmented, useDoc } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { isDesktop } from '../lib/api'
 import { uid } from '../lib/util'
 import { fullStyle, surfaceMaterial, widgetClass, widgetVars } from '../lib/widgetStyle'
 import { addDesktopWidget } from '../lib/desktop'
+import { canEditPanelSource, canonicalPanelSource, editLinkedPanel, linkedPanel, linkedPanelConfig, openPanelSource, panelSources, patchPanelPresentation, type WidgetSource } from '../lib/widgetSources'
+import { PanelSourcePicker } from '../components/PanelSourcePicker'
 
 const overlap = (a: Widget, b: Widget): boolean => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 
@@ -59,13 +60,12 @@ function reflowPanels(widgets: Widget[], columns: number): void {
 }
 
 /** Widget picker grouped by kind. Used by dashboards and the desktop. */
-export function WidgetGallery({ onPick, extra }: { onPick: (type: WidgetType) => void; extra?: JSX.Element }): JSX.Element {
+function WidgetGallery({ onPick, selectedType }: { onPick: (type: WidgetType) => void; selectedType?: WidgetType }): JSX.Element {
   const [query, setQuery] = useState('')
   const [scope, setScope] = useState('All')
   const [family, setFamily] = useState('')
   const term = query.trim().toLowerCase()
-  const catalog = WIDGETS.filter(widget => !['dashboard', 'mood-board', 'reading'].includes(widget.type) &&
-    !isDesktopOnlyPanel(widget.type) && (!isWorkflowType(widget.type) || widget.type === 'custom-tracker'))
+  const catalog = WIDGETS
   const categories = [...new Set(catalog.map(insertPanelCategory))].sort()
   const available = catalog.filter(widget => (scope === 'All' || scope === insertPanelCategory(widget)) &&
     (widget.type + ' ' + widget.name + ' ' + widget.desc + ' ' + (panelFamily(widget.type,false)?.name ?? '')).toLowerCase().includes(term))
@@ -76,7 +76,6 @@ export function WidgetGallery({ onPick, extra }: { onPick: (type: WidgetType) =>
   const groups = [...new Set(grouped.map(group=>insertPanelCategory(group.items[0])))]
   return (
     <div className="widget-gallery-groups">
-      {extra}
       <div className="row gap-sm widget-gallery-search">
         <input className="input input-sm grow" type="search" aria-label="Find a panel" placeholder="Find a panel" value={query} onChange={event => {setQuery(event.target.value);setFamily('')}} />
       </div>
@@ -88,19 +87,19 @@ export function WidgetGallery({ onPick, extra }: { onPick: (type: WidgetType) =>
       {!groups.length && <p>No matching panels.</p>}
       {selected ? <div className="panel-family-level">
         <header className="panel-family-header"><Button small kind="ghost" icon="left" title="Back to all panels" onClick={()=>setFamily('')}/><h3>{selected.name}</h3></header>
-        <div className="widget-gallery">{selected.items.map(item=><button key={item.type} className="widget-pick glass" onClick={()=>onPick(item.type)}>
+        <div className="widget-gallery">{selected.items.map(item=><button key={item.type} className="widget-pick glass" aria-pressed={selectedType===item.type} onClick={()=>onPick(item.type)}>
           <span className="widget-pick-icon"><Icon name={item.icon} size={18}/></span>
-          <span className="strong">{item.name}</span><span className="muted small">{item.desc}</span>
+          <span className="strong">{item.name}</span><span className="muted small">{item.desc}{requiresWindowsPanel(item.type) ? ' · Windows' : ''}</span>
         </button>)}</div>
       </div> : groups.map((g) => (
         <div key={g}>
           <div className="section-label">{g}</div>
           <div className="widget-gallery">
             {grouped.filter(group=>insertPanelCategory(group.items[0])===g).map(group=>(
-              <button key={group.key} className="widget-pick glass" onClick={()=>group.items.length===1?onPick(group.items[0].type):setFamily(group.key)}>
+              <button key={group.key} className="widget-pick glass" aria-pressed={group.items.some(item=>item.type===selectedType)} onClick={()=>group.items.length===1?onPick(group.items[0].type):setFamily(group.key)}>
                 <span className="widget-pick-icon"><Icon name={group.items[0].icon} size={18} /></span>
                 <span className="strong">{group.items.length===1?group.items[0].name:group.name}</span>
-                <span className="muted small">{group.items.length===1?group.items[0].desc:group.desc}</span>
+                <span className="muted small">{group.items.length===1?group.items[0].desc:group.desc}{group.items.every(item=>requiresWindowsPanel(item.type)) ? ' · Windows' : ''}</span>
               </button>
             ))}
           </div>
@@ -130,12 +129,30 @@ export function initialConfig(type: WidgetType, d: import('../types').AppData, e
   return config
 }
 
-export const NEEDS_SETUP: WidgetType[] = ['reading','workout','list', 'study', 'tracker', 'wishlist', 'button', 'value', 'progress', 'database', 'countdown', 'page', 'text', 'image']
+export function addDashboardPanel(pageId: string, source: WidgetSource): boolean {
+  let added = false
+  act(data => {
+    const page = data.pages[pageId]
+    const origin = canonicalPanelSource(data,source)
+    const panel = origin && linkedPanel(data,origin)
+    if (!page || page.type!=='dashboard' || page.locked || page.deletedAt || !origin || !panel || (origin.pageView && origin.page===pageId)) return
+    const cols = page.view?.cols ?? 12
+    const width = Math.min(widgetDef(panel.type).w,cols)
+    const height = widgetDef(panel.type).h
+    const items = page.widgets ??= []
+    items.push({id:uid(),type:panel.type,w:width,h:height,...freeSpot(items,width,height,cols),config:{panelLink:origin}})
+    added = true
+  })
+  return added
+}
 
 function AddWidgetDialog({ pageId, onClose }: { pageId: string; onClose: () => void }): JSX.Element {
   const cols = useData(d => d.pages[pageId]?.view?.cols ?? 12)
   const d = useData(data => data)
   const [draft, setDraft] = useState<Widget | null>(null)
+  const [linking,setLinking] = useState(false)
+  const [previewSize,setPreviewSize] = useState<'compact'|'wide'>('wide')
+  const [tab, setTab] = useState<'content'|'layout'|'style'>('content')
   const makeDraft = (type: WidgetType): Widget => {
     const def = widgetDef(type)
     return {id:uid(),type,x:0,y:0,w:Math.min(def.w,cols),h:def.h,config:initialConfig(type,d,pageId),style:{}}
@@ -149,11 +166,7 @@ function AddWidgetDialog({ pageId, onClose }: { pageId: string; onClose: () => v
     })
     onClose()
   }
-  const pick = (type: WidgetType): void => {
-    const widget = makeDraft(type)
-    if (panelUsesNamedSource(type) || NEEDS_SETUP.includes(type)) setDraft(widget)
-    else add(widget)
-  }
+  const pick = (type: WidgetType): void => { setDraft(makeDraft(type)); setTab('content') }
   const patch = (fn:(widget:AnyWidget)=>void):void => setDraft(current => {
     if (!current) return null
     const next = structuredClone(current)
@@ -161,35 +174,115 @@ function AddWidgetDialog({ pageId, onClose }: { pageId: string; onClose: () => v
     return next
   })
   return (
-    <Modal onClose={onClose} width={760} className={draft ? 'panel-settings' : undefined} title={draft ? widgetDef(draft.type).name : 'Add a panel'}>
-      <div className="modal-body">
-        {draft ? <WidgetConfigFields w={draft} selfPageId={pageId} set={(key,value) => patch(x => { x.config[key]=value })} patch={patch}/>
-          : <WidgetGallery onPick={pick}/>}
+    <Modal onClose={onClose} width={1060} className="panel-settings" title="Add a panel">
+      <div className="panel-add-link"><Button small kind="ghost" icon="link" onClick={()=>setLinking(true)}>Link an existing panel</Button></div>
+      <div className="modal-body dashboard-panel-picker">
+        <WidgetGallery onPick={pick} selectedType={draft?.type}/>
+        <aside className="dashboard-panel-setup">
+          {draft ? <>
+            <strong>{widgetDef(draft.type).name}</strong>
+            <Segmented small value={previewSize} onChange={setPreviewSize} options={[{value:'compact',label:'Compact preview'},{value:'wide',label:'Wide preview'}]}/>
+            <div className="panel-picker-preview" data-preview-size={previewSize} ref={node=>{if(node)node.inert=true}}>
+              <div className={`widget wt-${draft.type} ${widgetClass(fullStyle(DASH_STYLE,draft.style))}`} style={widgetVars(fullStyle(DASH_STYLE,draft.style))}>
+                <PanelBody config={draft.config}><WidgetBody w={draft} preview setConfig={()=>{}}/></PanelBody>
+              </div>
+            </div>
+            <PanelSettingsTabs value={tab} onChange={setTab}/>
+            {tab==='style' ? <PanelAppearanceFields style={fullStyle(DASH_STYLE,draft.style)} inherit={draft.style}
+              set={value=>setDraft(current=>current && {...current,style:{...current.style,...value}})}/>
+              : <WidgetConfigFields key={draft.id} section={tab} w={draft} selfPageId={pageId} set={(key,value) => patch(x => { x.config[key]=value })} patch={patch}/>}
+          </> : <p className="muted">Choose a panel to preview it here.</p>}
+        </aside>
       </div>
-      {draft && <div className="modal-foot"><Button onClick={() => setDraft(null)}>Back</Button><div className="spacer"/>
+      {draft && <div className="modal-foot"><div className="spacer"/>
         <Button kind="primary" onClick={() => add(draft)}>Add panel</Button></div>}
+      {linking && <PanelSourcePicker initialOpen onDismiss={()=>setLinking(false)}
+        options={panelSources(d,panel=>widgetTitle(panel,d) || widgetDef(panel.type).name)
+          .filter(choice=>!(choice.source.page===pageId && choice.source.pageView))}
+        choose={choice=>{if(addDashboardPanel(pageId,choice.source))onClose()}}/>}
     </Modal>
   )
 }
 
 function WidgetSettings({ pageId, w, onClose }: { pageId: string; w: Widget; onClose: () => void }): JSX.Element {
+  const data = useData(d=>d)
   const [tab, setTab] = useState<'content' | 'layout' | 'style'>('content')
+  const [choosing,chooseSource] = useState(false)
+  const link = w.config.panelLink as WidgetSource | undefined
+  const source = link && linkedPanel(data,link)
+  const rendering = source ? { ...w, ...source, title:w.title ?? source.title, config:linkedPanelConfig(source,w) } : w
   const patch = (fn: (x: AnyWidget & { style?: Partial<WidgetStyle> }) => void, key?: string): void => patchWidget(pageId, w.id, fn as (x: Widget) => void, key)
-  const st = fullStyle(DASH_STYLE, w.style, 'auto')
+  const st = fullStyle({ ...DASH_STYLE,...source?.style }, w.style, 'auto')
+  const editFields = (recipe:(panel:AnyWidget)=>void):void => {
+    if (!link) { patch(recipe); return }
+    if (!source) return
+    const edit = (config:Widget['config']):void => {
+      const draft = {...rendering,config}
+      recipe(draft)
+      if (draft.config!==config) {
+        for (const key of Object.keys(config)) if (!Object.hasOwn(draft.config,key)) delete config[key]
+        Object.assign(config,draft.config)
+      }
+    }
+    if (tab==='layout') patch(placement=>patchPanelPresentation(source.config,placement.config,edit))
+    else if (canonicalPanelSource(data,link)?.pageView) {
+      patch(placement=>{
+        const config = {...source.config,...placement.config.sourceView}
+        edit(config)
+        placement.config.sourceView=Object.fromEntries(Object.entries(config).filter(([key,value])=>
+          !['pageId','dbId','calendarSourceIds'].includes(key) && JSON.stringify(value)!==JSON.stringify(source.config[key])))
+      })
+    } else act(d=>editLinkedPanel(d,link,edit))
+  }
+  const pageView = !!(link && canonicalPanelSource(data,link)?.pageView)
+  const canEdit = !link || !!source && (tab==='layout' || pageView || canEditPanelSource(data,link))
   return (
-    <Modal onClose={onClose} width={860} title={widgetDef(w.type).name + ' settings'} className="panel-settings">
+    <Modal onClose={onClose} width={860} title={widgetDef(rendering.type).name + ' settings'} className="panel-settings">
       <div className="modal-body">
         <PanelSettingsTabs value={tab} onChange={setTab} />
         {tab !== 'style' ? <>
           {tab === 'content' && <TitleField w={w} setTitle={(t) => patch((x) => { x.title = t }, 'wtitle:' + w.id)} />}
-          <WidgetConfigFields w={w} section={tab} selfPageId={pageId} set={(k, v) => patch((x) => { x.config[k] = v }, 'wcfg:' + w.id + k)} patch={(fn) => patch(fn)} />
+          {tab==='content' && link && <div className="panel-link-card">
+            <span>{!source ? 'Linked source unavailable' : pageView ? 'Linked page · Content options apply here' : 'Linked panel · Content edits sync to all placements'}</span>
+            <div className="row wrap gap-xs">
+              {source && <Button small kind="ghost" icon="external" onClick={()=>openPanelSource(canonicalPanelSource(data,link) ?? link)}>Open original</Button>}
+              <Button small icon="link" onClick={()=>chooseSource(true)}>Change source</Button>
+            </div>
+          </div>}
+          {!canEdit && source && <p className="muted small">The source page is locked. Layout and appearance can be changed here.</p>}
+          {canEdit && <WidgetConfigFields w={tab==='content' && source && !pageView ? source : rendering} section={tab} fixedSource={pageView}
+            selfPageId={pageId} set={(key,value)=>editFields(panel=>{panel.config[key]=value})} patch={editFields}/>}
+          {tab==='layout' && link && w.config.presentation && <Button small kind="ghost" onClick={()=>patch(panel=>{delete panel.config.presentation})}>Use source layout</Button>}
+          {tab==='layout' && <div className="form-grid panel-form">
+            {(['w','h'] as const).map(key=>{
+              const label=key==='w'?'Width in columns':'Height in rows'
+              const max=key==='w'?data.pages[pageId]?.view?.cols ?? 12:50
+              return <Field key={key} label={label}><input className="input" type="number" min={1} max={max} aria-label={label} key={w[key]} defaultValue={w[key]}
+                onKeyDown={event=>{if(event.key==='Enter')event.currentTarget.blur()}}
+                onBlur={event=>{
+                  const value=event.currentTarget.valueAsNumber
+                  const size=Number.isFinite(value)?Math.max(1,Math.min(max,Math.round(value))):w[key]
+                  event.currentTarget.value=String(size)
+                  placePanel(pageId,w.id,(panel,cols)=>({...panel,[key]:size,x:key==='w'?Math.min(panel.x,cols-size):panel.x}))
+                }}/></Field>
+            })}
+          </div>}
         </> : (
           <PanelAppearanceFields style={st} inherit={w.style} set={(p) => patch((x) => { x.style = { ...(x.style ?? {}), ...p } }, 'wstyle:' + w.id)} />
         )}
       </div>
+      {choosing && <PanelSourcePicker initialOpen onDismiss={()=>chooseSource(false)} source={link}
+        options={panelSources(data,panel=>widgetTitle(panel,data) || widgetDef(panel.type).name).filter(choice=>{
+          const origin=canonicalPanelSource(data,choice.source)
+          return origin && !(origin.page===pageId && (origin.pageView || origin.id===w.id))
+        })}
+        choose={choice=>{
+          const origin=canonicalPanelSource(data,choice.source)
+          if (origin) patch(panel=>{panel.type=choice.type;panel.config={panelLink:origin}})
+        }}/>}
       <div className="modal-foot">
         <Button kind="ghost" icon="trash" onClick={() => removeDashboardPanel(pageId, w.id, onClose)}>Remove</Button>
-        {isDesktop && <Button kind="ghost" icon="monitor" onClick={() => { addDesktopWidget(w.type, { config: { deskLink: { page: pageId, id: w.id } } }); onClose() }}>Link to desktop</Button>}
+        {isDesktop && !link && <Button kind="ghost" icon="monitor" onClick={() => { void addDesktopWidget(w.type, { config: { deskLink: { page: pageId, id: w.id } } }); onClose() }}>Link to desktop</Button>}
         {tab === 'style' && Object.keys(w.style ?? {}).length > 0 && <Button kind="ghost" onClick={() => patch((x) => { x.style = {} })}>Reset style</Button>}
         <div className="spacer" />
         <Button kind="primary" onClick={onClose}>Done</Button>
@@ -345,11 +438,19 @@ export function DashboardGrid({ pageId, bare, layoutReadOnly }: { pageId: string
           {drag && <div aria-hidden className="dash-drop-target" style={{ gridColumn: drag.x + 1 + ' / span ' + drag.w, gridRow: drag.y + 1 + ' / span ' + drag.h }} />}
           {widgets.map((w) => {
             const g = drag?.id === w.id ? drag : w
-            const title = widgetTitle(w, d)
-            const st = fullStyle(DASH_STYLE, w.style, auto)
-            const layout = panelLayout(w.config.panelLayout)
+            const link = w.config.panelLink as WidgetSource | undefined
+            const source = link && linkedPanel(d,link)
+            const view = source ? {...w,...source,title:w.title ?? source.title,config:linkedPanelConfig(source,w)} : w
+            const title = widgetTitle(view, d) || (link ? widgetDef(view.type).name : '')
+            const st = fullStyle({...DASH_STYLE,...source?.style}, w.style, auto)
+            const layout = panelLayout(view.config.panelLayout)
+            const editContent = (edit:(config:Widget['config'])=>void):void => {
+              if (!link) patchWidget(pageId,w.id,panel=>edit(panel.config))
+              else act(data=>editLinkedPanel(data,link,edit))
+            }
             return (
-              <WidgetActionHost key={w.id} data-panel-id={w.id} widget={w} name={widgetTitle(w,d) || widgetDef(w.type).name} source={{page:pageId,id:w.id}}
+              <WidgetActionHost key={w.id} data-panel-id={w.id} widget={view} name={title || widgetDef(view.type).name} source={{page:pageId,id:w.id}}
+                namedSource={link && canonicalPanelSource(d,link)} patchConfig={link && !canEditPanelSource(d,link) ? undefined : editContent}
                 data-theme={st.theme === 'auto' ? undefined : st.theme}
                 aria-label={title || widgetDef(w.type).name} aria-describedby={editing ? 'dashboard-keys-' + pageId : undefined}
                 tabIndex={editing ? 0 : undefined} onKeyDown={e => {
@@ -366,24 +467,25 @@ export function DashboardGrid({ pageId, bare, layoutReadOnly }: { pageId: string
                     removeDashboardPanel(pageId, w.id)
                   }
                 }}
-                resetTimer={() => patchWidget(pageId,w.id,x => { x.config.endsAt = null; x.config.left = null })}
+                resetTimer={() => editContent(config => { config.endsAt = null; config.left = null })}
                 layoutReadOnly={!editing}
-                globalActions={editing ? [{ label: 'Duplicate panel', icon: 'copy', onClick: () => updatePage(pageId,p => {
+                globalActions={editing ? [
+                  {label:'Panel settings',icon:'settings',onClick:()=>setSettingsFor(w.id)},
+                  {label:'Remove panel',icon:'trash',danger:true,onClick:()=>removeDashboardPanel(pageId,w.id)},
+                  { label: 'Duplicate panel', icon: 'copy', onClick: () => updatePage(pageId,p => {
                   const copy = structuredClone(w)
                   copy.id = uid(); copy.y = Math.max(0,...(p.widgets ?? []).map(v => v.y + v.h)); (p.widgets ??= []).push(copy)
                 }) }] : []}
-                className={`widget wt-${w.type} ${widgetClass(st)} ${drag?.id === w.id ? 'dragging' : ''}`} style={{ ...widgetVars(st), gridColumn: `${g.x + 1} / span ${g.w}`, gridRow: `${g.y + 1} / span ${g.h}` }}>
+                className={`widget wt-${view.type} ${widgetClass(st)} ${drag?.id === w.id ? 'dragging' : ''}`} style={{ ...widgetVars(st), gridColumn: `${g.x + 1} / span ${g.w}`, gridRow: `${g.y + 1} / span ${g.h}` }}>
                 {((title && st.header && layout.title !== 'hidden') || editing) && (
                   <div className="widget-head" data-position={layout.title} data-align={layout.titleAlign} onPointerDown={editing ? (e) => startDrag(e, w, 'move') : undefined}>
                     {editing && <Icon name="grip" size={14} className="muted" />}
                     <span className="widget-title ellipsis">{st.header && layout.title !== 'hidden' && title}</span>
-                    {editing && <>
-                      <button className="icon-btn" title="Panel settings" onPointerDown={(e) => e.stopPropagation()} onClick={() => setSettingsFor(w.id)}><Icon name="settings" size={14} /></button>
-                    </>}
                   </div>
                 )}
-                <PanelBody config={w.config}><WidgetBody w={w} patchConfig={edit=>patchWidget(pageId,w.id,x=>edit(x.config))}
-                  setConfig={(k, v) => patchWidget(pageId, w.id, (x) => { x.config[k] = v }, 'wcfg:' + w.id + k)} /></PanelBody>
+                <PanelBody config={view.config}>{link && !source ? <div className="w-missing">
+                  <span>Linked source unavailable</span>{editing && <Button small onClick={()=>setSettingsFor(w.id)}>Choose another source</Button>}
+                </div> : <WidgetBody w={view} patchConfig={editContent} setConfig={(key,value)=>editContent(config=>{config[key]=value})}/>}</PanelBody>
                 {editing && <PanelResizeEdges onDrag={(event, edge) => startDrag(event, w, edge)} />}
               </WidgetActionHost>
             )

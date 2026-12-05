@@ -9,7 +9,7 @@ import { NewWorkspace } from './NewWorkspace'
 import { api, type UpdateStatus } from '../lib/api'
 import { exportPageMarkdown } from '../lib/exporters'
 import { Glyph, Icon } from './Icon'
-import { Button, IconPickerButton, Menu, Modal, Popover, type MenuItem } from './ui'
+import { Button, IconPickerButton, Menu, Modal, Popover, Segmented, type MenuItem } from './ui'
 import { sidebarHeadingTaken } from '../lib/sidebarSections'
 import { uid } from '../lib/util'
 import { AppMenu } from './AppMenu'
@@ -17,6 +17,52 @@ import { pagePath } from './MovePage'
 
 type DropPos = 'before' | 'after' | 'inside'
 let dragId: string | null = null
+
+const QUICK_ACTIONS = [
+  { id:'@desktop', label:'Desktop', icon:'monitor', run:()=>openView('@desktop') },
+  { id:'@assistant', label:'Assistant', icon:'sparkle', run:()=>openView('@assistant') },
+  { id:'@connections', label:'Connections', icon:'plug', run:()=>openView('@connections') },
+  { id:'values', label:'Values', icon:'gem', run:()=>setOverlay('values') },
+  { id:'quickAdd', label:'Quick add', icon:'plus', run:()=>setOverlay('quickAdd') }
+]
+
+function SidebarActionSettings({ order, hidden, presentation, close }: {
+  order:string[]; hidden:string[]; presentation:'icons'|'labels'; close:()=>void
+}): JSX.Element {
+  const dragging = useRef<string|null>(null)
+  const set = (patch: Partial<{order:string[];hidden:string[];presentation:'icons'|'labels'}>):void =>
+    setSettings(settings=>{settings.sidebarQuickActions={order,hidden,presentation,...patch}})
+  const move = (from:number,to:number):void=>{
+    if (from<0 || to<0 || to>=order.length || from===to) return
+    const next=order.slice()
+    next.splice(to,0,...next.splice(from,1))
+    set({order:next})
+  }
+  return <Modal title="Sidebar quick actions" width={460} onClose={close}>
+    <div className="modal-body sidebar-action-settings">
+      <Segmented value={presentation} options={[{value:'icons',label:'Icons'},{value:'labels',label:'Icons and labels'}]} onChange={value=>set({presentation:value})}/>
+      <p className="muted small">Drag actions to reorder them. Uncheck an action to hide it.</p>
+      {order.map((id,index)=>{
+        const action=QUICK_ACTIONS.find(item=>item.id===id)!
+        return <div className="sidebar-action-row" key={id} onDragOver={event=>{
+          if (!dragging.current) return
+          event.preventDefault()
+          event.dataTransfer.dropEffect='move'
+        }} onDrop={event=>{event.preventDefault();move(order.indexOf(dragging.current ?? ''),index);dragging.current=null}}>
+          <span className="sidebar-action-grip" draggable onDragStart={event=>{
+            dragging.current=id
+            event.dataTransfer.setData('text/plain',id)
+            event.dataTransfer.effectAllowed='move'
+          }} onDragEnd={()=>{dragging.current=null}}><Icon name="grip-vertical" size={16}/></span>
+          <label className="list-option grow"><input type="checkbox" checked={!hidden.includes(id)}
+            onChange={event=>set({hidden:event.target.checked?hidden.filter(item=>item!==id):[...hidden,id]})}/>{action.label}</label>
+          <Button small kind="ghost" icon="chevron-up" title={`Move ${action.label} up`} disabled={!index} onClick={()=>move(index,index-1)}/>
+          <Button small kind="ghost" icon="chevron-down" title={`Move ${action.label} down`} disabled={index===order.length-1} onClick={()=>move(index,index+1)}/>
+        </div>
+      })}
+    </div>
+  </Modal>
+}
 
 function PageRow({ id, depth, pinned = false }: { id: string; depth: number; pinned?: boolean }): JSX.Element | null {
   const page = useData((d) => d.pages[id])
@@ -246,6 +292,12 @@ export function Sidebar(): JSX.Element {
   const [filter, setFilter] = useState<string | null>(null)
   const [sectionEditor, setSectionEditor] = useState<{ id?: string | null; title: string } | null>(null)
   const [sidebarMenu, setSidebarMenu] = useState<{ x: number; y: number } | null>(null)
+  const [editActions, setEditActions] = useState(false)
+  const quick = useData(d=>d.settings.sidebarQuickActions)
+  const quickIds = QUICK_ACTIONS.map(action=>action.id)
+  const quickOrder = [...new Set([...(Array.isArray(quick?.order) ? quick.order.filter(id=>quickIds.includes(id)) : []),...quickIds])]
+  const quickHidden = Array.isArray(quick?.hidden) ? quick.hidden : []
+  const quickPresentation = quick?.presentation === 'labels' ? 'labels' : 'icons'
   const fq = (filter ?? '').trim().toLowerCase()
   const data = useData((d) => d)
   const sections = data.settings.sidebarSections ?? []
@@ -381,11 +433,12 @@ export function Sidebar(): JSX.Element {
     <aside id="workspace-sidebar" className={'sidebar' + (collapsed ? ' floating' : '') + (!visible ? ' collapsed' : '')}
       aria-hidden={!visible} ref={node => { if (node) node.inert = !visible }}
       onContextMenu={e => {
-        if (e.defaultPrevented || (e.target as Element).closest('input, textarea, button, [role=treeitem]')) return
+        const target = e.target as Element
+        if (e.defaultPrevented || (!target.closest('.sidebar-tools') && target.closest('input, textarea, button, [role=treeitem]'))) return
         e.preventDefault()
         setSidebarMenu({ x: e.clientX, y: e.clientY })
       }}>
-      <div className="sidebar-top drag">
+      <div className="sidebar-top">
         {!collapsed && <AppMenu />}
         <SpaceSwitcher />
         <button type="button" className="icon-btn no-drag sidebar-toggle" title={collapsed ? 'Pin sidebar' : 'Auto-hide sidebar'}
@@ -396,11 +449,20 @@ export function Sidebar(): JSX.Element {
 
       <nav className="sidebar-nav">
         <button className="nav-item" onClick={() => setOverlay('search')}><Icon name="search" size={15} /> <span>Search</span><kbd>{binding(data.settings,'search')}</kbd></button>
-        <button className="nav-item" aria-label="Values" title="Values and rules" onClick={() => setOverlay('values')}><Icon name="gem" size={15}/><span>Values</span></button>
-        <div className="sidebar-tools" role="group" aria-label="Workspace tools">
-          <button className={'icon-btn' + (current === '@desktop' ? ' active' : '')} aria-current={current === '@desktop' ? 'page' : undefined} title="Desktop" aria-label="Desktop" onClick={() => openView('@desktop')}><Icon name="monitor" size={15} /></button>
-          <button className={'icon-btn' + (current === '@assistant' ? ' active' : '')} aria-current={current === '@assistant' ? 'page' : undefined} title="Assistant" aria-label="Assistant" onClick={() => openView('@assistant')}><Icon name="sparkle" size={15} /></button>
-          <button className={'icon-btn' + (current === '@connections' ? ' active' : '')} aria-current={current === '@connections' ? 'page' : undefined} title="Connections" aria-label="Connections" onClick={() => openView('@connections')}><Icon name="plug" size={15} /></button>
+        <div className="sidebar-tools" data-presentation={quickPresentation} role="group" aria-label="Workspace tools"
+          onKeyDown={event=>{
+            if (!(event.key==='ContextMenu' || event.shiftKey && event.key==='F10')) return
+            event.preventDefault()
+            const bounds=event.currentTarget.getBoundingClientRect()
+            setSidebarMenu({x:bounds.left,y:bounds.bottom})
+          }}>
+          {quickOrder.filter(id=>!quickHidden.includes(id)).map(id=>{
+            const action=QUICK_ACTIONS.find(item=>item.id===id)!
+            return <button key={id} className={(quickPresentation==='labels'?'nav-item':'icon-btn')+(current===id?' active':'')}
+              aria-current={current===id?'page':undefined} title={action.label} aria-label={action.label} onClick={action.run}>
+              <Icon name={action.icon} size={15}/>{quickPresentation==='labels' && <span>{action.label}</span>}
+            </button>
+          })}
         </div>
       </nav>
 
@@ -412,7 +474,7 @@ export function Sidebar(): JSX.Element {
       }}>
         {favs.length > 0 && (
           <>
-            <div className="sidebar-section drag">Pinned</div>
+            <div className="sidebar-section">Pinned</div>
             {favs.map(id => <PageRow key={id} id={id} depth={0} pinned />)}
           </>
         )}
@@ -499,8 +561,10 @@ export function Sidebar(): JSX.Element {
         onDoubleClick={() => saveWidth(248)} />}
     </aside>
     {sidebarMenu && <Popover anchor={sidebarMenu} side="right" className="sidebar-popover sidebar-context-menu" onClose={() => setSidebarMenu(null)}>
-      <Menu autoFocus items={[{ label: 'New blank page', icon: 'plus', onClick: () => createSidebarPage(null) }, ...sharedActions(null)]} onClose={() => setSidebarMenu(null)} />
+      <Menu autoFocus items={[{ label:'Customize quick actions', icon:'sliders-horizontal', onClick:()=>setEditActions(true) },
+        { label: 'New blank page', icon: 'plus', onClick: () => createSidebarPage(null) }, ...sharedActions(null)]} onClose={() => setSidebarMenu(null)} />
     </Popover>}
+    {editActions && <SidebarActionSettings order={quickOrder} hidden={quickHidden} presentation={quickPresentation} close={()=>setEditActions(false)}/>}
     {sectionEditor && <Modal title={sectionEditor.id !== undefined ? 'Rename section' : 'Add section'} width={380} onClose={() => setSectionEditor(null)}>
       <form onSubmit={event => { event.preventDefault(); saveSection() }}>
         <div className="modal-body form"><label htmlFor="sidebar-section-name">Section name</label>

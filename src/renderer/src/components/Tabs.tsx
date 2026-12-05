@@ -115,7 +115,7 @@ export function TabStrip({ captionSpace }: { captionSpace: boolean }): JSX.Eleme
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null)
 
   return (
-    <div className="tabstrip drag" role="tablist">
+    <div className="tabstrip" role="tablist">
       {tabs.map((t, i) => {
         const look = tabLook(t.page, pages)
         return (
@@ -177,6 +177,7 @@ export function TabStrip({ captionSpace }: { captionSpace: boolean }): JSX.Eleme
           endTabDrag()
           setOver(false)
         }}>{drag && (splitIds.includes(drag) ? 'Drop to separate tab' : 'Move to end')}</div>
+      <span className="window-drag-handle drag" aria-hidden title="Drag window"><Icon name="grip-vertical" size={15}/></span>
       {captionSpace && <div className="caption-space" />}
       {menu && (
         <Popover anchor={menu} onClose={() => setMenu(null)}>
