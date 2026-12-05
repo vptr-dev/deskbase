@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.13.0 — 2026-12-05
+
 - Link panels between pages, dashboards, and the Windows desktop. Share content and keep each placement's own size, layout, and appearance.
 - Add shortcuts from one panel to another. Preview panels before adding them and reconnect a placement when its source is unavailable.
 - Search and filter lists, choose which fields appear on entries, and leave categories blank.
