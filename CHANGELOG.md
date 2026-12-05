@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Explain where the app code and Windows installer artwork live. Give release files individual commit titles and link the release notes to the changelog.
+
 ## 1.12.0 — 2026-12-04
 
 - Drag a panel's border to resize it. Move and resize dashboard panels with the keyboard, and keep empty panels at the size you choose.
