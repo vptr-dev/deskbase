@@ -1,4 +1,4 @@
-// Browser-only preview of the UI (data is kept in localStorage). Used for quick UI checks.
+// Run npm run dev:web to preview the interface at http://localhost:5199 using browser storage.
 import { resolve } from 'path'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
