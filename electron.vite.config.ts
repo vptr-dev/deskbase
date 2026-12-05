@@ -2,6 +2,7 @@ import { resolve } from 'path'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 
+// Build the Electron main process, preload bridge and React interface as separate entry points.
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
