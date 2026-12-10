@@ -22,8 +22,7 @@ const QUICK_ACTIONS = [
   { id:'@desktop', label:'Desktop', icon:'monitor', run:()=>openView('@desktop') },
   { id:'@assistant', label:'Assistant', icon:'sparkle', run:()=>openView('@assistant') },
   { id:'@connections', label:'Connections', icon:'plug', run:()=>openView('@connections') },
-  { id:'values', label:'Values', icon:'gem', run:()=>setOverlay('values') },
-  { id:'quickAdd', label:'Quick add', icon:'plus', run:()=>setOverlay('quickAdd') }
+  { id:'values', label:'Values', icon:'gem', run:()=>setOverlay('values') }
 ]
 
 function SidebarActionSettings({ order, hidden, presentation, close }: {
@@ -280,7 +279,7 @@ function UpdatePill(): JSX.Element | null {
   return null
 }
 
-export function Sidebar(): JSX.Element {
+export function Sidebar({ pageSettings }: { pageSettings?: React.ReactNode }): JSX.Element {
   const rootIds = useData((d) => d.rootOrder.filter((id) => d.pages[id] && !d.pages[id].deletedAt && !d.pages[id].inlineTool && !d.pages[id].view?.desktopPanelSources).join(','))
   const favIds = useData((d) => Object.values(d.pages).filter((p) => p.favorite && !p.deletedAt && !p.inlineTool && !p.view?.desktopPanelSources).map((p) => p.id).join(','))
   const width = useData((d) => d.settings.sidebarWidth)
@@ -300,6 +299,7 @@ export function Sidebar(): JSX.Element {
   const quickPresentation = quick?.presentation === 'labels' ? 'labels' : 'icons'
   const fq = (filter ?? '').trim().toLowerCase()
   const data = useData((d) => d)
+  const keybind = binding(data.settings, 'keybinds')
   const sections = data.settings.sidebarSections ?? []
   const sectionById = new Map(sections.map(section => [section.id, section]))
   const groups = new Map<string | null, string[]>()
@@ -316,10 +316,11 @@ export function Sidebar(): JSX.Element {
   const rootHidden = data.settings.sidebarPages?.hidden
   const sectionNameTaken = !!sectionEditor && sidebarHeadingTaken(data.settings, sectionEditor.title, sectionEditor.id)
   const sharedActions = (id: string | null): MenuItem[] => [
-    { label: 'Add from page picker', icon: 'layout', onClick: () => setOverlay('newPage', { parentId: null, sectionId: id }) },
+    { label: 'New from template or tool', icon: 'layout', onClick: () => setOverlay('newPage', { parentId: null, sectionId: id }) },
     { label: 'New folder', icon: 'folder', onClick: () => setOverlay('newPage', { parentId: null, sectionId: id, folder: true }) },
-    { label: filter === null ? 'Filter pages' : 'Close page filter', icon: 'filter', onClick: () => setFilter(filter === null ? '' : null) },
     { label: 'Add section', icon: 'plus', onClick: () => setSectionEditor({ title: '' }) },
+    { divider: true, label: '' },
+    { label: filter === null ? 'Filter pages' : 'Close page filter', icon: 'filter', onClick: () => setFilter(filter === null ? '' : null) },
     ...(rootHidden ? [{ label: 'Show Pages heading', icon: 'eye', onClick: () => act(({ settings }) => { delete settings.sidebarPages }) }] : [])
   ]
   const saveSection = (): void => {
@@ -466,6 +467,9 @@ export function Sidebar(): JSX.Element {
         </div>
       </nav>
 
+      <div className="sidebar-page-tools">
+        <Button small kind="ghost" icon="plus" onClick={()=>createSidebarPage(null)}>New page</Button>
+      </div>
       <div className="sidebar-scroll" role="tree" tabIndex={0} aria-label="Pages" onKeyDown={e => {
         if (e.target !== e.currentTarget || !(e.key === 'ContextMenu' || e.shiftKey && e.key === 'F10')) return
         e.preventDefault()
@@ -520,9 +524,10 @@ export function Sidebar(): JSX.Element {
       </div>
 
       <div className="sidebar-bottom">
+        {pageSettings && <div className="sidebar-page-settings">{pageSettings}</div>}
         <UpdatePill />
         <div className="sidebar-footer-icons">
-          <button className={'icon-btn' + (current === '@keybinds' ? ' active' : '')} title={'Keybinds (' + binding(data.settings,'keybinds') + ')'} aria-label="Keybinds"
+          <button className={'icon-btn' + (current === '@keybinds' ? ' active' : '')} title={keybind ? 'Keybinds (' + keybind + ')' : 'Keybinds'} aria-label="Keybinds"
             aria-current={current === '@keybinds' ? 'page' : undefined} onClick={() => openView('@keybinds')}><Icon name="keyboard" size={15} /></button>
           <button className={'icon-btn' + (current === '@trash' ? ' active' : '')} title="Trash" aria-label="Trash" aria-current={current === '@trash' ? 'page' : undefined} onClick={() => openView('@trash')}><Icon name="trash" size={15} /></button>
           <button className={'icon-btn' + (current === '@appearance' ? ' active' : '')} title="Appearance" aria-label="Appearance" onClick={() => openView('@appearance')}><Icon name="palette" size={15} /></button>

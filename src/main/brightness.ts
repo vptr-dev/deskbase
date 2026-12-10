@@ -1,12 +1,14 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { brightnessRequest, type BrightnessReading, type MonitorBrightness } from '../shared/brightness'
+import { brightnessMethod, brightnessRequest, type BrightnessReading, type HardwareBrightnessMethod, type MonitorBrightness } from '../shared/brightness'
 import { brightnessScript } from './brightness-script'
+import { clearSoftwareBrightness, readSoftwareBrightness, setSoftwareBrightness } from './software-brightness'
 
 let worker: ChildProcessWithoutNullStreams | undefined
 let idle: ReturnType<typeof setTimeout> | undefined
 let serial: Promise<unknown> = Promise.resolve()
-let cache: { monitors: MonitorBrightness[]; time: number } | undefined
+const cache = new Map<HardwareBrightnessMethod,{ monitors: MonitorBrightness[]; time: number }>()
+let softwareSerial: Promise<unknown> = Promise.resolve()
 
 export function stopBrightness(): void {
   clearTimeout(idle)
@@ -14,7 +16,7 @@ export function stopBrightness(): void {
   worker = undefined
 }
 
-function run(ids: string[] = [], percent = -1): Promise<BrightnessReading> {
+function run(method: HardwareBrightnessMethod, ids: string[] = [], percent = -1): Promise<BrightnessReading> {
   if (process.platform !== 'win32') return Promise.resolve({ monitors: [], error: 'Brightness control requires Windows.' })
   clearTimeout(idle)
   if (!worker) {
@@ -54,7 +56,7 @@ function run(ids: string[] = [], percent = -1): Promise<BrightnessReading> {
       } catch { /* invalid response */ }
       failure()
     })
-    proc.stdin.write(JSON.stringify({ ids, percent }) + '\n', error => { if (error) failure() })
+    proc.stdin.write(JSON.stringify({ ids, percent, method }) + '\n', error => { if (error) failure() })
   })
 }
 
@@ -66,29 +68,47 @@ function queued(task: () => Promise<BrightnessReading>): Promise<BrightnessReadi
   return next
 }
 
-export function readBrightness(force = false): Promise<BrightnessReading> {
+export function readBrightness(force = false, value?: unknown): Promise<BrightnessReading> {
+  const method = brightnessMethod(value)
+  if (method==='software') return Promise.resolve(readSoftwareBrightness())
   return queued(async () => {
-    if (cache && !force && Date.now() - cache.time < 4000) return { monitors: cache.monitors }
-    const reading = await run()
-    if (!reading.error) cache = { monitors: reading.monitors, time: Date.now() }
+    const entry = cache.get(method)
+    if (entry && !force && Date.now() - entry.time < 4000) return { monitors: entry.monitors }
+    const reading = await run(method)
+    if (!reading.error) cache.set(method,{ monitors:reading.monitors,time:Date.now() })
     return reading
   })
 }
 
-export function setBrightness(ids: unknown, percent: unknown): Promise<BrightnessReading> {
+export function setBrightness(ids: unknown, percent: unknown, value?: unknown): Promise<BrightnessReading> {
   const request = brightnessRequest(ids, percent)
   if (!request) return Promise.resolve({ monitors: [], error: 'Choose a monitor and a valid brightness level.' })
+  const method = brightnessMethod(value)
+  if (method==='software') return queueSoftware(()=>setSoftwareBrightness(request.ids,request.percent))
   return queued(async () => {
-    const reading = await run(request.ids, request.percent)
+    const reading = await run(method,request.ids,request.percent)
     const resulting = reading.monitors.filter(monitor => monitor.percent !== null)
-    if (cache) {
-      const updated = new Map(resulting.map(monitor => [monitor.id, monitor]))
-      cache = { time: cache.time, monitors: cache.monitors.map(monitor => updated.get(monitor.id) ?? monitor) }
+    const previous = cache.get(method)
+    if (resulting.length) {
+      // Hardware methods can address the same monitor. Refresh other methods on next read.
+      cache.clear()
+      if (previous) {
+        const updated = new Map(resulting.map(monitor => [monitor.id, monitor]))
+        cache.set(method,{ time:previous.time,monitors:previous.monitors.map(monitor=>updated.get(monitor.id) ?? monitor) })
+      }
     }
     if (reading.error) return reading
     return {
       monitors: resulting,
-      error: resulting.length < request.ids.length ? 'Some selected displays could not be adjusted. Check their connection and DDC/CI setting.' : undefined
+      error: resulting.length < request.ids.length ? (method==='windows' ? 'Windows brightness could not adjust every selected display.' : 'Could not adjust every selected display. Check the connection and the monitor’s DDC/CI setting.') : undefined
     }
   })
 }
+
+function queueSoftware(task: () => BrightnessReading | Promise<BrightnessReading>): Promise<BrightnessReading> {
+  const next = softwareSerial.then(task,task)
+  softwareSerial = next
+  return next
+}
+
+export const resetSoftwareBrightness = (): Promise<BrightnessReading> => queueSoftware(clearSoftwareBrightness)

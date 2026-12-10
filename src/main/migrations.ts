@@ -11,7 +11,7 @@ import { emojiToIcon, isEmoji } from '../shared/emoji-icons'
 import { migratePagePanels } from '../shared/page-panel-sources'
 import type { AppData } from '../renderer/src/types'
 
-export const CURRENT_SCHEMA = 61
+export const CURRENT_SCHEMA = 65
 
 type Raw = Record<string, any>
 
@@ -399,6 +399,18 @@ migrations[59] = d => {
 
 // New panel layout and desktop-view preferences are optional for existing panels.
 migrations[60] = d => d
+
+// Corner shape and efficient rendering are optional. Existing styles keep their defaults.
+migrations[61] = d => d
+
+// Named list views are optional. Normalization keeps previous lists on their existing view.
+migrations[62] = d => d
+
+// Brightness panels keep Automatic unless a method was explicitly selected.
+migrations[63] = d => d
+
+// Titled sections are a new block type. Existing blocks keep their structure.
+migrations[64] = d => d
 
 export function migrate(input: Raw): { data: Raw; from: number; changed: boolean } {
   let data: Raw = input && typeof input === 'object' ? input : {}

@@ -85,7 +85,7 @@ export function PlaceSearch({ onPick, compact }: { onPick?: (p: Place) => void; 
     <div className={`pk-place ${compact ? 'compact' : ''}`}>
       <div className="pk-place-row">
         <Icon name="place" size={14} />
-        <input className="pk-place-input" placeholder="Town or city" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') search() }} />
+        <input className="pk-place-input" aria-label="Town or city" placeholder="Town or city" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') search() }} />
         <button className="pk-place-go" onClick={search} disabled={busy}>{busy ? '…' : 'Find'}</button>
       </div>
       {found.length > 0 && (

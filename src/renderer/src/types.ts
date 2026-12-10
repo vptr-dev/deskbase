@@ -50,6 +50,7 @@ export type BlockType =
   | 'equation'
   | 'button'
   | 'columns'
+  | 'section'
   | 'link'
   | 'synced'
   | 'tabs'
@@ -106,7 +107,7 @@ export interface Block {
   url?: string
   /** what a bookmark found at its address */
   meta?: { title?: string; desc?: string; site?: string; icon?: string }
-  /** columns and tabs: each column (or tab) holds its own blocks */
+  /** Columns and tabs hold one block list per group. A section holds one block list. */
   cols?: Block[][]
   /** tabs: the name of each tab */
   labels?: string[]
@@ -411,6 +412,7 @@ export type DeskMaterial = 'auto' | 'glass' | 'blur' | 'acrylic' | 'tint' | 'cle
 /** The look of every window, card and panel: clear glass, blurred glass, heavily frosted glass or solid. */
 export type Surface = 'clear' | 'glass' | 'solid'
 export interface WidgetStyle {
+  cornerShape?: 'round' | 'squircle'
   material: DeskMaterial
   /** card color; '' follows the theme */
   tint: string
@@ -807,6 +809,7 @@ export interface Settings {
   showCompleted: boolean
   confirmDelete: boolean
   reduceMotion: boolean
+  efficientPanels?: boolean
   spellcheck: boolean
   glassStrength: number
   /** backdrop behind the glass: 'mica' shows the desktop tint, others are gradients from styles.css */

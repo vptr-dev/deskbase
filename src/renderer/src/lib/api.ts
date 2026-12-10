@@ -8,7 +8,7 @@ import { download } from './util'
 import { migrate } from '../../../main/migrations'
 import { type AiConfig, type AiProvider, type ChatMessage, type ChatOptions, PROVIDERS, listOpenAiModels, providerInfo, streamOllama, streamOpenAi } from '../../../shared/ai-core'
 import type { ImportResult, NotionPageInfo } from '../../../shared/import-types'
-import type { BrightnessReading } from '../../../shared/brightness'
+import type { BrightnessMethod, BrightnessReading } from '../../../shared/brightness'
 import type { AudioDirection, AudioLevel, SystemSetting, WifiState } from '../../../shared/system-controls'
 import type { DesktopGrid, PanelDragMode } from '../../../shared/desktop-grid'
 import type { PhotoFile, PhotoFolder, ScreenTimeReading } from '../../../shared/desktop-media'
@@ -58,8 +58,9 @@ export interface Bridge {
   openExternal(url: string): Promise<void>
   displays(): Promise<DisplayInfo[]>
   brightness: {
-    read(force?: boolean): Promise<BrightnessReading>
-    set(ids: string[], percent: number): Promise<BrightnessReading>
+    read(force?: boolean, method?: BrightnessMethod): Promise<BrightnessReading>
+    set(ids: string[], percent: number, method?: BrightnessMethod): Promise<BrightnessReading>
+    resetSoftware(): Promise<BrightnessReading>
   }
   systemControls: {
     open(id:SystemSetting): Promise<boolean>
@@ -357,7 +358,8 @@ const browserBridge: Bridge = {
   systemControls: { open: async () => false, audio: async () => null, wifi: async () => null },
   brightness: {
     read: async () => ({ monitors: [], error: 'Brightness control requires the Windows app.' }),
-    set: async () => ({ monitors: [], error: 'Brightness control requires the Windows app.' })
+    set: async () => ({ monitors: [], error: 'Brightness control requires the Windows app.' }),
+    resetSoftware: async () => ({ monitors: [], error: 'Software dimming requires the Windows app.' })
   },
   launcherFiles: {pick:async()=>null,list:async()=>[]},
   photoFolders: { pick: async () => null, list: async () => [], read: async () => null },

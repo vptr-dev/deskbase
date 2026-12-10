@@ -5,14 +5,14 @@ import { pageCatalog, pageGroups } from '../lib/pageCatalog'
 import { sourceNameTaken } from '../lib/pageNames'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { newTab, reopenTab } from '../lib/tabs'
-import { updatePage, createConnectionPage, createFolder, createCreativePage, createToolDocument, createPage, getData, openPage, openSettings, openView, setOverlay, setSettings, setAppearance, toast, useApp, useData, undo, redo } from '../store'
+import { updatePage, createConnectionPage, createFolder, createCreativePage, createToolDocument, createPage, createSidebarPage, getData, openPage, openSettings, openView, setOverlay, setSettings, setAppearance, toast, useApp, useData, undo, redo } from '../store'
 import { databaseStarters, PAGE_TYPES, typeInfo } from '../lib/defaults'
 import { CONN_INFO, useFeeds } from '../lib/connections'
 import { api, isDesktop } from '../lib/api'
 import { exportAll } from '../lib/exporters'
 import { createFromPageLayout, type TemplateMode } from '../lib/layoutTemplates'
 import { uid } from '../lib/util'
-import { Button, Empty, Modal, SourceSelect } from './ui'
+import { Button, Empty, Modal, Segmented, SourceSelect } from './ui'
 import { CatalogBrowser, connectionCatalog, pageCatalogEntry } from './CatalogBrowser'
 import { Glyph, Icon } from './Icon'
 import { toggleAssistant } from './Assistant'
@@ -223,7 +223,7 @@ export function CommandPalette(): JSX.Element {
           const id=createPage('doc',null,url.hostname);updatePage(id,p=>{p.blocks=[{id:uid(),type:'bookmark',text:url.hostname,url:url.href},{id:uid(),type:'p',text:''}]})
         }catch{toast('Copy a web address first and allow clipboard access',{kind:'error'})}
       }},
-      { id: 'c-new', icon: 'plus', title: 'New page', sub: binding(data.settings, 'newPage'), run: () => setOverlay('newPage', { parentId: null }) },
+      { id: 'c-new', icon: 'plus', title: 'New page', sub: binding(data.settings, 'newPage'), run: () => createSidebarPage(null) },
       { id: 'c-tab', icon: 'app-window', title: 'New tab', sub: binding(data.settings, 'newTab'), run: () => newTab() },
       { id: 'c-reopen', icon: 'rotate-ccw', title: 'Reopen closed tab', sub: binding(data.settings, 'reopen'), run: () => reopenTab() },
       { id: 'c-desktop', icon: 'monitor', title: 'Desktop', sub: 'Panels and workspaces', run: () => openView('@desktop') },
@@ -320,6 +320,8 @@ const shortcutGroups: Record<string, [string, string][]> = {
 export function KeybindsPage(): JSX.Element {
   const [query,setQuery]=useState('')
   const [recording, setRecording] = useState<AppCommand | null>(null)
+  const [sequence, setSequence] = useState(false)
+  const [firstStep, setFirstStep] = useState('')
   const [status,setStatus]=useState('')
   const settings=useData(d=>d.settings)
   const quick=settings.quickAddKey || 'CommandOrControl+Shift+Space'
@@ -335,6 +337,7 @@ export function KeybindsPage(): JSX.Element {
     if (error) { setStatus(error); return }
     setSettings(s => { (s.shortcuts ??= {})[id] = key })
     setRecording(null)
+    setFirstStep('')
     setStatus('')
   }
   return (
@@ -342,21 +345,32 @@ export function KeybindsPage(): JSX.Element {
       <h1>Keybinds</h1>
       <div className="shortcuts doc-tool-dialog">
         <input className="input" type="search" value={query} onChange={e=>setQuery(e.target.value)} aria-label="Find shortcut" placeholder="Find shortcut"/>
+        <Segmented small value={sequence ? 'sequence' : 'chord'} options={[{value:'chord',label:'Single shortcut'},{value:'sequence',label:'Two-step shortcut'}]}
+          onChange={value=>{setSequence(value==='sequence');setRecording(null);setFirstStep('');setStatus('')}} />
         {groups.map(({ name, keys }) => {
           const matches = keys.filter(({key, label}) => (key + ' ' + label + ' ' + name).toLowerCase().includes(query.trim().toLowerCase()))
           return matches.length > 0 && <section className="keybinds-group" key={name}>
             <h2>{name}</h2>
             {matches.map(({key, label, id}) => <div key={label} className="shortcut"><span>{label}</span>
-              {id ? <button type="button" className="btn btn-sm shortcut-record" aria-label={'Change ' + label + ' shortcut'}
-                aria-pressed={recording === id} onClick={() => {setRecording(id); setStatus('')}}
-                onBlur={() => { if (recording === id) setRecording(null) }}
+              {id ? <div className="row gap-xs"><button type="button" className="btn btn-sm shortcut-record" aria-label={'Change ' + label + ' shortcut'}
+                aria-pressed={recording === id} onClick={() => {setRecording(id); setFirstStep(''); setStatus('')}}
+                onBlur={() => { if (recording === id) {setRecording(null);setFirstStep('')} }}
                 onKeyDown={e => {
                   if (recording !== id) return
                   if (e.key === 'Tab' && !e.ctrlKey) { setRecording(null); return }
                   e.preventDefault(); e.stopPropagation()
                   if (e.key === 'Escape') { setRecording(null); setStatus(''); return }
-                  if (!['Control','Alt','Shift','Meta'].includes(e.key)) assign(id, chord(e))
-                }}>{recording === id ? 'Press shortcut…' : key}</button> : <kbd>{key}</kbd>}
+                  if (e.repeat || ['Control','Alt','Shift','Meta'].includes(e.key)) return
+                  const captured=chord(e)
+                  if (sequence && !firstStep) {
+                    const error=bindingConflict(settings,id,captured,true)
+                    if (error) {setStatus(error);return}
+                    setFirstStep(captured)
+                    setStatus('')
+                  } else assign(id, sequence ? firstStep+', '+captured : captured)
+                }}>{recording === id ? firstStep ? firstStep+' → …' : 'Press shortcut…' : key || 'Unassigned'}</button>
+                {!!key && <Button small kind="ghost" icon="x" title={'Clear '+label+' shortcut'} onClick={()=>assign(id,'')}/>}
+              </div> : <kbd>{key}</kbd>}
             </div>)}
           </section>
         })}

@@ -8,9 +8,9 @@ export const appCommands = {
   settings: ['Settings', 'Ctrl ,', 'Workspace'],
   assistant: ['Assistant', 'Ctrl J', 'Workspace'],
   keybinds: ['Keybinds', 'Ctrl /', 'Workspace'],
-  appearance: ['Open Appearance', 'Ctrl Shift A', 'Workspace'],
-  theme: ['Toggle dark mode', 'Ctrl Shift L', 'Workspace'],
-  values: ['Values and rules', 'Ctrl Shift G', 'Workspace'],
+  appearance: ['Open Appearance', '', 'Workspace'],
+  theme: ['Toggle dark mode', '', 'Workspace'],
+  values: ['Values and rules', '', 'Workspace'],
   newTab: ['New tab', 'Ctrl T', 'Tabs and splits'],
   closeTab: ['Close tab', 'Ctrl W', 'Tabs and splits'],
   reopen: ['Reopen closed tab', 'Ctrl Shift T', 'Tabs and splits'],
@@ -29,15 +29,25 @@ export function binding(settings: Settings, id: AppCommand): string {
 }
 
 export function chord(e: Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'key'>): string {
+  const key = e.key === ' ' ? 'Space' : e.key.length === 1 ? e.key.toUpperCase() : e.key
   return [e.ctrlKey || e.metaKey ? 'Ctrl' : '', e.altKey ? 'Alt' : '', e.shiftKey ? 'Shift' : '',
-    e.key.length === 1 ? e.key.toUpperCase() : e.key].filter(Boolean).join(' ')
+    key].filter(Boolean).join(' ')
 }
 
-export function bindingConflict(settings: Settings, id: AppCommand, key: string): string | undefined {
-  const owner = commandIds.find(other => other !== id && binding(settings, other) === key)
+export function bindingConflict(settings: Settings, id: AppCommand, key: string, recordingPrefix = false): string | undefined {
+  if (!key) return
+  const owner = commandIds.find(other => {
+    const current = binding(settings, other)
+    return other !== id && current && (current === key || !recordingPrefix && (current.startsWith(key + ', ') || key.startsWith(current + ', ')))
+  })
   if (owner) return 'Already assigned to ' + appCommands[owner][0] + '.'
-  if (key === binding(settings, id) || key === appCommands[id][1]) return
-  if (/^(Ctrl (Alt )?[1-9]|Ctrl (Shift )?[ZYCXVADFR]|Ctrl (Enter|0|PageDown|PageUp)|Ctrl Alt [PR]|Alt Shift R)$/.test(key) ||
-      key === (settings.quickAddKey || 'CommandOrControl+Shift+Space').replace('CommandOrControl','Ctrl').replaceAll('+',' ')) return 'This shortcut is already in use.'
-  if (!/^(Ctrl (Alt )?(Shift )?|Alt (Shift )?)[A-Z0-9,./;\\[\]'-]$/.test(key) && !/^F([34789])$/.test(key)) return 'Use Ctrl or Alt with a letter, or a free function key.'
+  if (!recordingPrefix && (key === binding(settings, id) || key === appCommands[id][1])) return
+  const pieces = key.split(', ')
+  const [first, second] = pieces
+  const reserved = /^(Ctrl (Alt )?[1-9]|Ctrl (Shift )?[ZYCXVADFR]|Ctrl (Enter|0|PageDown|PageUp)|Ctrl Alt [PR]|Alt Shift R)$/
+  const quickAdd = (settings.quickAddKey || 'CommandOrControl+Shift+Space').replace('CommandOrControl', 'Ctrl').replaceAll('+', ' ')
+  if (reserved.test(first) || first === quickAdd) return recordingPrefix || second ? 'The first shortcut is already in use.' : 'This shortcut is already in use.'
+  const modified = /^(Ctrl (Alt )?(Shift )?|Alt (Shift )?)([A-Z0-9,./;\\[\]'-]|Arrow(Left|Right|Up|Down)|Space|Home|End|Page(Up|Down)|F\d{1,2})$/
+  if (pieces.length > 2 || !(modified.test(first) || /^F[34789]$/.test(first))) return 'Start with Ctrl or Alt plus a key, or a free function key.'
+  if (second && !(modified.test(second) || /^[A-Z0-9]$/.test(second) || /^F[34789]$/.test(second))) return 'Use a letter, number or shortcut as the second key.'
 }

@@ -17,9 +17,9 @@ import { linkInfo } from './linkinfo'
 import { registerAi } from './ai'
 import { importNotionExport, importNotionPages, listNotionPages, notionDbPath } from './notion'
 import { findPlace, netStats, sysStats, weather } from './sysinfo'
-import { readBrightness, setBrightness, stopBrightness } from './brightness'
+import { readBrightness, resetSoftwareBrightness, setBrightness, stopBrightness } from './brightness'
 import { openSystemSetting, readOrSetAudio, readWifi } from './system-controls'
-import { backdrop } from './wallpaper'
+import { backdrop, stopBackdrop } from './wallpaper'
 import { listVersions, saveVersion } from './history'
 import { attachDesktopHost, closeAllWidgets, deskBounds, deskClose, deskDrag, deskDragEnd, deskEdit, deskFocus, deskGrid, deskMenu, deskPrepare, deskReassign, deskShow, deskUpdate, listDisplays, type DeskSpec } from './desktop'
 import type { DesktopGrid, PanelDragMode } from '../shared/desktop-grid'
@@ -27,6 +27,7 @@ import type { DesktopGrid, PanelDragMode } from '../shared/desktop-grid'
 type Material = 'mica' | 'acrylic' | 'none'
 
 const isWin = process.platform === 'win32'
+const testBuild = app.isPackaged && app.getName() === 'Deskbase Test'
 const winBuild = isWin ? Number(os.release().split('.')[2] ?? 0) : 0
 const micaSupported = isWin && winBuild >= 22621
 
@@ -53,6 +54,7 @@ const startHidden = process.argv.includes('--hidden')
 // Versions before 0.6 used the folder "Planner"; it is moved over once, before anything reads it.
 function useDataFolder(): void {
   const appData = app.getPath('appData')
+  if (testBuild) { app.setPath('userData',path.join(appData,'Deskbase-test')); return }
   const target = path.join(appData, app.isPackaged ? 'Deskbase' : 'Deskbase-dev')
   const legacy = path.join(appData, app.isPackaged ? 'Planner' : 'Planner-dev')
   if (!fs.existsSync(target) && fs.existsSync(path.join(legacy, 'data'))) {
@@ -70,7 +72,7 @@ useDataFolder()
 
 /** After the exe was renamed, re-point an existing "start with Windows" entry at it. */
 function refreshLoginItem(): void {
-  if (!app.isPackaged || !isWin) return
+  if (!app.isPackaged || !isWin || testBuild) return
   try {
     const s = app.getLoginItemSettings({ args: ['--hidden'] })
     const stale = (s.launchItems ?? []).some((i) => /planner\.exe/i.test(i.path))
@@ -109,7 +111,7 @@ const DEFAULT_PREFS: ShellPrefs = { material: 'mica', theme: 'system', closeToTr
 
 /** Panels belong on the desktop from sign-in: start with Windows (in the tray) unless turned off once. */
 function defaultAutostart(): void {
-  if (!app.isPackaged || !isWin || readPrefs().autostartSet) return
+  if (!app.isPackaged || !isWin || testBuild || readPrefs().autostartSet) return
   try { app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] }) } catch { /* not supported */ }
   writePrefs({ autostartSet: true })
 }
@@ -197,7 +199,7 @@ function createWindow(): void {
       mainWindow?.hide()
     }
   })
-  mainWindow.on('closed', () => { mainWindow = null; closeAllWidgets() })
+  mainWindow.on('closed', () => { mainWindow = null; closeAllWidgets(); void resetSoftwareBrightness() })
 
   // Links open in the default browser; window.open('', 'pw-…') creates desktop widget windows.
   attachDesktopHost(mainWindow, (url) => shell.openExternal(url))
@@ -213,9 +215,13 @@ function createWindow(): void {
   mainWindow.on('unmaximize', sendMax)
 
   loadRenderer(mainWindow)
+  if (testBuild) {
+    mainWindow.setTitle('Deskbase Test')
+    mainWindow.on('page-title-updated',event=>event.preventDefault())
+  }
 
-  initUpdater(mainWindow)
-  if (app.isPackaged) setTimeout(() => checkForUpdates(), 4000)
+  initUpdater(mainWindow,testBuild)
+  if (app.isPackaged && !testBuild) setTimeout(() => checkForUpdates(), 4000)
 }
 // ---------- tray & quick add ----------
 /** Brings the app window in front of other windows (Windows refuses focus() from the tray otherwise). */
@@ -251,7 +257,7 @@ async function applyTray(): Promise<void> {
   const want = keepRunning()
   if (want && !tray) {
     tray = new Tray(await trayIcon())
-    tray.setToolTip('Deskbase')
+    tray.setToolTip(testBuild ? 'Deskbase Test' : 'Deskbase')
     tray.on('click', showWindow)
     tray.on('double-click',()=>mainWindow?.webContents.send('desk:command','','next-space'))
   } else if (!want && tray) {
@@ -267,6 +273,7 @@ async function applyTray(): Promise<void> {
       ...(deskSpaces.length ? [{ type: 'separator' as const }] : []),
       { label: 'Show panels on the desktop', type: 'checkbox' as const, checked: p.desktop, click: () => mainWindow?.webContents.send('desk:command', '', 'toggle') },
       { label: 'Switch desktop Edit / View', enabled: p.desktop, click: () => mainWindow?.webContents.send('desk:command', '', 'arrange') },
+      ...(process.platform==='win32' ? [{ label:'Clear software dimming', click:()=>{void resetSoftwareBrightness()} }] : []),
       { label: 'Delete current desktop workspace…', enabled: deskSpaces.length > 0, click: () => {
         showWindow()
         mainWindow?.webContents.send('desk:command', '', 'delete-space')
@@ -277,7 +284,7 @@ async function applyTray(): Promise<void> {
   }
   if(registeredQuickKey)globalShortcut.unregister(registeredQuickKey)
   registeredQuickKey=p.quickAddKey||QUICK_ADD_KEY
-  if (p.quickAddHotkey) {
+  if (p.quickAddHotkey && !testBuild) {
     try { globalShortcut.register(registeredQuickKey, openQuickAdd) } catch { /* taken by another app */ }
   }
 }
@@ -364,13 +371,14 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('app:loginItem', (_e, on?: boolean) => {
-    if (typeof on === 'boolean' && app.isPackaged) { app.setLoginItemSettings({ openAtLogin: on, args: ['--hidden'] }); writePrefs({ autostartSet: true }) }
+    if (typeof on === 'boolean' && app.isPackaged && !testBuild) { app.setLoginItemSettings({ openAtLogin: on, args: ['--hidden'] }); writePrefs({ autostartSet: true }) }
     return app.getLoginItemSettings({ args: ['--hidden'] }).openAtLogin
   })
   ipcMain.handle('sys:stats', (_e, drive?: string) => sysStats(drive))
   ipcMain.handle('sys:net', () => netStats())
-  ipcMain.handle('brightness:read', (_event, force: unknown) => readBrightness(force === true))
-  ipcMain.handle('brightness:set', (_event, ids: unknown, percent: unknown) => setBrightness(ids, percent))
+  ipcMain.handle('brightness:read', (_event, force: unknown, method: unknown) => readBrightness(force === true,method))
+  ipcMain.handle('brightness:set', (_event, ids: unknown, percent: unknown, method: unknown) => setBrightness(ids,percent,method))
+  ipcMain.handle('brightness:reset-software', () => resetSoftwareBrightness())
   ipcMain.handle('system:settings', (_event, id: unknown) => openSystemSetting(id))
   ipcMain.handle('system:audio', (_event, direction: unknown, percent?: unknown, muted?: unknown) => readOrSetAudio(direction,percent,muted))
   ipcMain.handle('system:wifi', () => readWifi())
@@ -446,7 +454,7 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('updater:status', () => getStatus())
-  ipcMain.handle('updater:check', () => checkForUpdates())
+  ipcMain.handle('updater:check', () => { if (!testBuild) return checkForUpdates() })
   ipcMain.handle('updater:install', () => installUpdate())
 }
 
@@ -455,12 +463,22 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', () => showWindow())
-  app.on('before-quit', () => { quitting = true })
+  let waitingForBackdrop = false
+  app.on('before-quit', event=>{
+    quitting = true
+    if (waitingForBackdrop) { event.preventDefault(); return }
+    const drained = stopBackdrop()
+    if (drained) {
+      event.preventDefault()
+      waitingForBackdrop = true
+      void drained.then(()=>{waitingForBackdrop=false;app.quit()})
+    }
+  })
   app.on('will-quit', () => globalShortcut.unregisterAll())
   app.on('will-quit', stopBrightness)
   app.whenReady().then(() => {
     // Same id as the first releases, so the taskbar pin, notifications and the sign-in entry carry over.
-    if (isWin) app.setAppUserModelId('com.vptrdev.planner')
+    if (isWin) app.setAppUserModelId(testBuild ? 'com.vptrdev.deskbase.test' : 'com.vptrdev.planner')
     refreshLoginItem()
     defaultAutostart()
     registerIpc()

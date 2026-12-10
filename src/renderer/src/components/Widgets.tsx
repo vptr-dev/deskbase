@@ -696,6 +696,7 @@ const setBlock = (pageId: string, blockId: string, fn: (b: Block) => void): void
 
 /** Heading level of a block, toggle headings included (0 when it is not a heading). */
 export const headingLevel = (b: Block): number => {
+  if (b.type==='section') return 2
   const m = /^(?:toggle-)?h([123])$/.exec(b.type)
   return m ? Number(m[1]) : 0
 }
@@ -716,6 +717,8 @@ export function flatBlocks(blocks: Block[]): Block[] {
         out.push({ id: `${TAB_HEAD}${b.id}:${i}`, type: 'h2', text: b.labels?.[i] || `Tab ${i + 1}`, indent: b.indent })
         out.push(...flatBlocks(c))
       })
+    } else if (b.type==='section') {
+      out.push(b,...flatBlocks(b.cols?.[0] ?? []))
     } else out.push(b)
   }
   return out
@@ -730,19 +733,20 @@ export function sectionNames(blocks: Block[]): string[] {
 export function sectionBlocks(all: Block[], section?: string | null): Block[] {
   if (!section) return flatBlocks(all)
   const out: Block[] = []
-  // A tab with that name: exactly its blocks.
-  const tabs = (list: Block[]): void => {
+  // A named section or tab ends at its own boundary, even when followed by plain text.
+  const groups = (list: Block[]): void => {
     for (const b of list) {
-      if (b.type === 'tabs') (b.cols ?? []).forEach((c, i) => { if (plainText(b.labels?.[i] || `Tab ${i + 1}`).trim() === section) out.push(...flatBlocks(c)); else tabs(c) })
-      else if (b.type === 'columns') (b.cols ?? []).forEach(tabs)
+      if (b.type === 'tabs') (b.cols ?? []).forEach((c, i) => { if (plainText(b.labels?.[i] || `Tab ${i + 1}`).trim() === section) out.push(...flatBlocks(c)); else groups(c) })
+      else if (b.type==='section' && plainText(b.text).trim()===section) out.push(...flatBlocks(b.cols?.[0] ?? []))
+      else if (b.type==='columns' || b.type==='section') (b.cols ?? []).forEach(groups)
     }
   }
-  tabs(all)
+  groups(all)
   const blocks = flatBlocks(all)
   const lvl = headingLevel
   // Every heading or toggle with that name counts (Notion pages often repeat a heading).
   blocks.forEach((h, i) => {
-    if (h.id.startsWith(TAB_HEAD)) return
+    if (h.type==='section' || h.id.startsWith(TAB_HEAD)) return
     if (!((lvl(h) || h.type === 'toggle') && plainText(h.text).trim() === section)) return
     const ind = h.indent ?? 0
     for (let j = i + 1; j < blocks.length; j++) {
@@ -821,6 +825,7 @@ function MiniBlock({ b, pageId, n }: { b: Block; pageId: string; n: number }): J
     })}>{b.text || 'Button'}</button>
     case 'h1': return <div className="mb-h1" style={ind}><Marks text={b.text} /></div>
     case 'h2': return <div className="mb-h2" style={ind}><Marks text={b.text} /></div>
+    case 'section': return <div className="mb-h2" style={ind}>{b.text || 'Untitled section'}</div>
     case 'h3': return <div className="mb-h3" style={ind}><Marks text={b.text} /></div>
     case 'toggle-h1': case 'toggle-h2': case 'toggle-h3': return (
       <button className={`mb-toggle mb-${b.type.slice(-2)}`} style={ind} onClick={() => setBlock(pageId, b.id, (x) => { x.open = !x.open })}>

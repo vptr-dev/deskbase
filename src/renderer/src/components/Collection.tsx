@@ -9,7 +9,7 @@ import { makeChecklistTask, openChecklistTask } from '../lib/checklistTasks'
 import { api } from '../lib/api'
 import { today, uid } from '../lib/util'
 import { Button, Checkbox, Menu, MenuButton, Modal, Popover, PreferenceGroup, SourceSelect, type MenuItem } from './ui'
-import { fieldValue, listFieldKinds, listLines, listOptions, parseListValue, valueLabel, type ListCategory, type ListField, type ListOptions, type ListValue } from '../lib/listFields'
+import { emptyListFilters, fieldValue, listFieldKinds, listLines, listOptions, parseListValue, valueLabel, type ListCategory, type ListField, type ListFilters, type ListOptions, type ListValue } from '../lib/listFields'
 import { Marks } from './Blocks'
 import { WidgetItemMenu } from './widgetActionContext'
 
@@ -41,7 +41,12 @@ function CollectionSettings({page,close}:{page:Page;close:()=>void}) {
     const nextFields=fields.map(field=>({...field,name:field.name.trim()}))
     const changes=new Map([...originalCategories].map(([id,name])=>[name,nextCategories.find(category=>category.id===id)?.name ?? 'Unsorted']))
     updatePage(page.id,p=>{
-      const settings:ListOptions={categories:nextCategories,fields:nextFields,description,progress,layout,showCategory,showDescription,showStatus,statuses:listLines(statuses),groupBy:nextFields.some(field=>field.id===groupBy) || ['category','status','none'].includes(groupBy) ? groupBy : 'none'}
+      const current = listOptions(p)
+      const views = current.views.map(view=>({ ...view, filters:{ ...view.filters,
+        category:changes.get(view.filters.category) ?? view.filters.category,
+        ...(!nextFields.some(field=>field.id===view.filters.fieldId) ? {fieldId:'',fieldQuery:''} : {})
+      } }))
+      const settings:ListOptions={...current,categories:nextCategories,fields:nextFields,description,progress,layout,showCategory,showDescription,showStatus,views,statuses:listLines(statuses),groupBy:nextFields.some(field=>field.id===groupBy) || ['category','status','none'].includes(groupBy) ? groupBy : 'none'}
       p.view={...p.view,collection:settings}
       for (const row of [...p.entries ?? [],...p.removedEntries ?? []]) {
         if (row.category && changes.has(row.category)) row.category=changes.get(row.category)
@@ -251,7 +256,11 @@ function CollectionExport({page,close}:{page:Page;close:()=>void}) {
   </div></Modal>
 }
 
-export function Collection({page}:{page:Page}):JSX.Element{
+export function Collection({page}:{page:Page}):JSX.Element {
+  return <CollectionContent key={page.id} page={page}/>
+}
+
+function CollectionContent({page}:{page:Page}):JSX.Element{
   const viewing = useContext(LayoutViewContext) || !!page.locked
   const editable = !page.locked
   const panelMenu = useContext(WidgetItemMenu)
@@ -260,26 +269,32 @@ export function Collection({page}:{page:Page}):JSX.Element{
   const categories=[...new Set([...options.categories.map(item=>item.name),...rows.map(r=>r.category||'Unsorted')])]
   const statuses=[...new Set([...options.statuses,...rows.flatMap(row=>row.status?[row.status]:[])])]
   const categoryList=useId()
-  const [query,setQuery]=useState('')
-  const [sort,setSort]=useState('added')
-  const [title,setTitle]=useState(''),[category,setCategory]=useState(''),[filter,setFilter]=useState(''),[edit,setEdit]=useState('')
-  const [status,setStatus]=useState(''),[time,setTime]=useState('')
-  const [fieldId,setFieldId]=useState(''),[fieldQuery,setFieldQuery]=useState('')
+  const [viewId,setViewId]=useState<string | null>(null)
+  const [filterDraft,setFilterDraft]=useState<ListFilters | null>(null)
+  const [nameDraft,setNameDraft]=useState<{ id?:string; value:string } | null>(null)
+  const view = options.views.find(item=>item.id===(viewId ?? options.defaultViewId))
+  const savedFilters = view?.filters ?? emptyListFilters
+  const filters = filterDraft ?? savedFilters
+  const {query,sort,category:filter,status,minutes:time,fieldId,fieldQuery,series:group} = filters
+  const setFilters = (changes:Partial<ListFilters>):void => setFilterDraft(current=>({...(current ?? savedFilters),...changes}))
+  const [title,setTitle]=useState(''),[category,setCategory]=useState(''),[edit,setEdit]=useState('')
+  const [adding,setAdding]=useState(false)
   const [menu,setMenu]=useState<{x:number;y:number;items:MenuItem[]}|null>(null)
   const [selection,select]=useState<string[]>([]),[moveTo,setMoveTo]=useState('')
   const [selecting,setSelecting]=useState(false)
+  const [filtersOpen,setFiltersOpen]=useState(false)
   function changeSelection(next:string[]):void {
     select(next)
     selectRoutineItem(next.length===1?{pageId:page.id,kind:'list',id:next[0]}:null)
   }
   const [duplicate,confirm]=useState(false)
   const [modal,setModal]=useState<'fields'|'csv'|'export'|null>(null)
-  const [group,groupBySeries]=useState(false)
   const clear=()=>{setTitle('');setCategory('');setEdit('');confirm(false)}
   const editRow=(id:string,fields:Partial<ListEntry>)=>updatePage(page.id,p=>{const row=p.entries?.find(r=>r.id===id);if(row)Object.assign(row,fields)})
   const term=normalized(query)
   const groupField=options.fields.find(field=>field.id===options.groupBy)
   const filterField=options.fields.find(field=>field.id===fieldId)
+  const filterCount = Number(categories.includes(filter)) + Number(statuses.includes(status)) + Number(!!filterField && !!fieldQuery.trim()) + Number(!!time) + Number(group)
   const displayedFields=options.fields.filter(field=>field.visible!==false)
   const visible=rows.filter(r=>(!categories.includes(filter) || (r.category||'Unsorted')===filter) && (!statuses.includes(status) || r.status===status) &&
     (!time || (!!r.minutes && r.minutes<=Number(time))) &&
@@ -290,6 +305,57 @@ export function Collection({page}:{page:Page}):JSX.Element{
   const key=(row:ListEntry):string=>group?row.series || 'Standalone':options.groupBy==='none'?'':options.groupBy==='status'?row.status || 'No status':groupField?valueLabel(fieldValue(row,groupField)) || 'No value':row.category || 'Unsorted'
   const groups=new Map<string,ListEntry[]>()
   for(const row of visible){const name=key(row);const items=groups.get(name);if(items)items.push(row);else groups.set(name,[row])}
+  function chooseView(id:string):void {
+    setViewId(id)
+    setFilterDraft(null)
+    setNameDraft(null)
+    setFiltersOpen(false)
+  }
+  function changeViews(edit:(collection:ListOptions)=>void):void {
+    updatePage(page.id,p=>{
+      if (p.locked || p.deletedAt) return
+      const collection = listOptions(p)
+      edit(collection)
+      p.view={...p.view,collection}
+    })
+  }
+  const viewName = normalized(nameDraft?.value ?? '')
+  const nameTaken = viewName==='all entries' || options.views.some(item=>item.id!==nameDraft?.id && normalized(item.name)===viewName)
+  function saveViewName():void {
+    const name = nameDraft?.value.trim()
+    if (!editable || !name || nameTaken) return
+    const existingId = nameDraft?.id
+    const id = existingId ?? uid()
+    changeViews(collection=>{
+      const item = collection.views.find(view=>view.id===id)
+      if (item) item.name = name
+      else if (!existingId) collection.views.push({id,name,filters})
+    })
+    if (!existingId) chooseView(id)
+    else setNameDraft(null)
+  }
+  const viewActions:MenuItem[] = [
+    {label:'Save as new view',icon:'plus',onClick:()=>setNameDraft({value:''})},
+    ...(view ? [
+      {label:'Update view',icon:'save',disabled:!filterDraft,onClick:()=>{
+        changeViews(collection=>{ const item=collection.views.find(item=>item.id===view.id); if (item) item.filters=filters })
+        setFilterDraft(null)
+      }},
+      {label:'Rename view',icon:'edit',onClick:()=>setNameDraft({id:view.id,value:view.name})},
+      {label:options.defaultViewId===view.id?'Clear default view':'Set as default view',icon:'check',onClick:()=>{
+        changeViews(collection=>{collection.defaultViewId = collection.defaultViewId===view.id ? undefined : view.id})
+        setViewId(view.id)
+      }},
+      {label:'Remove view',icon:'trash',danger:true,onClick:()=>{
+        changeViews(collection=>{
+          collection.views=collection.views.filter(item=>item.id!==view.id)
+          if(collection.defaultViewId===view.id) delete collection.defaultViewId
+        })
+        chooseView('')
+        toast('View removed',{undo:true})
+      }}
+    ] : [])
+  ]
   function saveEntry():void {
     const name=title.trim()
     if(!name)return
@@ -306,7 +372,7 @@ export function Collection({page}:{page:Page}):JSX.Element{
       { label:'Import CSV',icon:'upload',onClick:()=>setModal('csv') }
     ] : []),
     { label:'Export',icon:'download',onClick:()=>setModal('export') },
-    ...(rows.some(row=>row.series)?[{label:'Group by series',checked:group,onClick:()=>groupBySeries(!group)}]:[])
+    ...(rows.some(row=>row.series)?[{label:'Group by series',checked:group,onClick:()=>setFilters({series:!group})}]:[])
   ]
   const showMenu=(event:React.MouseEvent|React.KeyboardEvent,items:MenuItem[]):void=>{
     if (panelMenu && 'clientX' in event) { panelMenu(event,'List',items); return }
@@ -327,31 +393,50 @@ export function Collection({page}:{page:Page}):JSX.Element{
       toast('Entry moved to Recently removed',{undo:true})
     }}
   ]
-  return <section className="list-tracker custom-list" data-list-layout={options.layout} aria-label="Custom list"
+  return <section className="list-tracker custom-list" data-list-layout={options.layout} data-list-panel={panelMenu ? true : undefined} aria-label="Custom list"
     onContextMenu={event=>{
       if ((event.target as Element).closest('input, select, textarea, [contenteditable="true"]')) return
       showMenu(event,listActions)
     }}>
     {options.description.trim() && <p className="list-description">{options.description}</p>}
-    {editable && <form className="tracker-add" onSubmit={e=>{e.preventDefault();saveEntry()}}>
-      <label>Item name<input className="input" aria-label="List item" required value={title} onChange={e=>{setTitle(e.target.value);confirm(false)}}/></label>
+    {(options.views.length>0 || filtersOpen && editable) && <div className="list-views">
+      {options.views.length>0 && <SourceSelect label="List view" value={view?.id ?? ''} onChange={chooseView}
+        options={[{value:'',label:'All entries'},...options.views.map(item=>({value:item.id,label:item.name,detail:item.id===options.defaultViewId?'Default':undefined}))]}/>}
+      {editable && (options.views.length>0 ? <MenuButton title="List view options" label={panelMenu ? <span className="list-action-label">View options</span> : 'View options'} items={viewActions} />
+        : <Button small icon="plus" onClick={()=>setNameDraft({value:''})}>Save as new view</Button>)}
+    </div>}
+    <div className="list-toolbar list-primary-toolbar" tabIndex={0} onKeyDown={event=>menuKey(event,listActions)}>
+      <input className="input list-search" type="search" placeholder="Search entries" aria-label="Search entries" value={query} onChange={event=>setFilters({query:event.target.value})}/>
+      <Button small icon="filter" title={filterCount ? `Filters (${filterCount})` : 'Filters'} expanded={filtersOpen} onClick={()=>setFiltersOpen(!filtersOpen)}><span className="list-action-label">Filters</span>{filterCount>0 && <span>{filterCount}</span>}</Button>
+      {editable && panelMenu && <Button small kind="ghost" icon="plus" title={adding ? 'Close add item' : 'Add item'} expanded={adding}
+        onClick={()=>{if(edit)clear();setAdding(!adding)}}><span className="list-action-label">{adding ? 'Close' : 'Add item'}</span></Button>}
+      {!viewing && <Button small kind="ghost" icon="settings" title="List settings" onClick={()=>setModal('fields')}><span className="list-action-label">List settings</span></Button>}
+    </div>
+    {nameDraft && editable && <form className="list-views list-view-name" onSubmit={event=>{event.preventDefault();saveViewName()}}>
+      <input autoFocus required className="input" aria-label="View name" placeholder="View name" value={nameDraft.value}
+        onChange={event=>setNameDraft({...nameDraft,value:event.target.value})} onKeyDown={event=>{if(event.key==='Escape')setNameDraft(null)}}/>
+      <Button small kind="primary" type="submit" disabled={!nameDraft.value.trim() || nameTaken}>Save view</Button>
+      <Button small kind="ghost" onClick={()=>setNameDraft(null)}>Cancel</Button>
+      {nameTaken && <span className="small danger" role="status">A view with this name already exists.</span>}
+    </form>}
+    {filtersOpen && <div className="list-toolbar list-filter-fields">
+      {categories.some(name=>name!=='Unsorted') && <SourceSelect label="Category" value={categories.includes(filter)?filter:''} onChange={category=>setFilters({category})} options={[{value:'',label:'All categories'},...categories.map(value=>({value,label:value==='Unsorted'?'No category':value}))]} />}
+      {!!statuses.length && <SourceSelect label="Status" value={statuses.includes(status)?status:''} onChange={status=>setFilters({status})} options={[{value:'',label:'All statuses'},...statuses.map(value=>({value,label:value}))]} />}
+      {!!rows.length && <SourceSelect label="Sort entries" value={sort} onChange={value=>setFilters({sort:value==='asc' || value==='desc' ? value : 'added'})} options={[{value:'added',label:'Added order'},{value:'asc',label:'Title A–Z'},{value:'desc',label:'Title Z–A'}]} />}
+      {!!options.fields.length && <SourceSelect label="Filter by field" value={filterField?.id ?? ''} onChange={fieldId=>setFilters({fieldId,fieldQuery:''})}
+        options={[{value:'',label:'Filter by field'},...options.fields.map(field=>({value:field.id,label:field.name}))]} />}
+      {filterField && <input className="input" type="search" aria-label={'Filter '+filterField.name} placeholder={'Filter '+filterField.name} value={fieldQuery} onChange={e=>setFilters({fieldQuery:e.target.value})} />}
+      {rows.some(row=>row.minutes) && <input className="input list-minutes" type="number" aria-label="Maximum minutes" min="1" placeholder="Max minutes" value={time} onChange={e=>setFilters({minutes:e.target.value})}/>}
+      {(query || filter || status || fieldId || time || group) && <Button small kind="ghost" onClick={()=>setFilterDraft({...emptyListFilters,sort})}>Clear filters</Button>}
+    </div>}
+    {editable && !edit && (!panelMenu || adding) && <form className="tracker-add" onSubmit={e=>{e.preventDefault();saveEntry()}}>
+      <label>New item<input autoFocus={!!panelMenu} className="input" aria-label="List item" placeholder="Item name" required value={title} onChange={e=>{setTitle(e.target.value);confirm(false)}}/></label>
       {(options.showCategory || options.categories.length>0 || !!category) && <label>Category <span className="muted">(optional)</span><input className="input" list={categoryList} value={category==='Unsorted'?'':category} onChange={e=>setCategory(e.target.value)}/></label>}
       <datalist id={categoryList}>{categories.map(c=><option key={c}>{c}</option>)}</datalist>
-      <button className="btn btn-sm">{duplicate?'Save anyway':edit?'Save':'Add'}</button>{edit&&<Button small onClick={clear}>Cancel</Button>}
+      <button className="btn btn-sm btn-primary">{duplicate?'Add anyway':'Add item'}</button>
       {duplicate && <span className="danger small" role="alert">An entry already has that title.</span>}
     </form>}
-    <div className="list-toolbar" tabIndex={0} onKeyDown={event=>menuKey(event,listActions)}>
-      <input className="input list-search" type="search" placeholder="Search entries" aria-label="Search entries" value={query} onChange={event=>setQuery(event.target.value)}/>
-      {categories.some(name=>name!=='Unsorted') && <SourceSelect label="Category" value={categories.includes(filter)?filter:''} onChange={setFilter} options={[{value:'',label:'All categories'},...categories.map(value=>({value,label:value==='Unsorted'?'No category':value}))]} />}
-      {!!statuses.length && <SourceSelect label="Status" value={statuses.includes(status)?status:''} onChange={setStatus} options={[{value:'',label:'All statuses'},...statuses.map(value=>({value,label:value}))]} />}
-      {!!rows.length && <SourceSelect label="Sort entries" value={sort} onChange={setSort} options={[{value:'added',label:'Added order'},{value:'asc',label:'Title A–Z'},{value:'desc',label:'Title Z–A'}]} />}
-      {!!options.fields.length && <SourceSelect label="Filter by field" value={filterField?.id ?? ''} onChange={value=>{setFieldId(value);setFieldQuery('')}}
-        options={[{value:'',label:'Filter by field'},...options.fields.map(field=>({value:field.id,label:field.name}))]} />}
-      {filterField && <input className="input" type="search" aria-label={'Filter '+filterField.name} placeholder={'Filter '+filterField.name} value={fieldQuery} onChange={e=>setFieldQuery(e.target.value)} />}
-      {rows.some(row=>row.minutes) && <input className="input list-minutes" type="number" aria-label="Maximum minutes" min="1" placeholder="Max minutes" value={time} onChange={e=>setTime(e.target.value)}/>}
-      {(query || filter || status || fieldId || time) && <Button small kind="ghost" onClick={()=>{setQuery('');setFilter('');setStatus('');setFieldId('');setFieldQuery('');setTime('')}}>Clear filters</Button>}
-    </div>
-    <div className="list-toolbar-caption muted small"><span>{visible.length} {visible.length===1?'entry':'entries'}</span><span>Right-click for list options</span></div>
+    <div className="list-toolbar-caption muted small"><span>{visible.length} {visible.length===1?'entry':'entries'}</span></div>
 
 
     {!!selection.length && <div className="row gap-sm wrap"><span>{selection.length} selected</span><input className="input" aria-label="Move selection to category" value={moveTo} onChange={e=>setMoveTo(e.target.value)}/>
@@ -367,8 +452,12 @@ export function Collection({page}:{page:Page}):JSX.Element{
           onContextMenu={!editable?undefined:event=>showMenu(event,[...entryActions(row),...listActions])}
           onKeyDown={!editable?undefined:event=>{if(event.target===event.currentTarget)menuKey(event,[...entryActions(row),...listActions])}}>
           {selecting && <input type="checkbox" aria-label={'Select '+row.name} checked={selection.includes(row.id)} onChange={e=>changeSelection(e.target.checked?[...selection,row.id]:selection.filter(id=>id!==row.id))}/>}
-          {(options.progress || options.layout==='checklist') && <Checkbox checked={row.done>=row.target} onChange={checked=>editRow(row.id,{done:checked?row.target:0})}/>}
-          <span className="grow">{row.installment && group ? '#'+row.installment+' · ' : ''}{row.name}{next?.id===row.id && <small> · Up next</small>}{options.showStatus && row.status && <small className="list-status">{row.status}</small>}{options.showCategory && row.category && row.category!=='Unsorted' && <small className="list-status">{row.category}</small>}{row.lender && <small> · From {row.lender}{row.returnBy?' · due '+row.returnBy:''}</small>}</span>
+          {(options.progress || options.layout==='checklist') && (editable ? <Checkbox checked={row.done>=row.target} onChange={checked=>editRow(row.id,{done:checked?row.target:0})}/>
+            : <span className="muted small">{row.done>=row.target?'Done':'Open'}</span>)}
+          <span className="grow">{editable ? <button type="button" className="list-entry-title" aria-expanded={edit===row.id} onClick={()=>{
+            if(edit===row.id) clear()
+            else {confirm(false);setEdit(row.id);setTitle(row.name);setCategory(row.category || '')}
+          }}>{row.installment && group ? '#'+row.installment+' · ' : ''}{row.name}</button> : row.name}{next?.id===row.id && <small> · Up next</small>}{options.showStatus && row.status && <small className="list-status">{row.status}</small>}{options.showCategory && row.category && row.category!=='Unsorted' && <small className="list-status">{row.category}</small>}{row.lender && <small> · From {row.lender}{row.returnBy?' · due '+row.returnBy:''}</small>}</span>
         </div>
         {edit!==row.id && options.showDescription && row.description && <p className="list-description entry-description">{row.description}</p>}
         {edit!==row.id && options.progress && row.target>1 && <div className="muted small entry-description">{row.done} / {row.target} {row.unit}</div>}
@@ -376,7 +465,16 @@ export function Collection({page}:{page:Page}):JSX.Element{
           {displayedFields.map(field=>{const value=valueLabel(fieldValue(row,field));return value && <div key={field.id}><dt>{field.name}</dt><dd>{value}</dd></div>})}
         </dl>}
         {row.spoiler && <details><summary>Reveal spoiler</summary>{row.spoiler}</details>}
-        {edit===row.id && <EntryDetails key={row.id} row={row} options={options} patch={fields=>editRow(row.id,fields)}/>}
+        {editable && edit===row.id && <>
+          <form className="tracker-add list-edit-name" onSubmit={event=>{event.preventDefault();saveEntry()}}>
+            <label>Name<input className="input" value={title} required onChange={event=>{setTitle(event.target.value);confirm(false)}}/></label>
+            <label>Category<input className="input" list={categoryList} value={category==='Unsorted'?'':category} onChange={event=>setCategory(event.target.value)}/></label>
+            <datalist id={categoryList}>{categories.filter(name=>name!=='Unsorted').map(name=><option key={name}>{name}</option>)}</datalist>
+            <button className="btn btn-sm btn-primary">{duplicate?'Save anyway':'Save name and category'}</button>
+            {duplicate && <span className="danger small" role="alert">An entry already has that title.</span>}
+          </form>
+          <EntryDetails key={row.id} row={row} options={options} patch={fields=>editRow(row.id,fields)}/>
+        </>}
         {(edit===row.id || !!row.blocks?.length) && <EntryBlocks pageId={page.id} row={row} editing={edit===row.id && editable} update={recipe=>updatePage(page.id,p=>{
           const item=p.entries?.find(entry=>entry.id===row.id);if(item)recipe(item.blocks??=[])
         })}/>}

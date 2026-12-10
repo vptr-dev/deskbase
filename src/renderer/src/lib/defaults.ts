@@ -24,7 +24,7 @@ import { normalizeSidebarSections } from './sidebarSections'
 import { blockAlignments, validBlockWidth } from './blockLayout'
 
 /** Matches CURRENT_SCHEMA in src/main/migrations.ts (saving stamps that value anyway). */
-export const SCHEMA = 61
+export const SCHEMA = 62
 
 export const PAGE_TYPES: { type: PageType; name: string; icon: string; desc: string }[] = [
   { type: 'doc', name: 'Page', icon: 'file-text', desc: 'Notes and documents' },
@@ -319,9 +319,17 @@ function normBlocks(list: any[]): Block[] {
     if ((out.type === 'connection' || out.type === 'panel' || out.type === 'widget') && out.panelConfig !== undefined) {
       out.panelConfig = normalizePanelLayoutConfig(out.panelConfig)
     }
-    if (out.type==='panel' && out.panelType && out.panelConfig) normalizePanelModes(out.panelType,out.panelConfig)
+    if (out.type==='panel' && out.panelType && out.panelConfig) {
+      normalizePanelModes(out.panelType,out.panelConfig)
+      if (out.panelType==='brightness') normalizeBrightnessConfig(out.panelConfig)
+    }
     if (out.linkedTaskId !== undefined && (out.type!=='todo' || typeof out.linkedTaskId!=='string' || !out.linkedTaskId)) delete out.linkedTaskId
     if (out.type === 'widget' && (!out.widgetSource || typeof out.widgetSource.id !== 'string' || (out.widgetSource.page !== null && typeof out.widgetSource.page !== 'string'))) delete out.widgetSource
+    if (out.type === 'section') {
+      out.text = out.text.replace(/[\r\n]+/g,' ')
+      out.cols = [Array.isArray(b.cols) ? b.cols.filter(Array.isArray).flatMap((group:any[])=>normBlocks(group)) : []]
+      if (out.open !== false) delete out.open
+    }
     if (out.type === 'columns' || out.type === 'tabs') {
       const min = out.type === 'columns' ? 2 : 1
       const cols = Array.isArray(b.cols) ? b.cols.filter(Array.isArray).map((c: any[]) => normBlocks(c)) : []
@@ -608,9 +616,11 @@ export function normalize(raw: any): AppData {
       if (key) p.trelloBoard = key
       else delete p.trelloBoard
     }
-    if (p.type === 'dashboard') p.widgets = Array.isArray(p.widgets) ? p.widgets.filter((w) => w && w.id && w.type).map((w) => ({
-      ...w, config: normalizePanelModes(w.type, normalizePanelLayoutConfig(w.config)), style: normalizeStyle(w.style,true)
-    })) : []
+    if (p.type === 'dashboard') p.widgets = Array.isArray(p.widgets) ? p.widgets.filter((w) => w && w.id && w.type).map((w) => {
+      const config = normalizePanelModes(w.type,normalizePanelLayoutConfig(w.config))
+      if (w.type==='brightness') normalizeBrightnessConfig(config)
+      return { ...w, config, style:normalizeStyle(w.style,true) }
+    }) : []
     if (p.source && (p.source.kind !== 'notion' || typeof p.source.id !== 'string')) p.source = null
     if (p.rowOf) p.props = obj(p.props)
   }
@@ -771,6 +781,7 @@ function normalizeSettings(raw: any): Settings {
   const s = { ...DEFAULT_SETTINGS, ...obj(raw) } as Settings & { widget?: unknown; startPage?: unknown }
   delete s.widget
   delete s.startPage
+  s.efficientPanels = s.efficientPanels === true || undefined
   s.defaultCurrency = currencyCode(s.defaultCurrency)
   s.catalogTags = normalizeCatalogTags(s.catalogTags)
   s.sidebarSections = normalizeSidebarSections(s.sidebarSections)
@@ -826,6 +837,7 @@ export function normalizeStyle(raw: any, partial = false): Partial<WidgetStyle> 
   if (has('tint')) out.tint = color(r.tint, '')
   if (has('opacity')) out.opacity = num(r.opacity, 0, 100, d.opacity)
   if (has('radius')) out.radius = num(r.radius, 0, 40, d.radius)
+  if (r.cornerShape === 'round' || r.cornerShape === 'squircle') out.cornerShape = r.cornerShape
   if (has('text')) out.text = color(r.text, '')
   if (has('accent')) out.accent = color(r.accent, '')
   if (has('font')) out.font = typeof r.font === 'string' ? r.font.slice(0, 80) : ''

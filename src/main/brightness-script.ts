@@ -53,10 +53,10 @@ public static class DeskbaseBrightness {
     return parts.Length >= 3 && parts[0].EndsWith("DISPLAY", StringComparison.OrdinalIgnoreCase)
       ? ("DISPLAY\\" + parts[1] + "\\" + parts[2]).ToUpperInvariant() : path.ToUpperInvariant();
   }
-  static Reading Read(string id, string name, IntPtr handle, int percent) {
+  static Reading Read(string id, string name, IntPtr handle, int percent, bool direct) {
     var row = new Reading { id=id, name=name };
     uint min = 0, cur = 0, max = 0;
-    bool high = handle != IntPtr.Zero && GetMonitorBrightness(handle, out min, out cur, out max);
+    bool high = !direct && handle != IntPtr.Zero && GetMonitorBrightness(handle, out min, out cur, out max);
     if (!high) {
       min = 0;
       if (handle == IntPtr.Zero || !GetVCPFeatureAndVCPFeatureReply(handle, 0x10, IntPtr.Zero, out cur, out max)) return row;
@@ -71,7 +71,7 @@ public static class DeskbaseBrightness {
     row.percent = (int)Math.Round(100.0 * (Math.Min(max, Math.Max(min, cur))-min) / (max-min));
     return row;
   }
-  public static Reading[] Run(string[] internalIds, string[] targets, int percent) {
+  public static Reading[] Run(string[] internalIds, string[] targets, int percent, bool direct) {
     var rows = new List<Reading>();
     var internalKeys = new HashSet<string>(internalIds, StringComparer.OrdinalIgnoreCase);
     var requested = new HashSet<string>(targets, StringComparer.Ordinal);
@@ -106,7 +106,7 @@ public static class DeskbaseBrightness {
           if (!seen.Add(id) || (percent >= 0 && !requested.Contains(id))) continue;
           var handle = opened && !ambiguous ? devices[i].handle : IntPtr.Zero;
           string label = String.IsNullOrWhiteSpace(name) ? displayName : name.Trim() + " (" + displayName + ")";
-          rows.Add(Read(id, label, handle, percent));
+          rows.Add(Read(id, label, handle, percent, direct));
         }
       } finally { if (opened) DestroyPhysicalMonitors(count, devices); }
       return true;
@@ -129,7 +129,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
     $request = ConvertFrom-Json -InputObject $line
     $level = [int]$request.percent
     $ids = [string[]]@($request.ids | Where-Object { $_ })
-    $internal = @(Read-MonitorWmi 'WmiMonitorBrightness')
+    $internal = @(if ($request.method -ne 'ddc') { Read-MonitorWmi 'WmiMonitorBrightness' })
     $methods = @()
     if ($level -ge 0 -and $internal.Count -gt 0) {
       $methods = @(Read-MonitorWmi 'WmiMonitorBrightnessMethods')
@@ -157,7 +157,9 @@ while ($null -ne ($line = [Console]::ReadLine())) {
       }
       @{ id=$id; name=$name; percent=$value; kind='internal' }
     })
-    $rows += @([DeskbaseBrightness]::Run($keys, $ids, $level))
+    if ($request.method -ne 'windows') {
+      $rows += @([DeskbaseBrightness]::Run($keys, $ids, $level, ($request.method -eq 'ddc')))
+    }
     [Console]::WriteLine((ConvertTo-Json -InputObject @{ monitors=$rows } -Compress -Depth 5))
   } catch {
     [Console]::WriteLine('{"monitors":[],"error":"Could not read Windows brightness."}')

@@ -5,11 +5,11 @@ import { TaskRepeatEditor } from './TaskRepeatEditor'
 import { parseQuickAdd } from '../lib/quickAdd'
 import { WidgetItemMenu } from './widgetActionContext'
 import { useContext, useEffect, useId, useMemo, useState } from 'react'
-import { wouldCycle, act, addTask, deleteTask, setTaskDone, snoozeTask, updateTask, useApp, useData } from '../store'
+import { wouldCycle, act, addTask, deleteTask, moveTaskToPlanner, setTaskDone, snoozeTask, updateTask, useApp, useData } from '../store'
 import { ScheduleFields, firstScheduledDate } from './ScheduleFields'
 import type { CustomRepeat, Subtask, Task } from '../types'
 import { formatTime, friendlyDay, snoozeOptions, today, uid } from '../lib/util'
-import { PreferenceGroup, AutoText, Button, Checkbox, OptionalColor, Menu, type MenuItem, Popover, Segmented, useDoc } from './ui'
+import { PreferenceGroup, AutoText, Button, Checkbox, OptionalColor, Menu, Modal, type MenuItem, Popover, Segmented, SourceSelect, useDoc } from './ui'
 import { Icon } from './Icon'
 
 export const PRIORITY = [
@@ -95,6 +95,7 @@ export function TaskRow({ task, showPage, onOpen, draggable, onDragStart, onDrop
   const use24h = useData((d) => d.settings.use24h)
   const [over, setOver] = useState(false)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+  const [taskAction,setTaskAction] = useState<'move'|'snooze'|null>(null)
   const overdue = !task.done && task.due && task.due < today()
   const menuItems: MenuItem[] = [
     { label: 'Open', icon: 'expand', onClick: () => onOpen(task.id) },
@@ -102,8 +103,9 @@ export function TaskRow({ task, showPage, onOpen, draggable, onDragStart, onDrop
     { label: task.done ? 'Mark not done' : 'Complete', icon: 'check', onClick: () => setTaskDone(task.id, !task.done) },
     { divider: true, label: '' },
     { label: 'Due today', icon: 'calendar', disabled: task.due === today(), onClick: () => updateTask(task.id, (t) => { t.due = today() }) },
-    ...(onSnooze && !task.done ? [{ label: "Choose snooze date…", icon: "snooze", onClick: () => onSnooze(task.id) }] : []),
-    ...(task.done ? [] : snoozeOptions().slice(0, 4).map((o) => ({ label: `Snooze: ${o.label.toLowerCase()}`, icon: 'snooze', hint: friendlyDay(o.due), onClick: () => snoozeTask(task.id, o.due) }))),
+    ...(task.done ? [] : [{label:'Choose snooze date…',icon:'snooze',onClick:()=>onSnooze ? onSnooze(task.id) : setTaskAction('snooze')},
+      ...snoozeOptions().slice(0,2).map(o=>({label:`Snooze: ${o.label.toLowerCase()}`,icon:'snooze',hint:friendlyDay(o.due),onClick:()=>snoozeTask(task.id,o.due)}))]),
+    {label:'Move to planner…',icon:'folder',onClick:()=>setTaskAction('move')},
     ...(task.due ? [{ label: 'Remove date', icon: 'x', onClick: () => updateTask(task.id, (t) => { t.due = null; t.time = null }) }] : []),
     { divider: true, label: '' },
     ...PRIORITY.slice(1).map((p) => ({ label: `${p.label} priority`, checked: task.priority === p.v, onClick: () => updateTask(task.id, (t) => { t.priority = (t.priority === p.v ? 0 : p.v) as Task['priority'] }) })),
@@ -111,7 +113,7 @@ export function TaskRow({ task, showPage, onOpen, draggable, onDragStart, onDrop
     { label: 'Delete', icon: 'trash', danger: true, onClick: () => deleteTask(task.id) }
   ]
   const subDone = task.subtasks.filter((s) => s.done).length
-  return (
+  return (<>
     <div
       tabIndex={0} aria-label={task.title}
       onKeyDown={e=>{
@@ -159,7 +161,26 @@ export function TaskRow({ task, showPage, onOpen, draggable, onDragStart, onDrop
       </div>
       {task.priority > 0 && <Icon name="flag" size={14} className="task-flag" color={task.iconColor} fill />}
     </div>
-  )
+    {taskAction && <Modal title={taskAction==='move'?'Move to planner':'Snooze task'} width={430} onClose={()=>setTaskAction(null)}>
+      <div className="modal-body doc-tool-dialog">
+        <strong>{task.title || 'Untitled task'}</strong>
+        {taskAction==='move' ? <TaskPlannerPicker task={task} onMoved={()=>setTaskAction(null)}/> : <TaskSnooze task={task} onSnoozed={()=>setTaskAction(null)}/>}
+      </div>
+    </Modal>}
+  </>)
+}
+
+function TaskPlannerPicker({task,onMoved}: {task:Task;onMoved?:()=>void}):JSX.Element {
+  const pages=useData(data=>data.pages)
+  const options=Object.values(pages).filter(page=>page.id===task.pageId || !page.deletedAt && !page.template &&
+    !page.locked && ['tasks','board','project','today'].includes(page.type))
+    .sort((a,b)=>a.title.localeCompare(b.title))
+    .map(page=>({value:page.id,label:page.title || 'Untitled planner',detail:page.parentId?pages[page.parentId]?.title:undefined}))
+  return <SourceSelect label="Move to planner" value={task.pageId} options={options} onChange={pageId=>{
+    if (pageId===task.pageId) return
+    moveTaskToPlanner(task.id,pageId)
+    onMoved?.()
+  }}/>
 }
 
 export function TaskDetail({ id, onClose }: { id: string; onClose: () => void }): JSX.Element | null {
@@ -171,7 +192,6 @@ export function TaskDetail({ id, onClose }: { id: string; onClose: () => void })
   const [subInput, setSubInput] = useState('')
   if (!task) return null
   const set = (fn: (t: Task) => void, key?: string): void => updateTask(id, fn, key)
-  const listPages = Object.values(pages).filter((p) => !p.deletedAt && ['tasks', 'board', 'project', 'today'].includes(p.type))
   return (
     <div className="drawer glass-strong" onClick={(e) => e.stopPropagation()}>
       <div className="drawer-head" style={{ color: task.textColor }}>
@@ -234,10 +254,8 @@ export function TaskDetail({ id, onClose }: { id: string; onClose: () => void })
               {Object.values(goals).filter((g) => !g.done || g.id === task.goalId).map((g) => <option key={g.id} value={g.id}>{g.title || 'Untitled goal'}</option>)}
             </select>
           </>}
-          <label>List</label>
-          <select id={`page-${id}`} className="input input-sm" value={task.pageId} onChange={(e) => set((t) => { t.pageId = e.target.value })}>
-            {listPages.map((p) => <option key={p.id} value={p.id}>{p.title || 'Untitled'}</option>)}
-          </select>
+          <span>Planner</span>
+          <TaskPlannerPicker task={task}/>
         </div>
 
         </PreferenceGroup>

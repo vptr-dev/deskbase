@@ -55,7 +55,7 @@ export function ActivityWidget({ cfg }: { cfg: Cfg }): JSX.Element {
   const unit = source === 'focus' ? 'min' : ''
   return (
     <div className="activity-panel">
-      <div className="activity-grid" style={{ gridTemplateColumns: `auto repeat(${weeks}, 1fr)` }}>
+      <div className="activity-grid" style={{ gridTemplateColumns: `auto repeat(${weeks}, minmax(0, 1fr))` }}>
         {Array.from({ length: 7 }, (_, r) => (
           <span key={'l' + r} className="activity-day" style={{ gridRow: r + 1, gridColumn: 1 }}>{r % 2 === 1 ? DAYS_SHORT[(r + weekStart) % 7].slice(0, 1) : ''}</span>
         ))}

@@ -2,12 +2,25 @@ export interface MonitorBrightness {
   id: string
   name: string
   percent: number | null
-  kind: 'internal' | 'external'
+  kind: 'internal' | 'external' | 'software'
 }
 
 export interface BrightnessReading {
   monitors: MonitorBrightness[]
   error?: string
+}
+
+export const brightnessMethods = ['auto', 'windows', 'ddc', 'software'] as const
+export type BrightnessMethod = typeof brightnessMethods[number]
+export type HardwareBrightnessMethod = Exclude<BrightnessMethod, 'software'>
+
+export function brightnessMethod(value: unknown): BrightnessMethod {
+  return brightnessMethods.find(method=>method===value) ?? 'auto'
+}
+
+export function brightnessMonitorIds(config: Record<string, any>, method: BrightnessMethod): string[] | null {
+  const ids = method==='auto' ? config.monitorIds : config.methodMonitorIds?.[method]
+  return Array.isArray(ids) ? ids.filter(id=>typeof id==='string') : null
 }
 
 export const brightnessLooks = ['slider', 'vertical', 'dial', 'segments', 'stepper', 'presets'] as const
@@ -31,10 +44,19 @@ export function brightnessRequest(ids: unknown, percent: unknown): { ids: string
 }
 
 export function normalizeBrightnessConfig(config: Record<string, any>): void {
-  if (Array.isArray(config.monitorIds)) {
-    const ids = config.monitorIds.filter(id => brightnessRequest([id], 0)).slice(0,32)
-    config.monitorIds = [...new Set(ids)]
-  } else delete config.monitorIds
+  const method = brightnessMethod(config.method)
+  if (method==='auto') delete config.method
+  else config.method = method
+  const normalizeIds = (ids: string[]): string[] => [...new Set(ids.filter(id=>brightnessRequest([id],0)))].slice(0,32)
+  const ids = brightnessMonitorIds(config,'auto')
+  if (ids) config.monitorIds = normalizeIds(ids)
+  else delete config.monitorIds
+  const selected = Object.fromEntries(brightnessMethods.filter(method=>method!=='auto').flatMap(method=>{
+    const ids = brightnessMonitorIds(config,method)
+    return ids ? [[method,normalizeIds(ids)]] : []
+  }))
+  if (Object.keys(selected).length) config.methodMonitorIds = selected
+  else delete config.methodMonitorIds
   config.look = brightnessLooks.includes(config.look) ? config.look : 'slider'
   config.shape = brightnessShapes.includes(config.shape) ? config.shape : 'rounded'
   config.mode = config.mode === 'group' ? 'group' : 'separate'

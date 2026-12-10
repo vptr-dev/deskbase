@@ -31,6 +31,7 @@ export function blocksToText(blocks: Block[]): string {
       case 'equation': lines.push('$$' + b.text + '$$'); break
       case 'table': for (const r of b.rows ?? []) lines.push('| ' + r.join(' | ') + ' |'); break
       case 'columns': for (const c of b.cols ?? []) lines.push(blocksToText(c)); break
+      case 'section': lines.push('## ' + (b.text.trim() || 'Untitled section'), blocksToText(b.cols?.[0] ?? [])); break
       case 'tabs': (b.cols ?? []).forEach((c, i) => lines.push('### ' + (b.labels?.[i] || `Tab ${i + 1}`), blocksToText(c))); break
       case 'bookmark': case 'embed': case 'image': lines.push(b.url ? (b.text ? `${b.text} ${b.url}` : b.url) : ''); break
       case 'panel': lines.push(workflowBlockText(b.panelType ?? '', b.text, b.panelConfig) ?? pad + b.text); break

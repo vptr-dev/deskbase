@@ -1,11 +1,13 @@
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 import { panelLayout } from '../../../shared/panel-layout'
+import { useData } from '../store'
 
 /** Measure in the panel's document so detached desktop windows use their own viewport. */
 export function PanelBody({ desktop, fitToBounds = true, children, config }: { desktop?: boolean; fitToBounds?: boolean; children: ReactNode; config?: Record<string, any> }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const layout = panelLayout(config?.panelLayout)
-  const fit = layout.overflow ? layout.overflow === 'fit' : fitToBounds
+  const efficient = useData(data=>!!data.settings.efficientPanels)
+  const fit = layout.overflow ? layout.overflow === 'fit' : fitToBounds && !efficient
   useLayoutEffect(() => {
     const body = ref.current
     const panel = body?.parentElement
@@ -20,7 +22,7 @@ export function PanelBody({ desktop, fitToBounds = true, children, config }: { d
       const parents = [body, ...Array.from(body.children).filter((el): el is HTMLElement => 'offsetHeight' in el)]
       // Respect the chosen text size when it fits. Lists with their own scroll area
       // keep that area; other controls can shrink together down to the readable floor.
-      const minimum = (layout.minScale ?? 70) / 100
+      const minimum = (layout.minScale ?? (layout.overflow === 'fit' ? 70 : 90)) / 100
       for (const scale of [1, 0.9, 0.8, 0.7, 0.6].filter(scale => scale > minimum).concat(minimum)) {
         body.style.setProperty('--panel-fit', String(scale))
         if (parents.every(el => {
@@ -38,10 +40,12 @@ export function PanelBody({ desktop, fitToBounds = true, children, config }: { d
     const mutations = new MutationObserver(records => {
       if (records.some(record => record.target !== body || record.type !== 'attributes')) schedule()
     })
-    mutations.observe(body, { attributes: true, attributeFilter: ['class', 'style', 'open'], characterData: true, childList: true, subtree: true })
-    mutations.observe(panel, { attributes: true, attributeFilter: ['class', 'style'] })
-    body.addEventListener('load', schedule, true)
-    body.ownerDocument.fonts.addEventListener('loadingdone', schedule)
+    if (!efficient) {
+      mutations.observe(body, { attributes: true, attributeFilter: ['class', 'open'], characterData: true, childList: true, subtree: true })
+      mutations.observe(panel, { attributes: true, attributeFilter: ['class', 'style'] })
+      body.addEventListener('load', schedule, true)
+      body.ownerDocument.fonts.addEventListener('loadingdone', schedule)
+    }
     measure()
     return () => {
       resize.disconnect(); mutations.disconnect(); win.cancelAnimationFrame(frame)
@@ -49,7 +53,7 @@ export function PanelBody({ desktop, fitToBounds = true, children, config }: { d
       body.removeEventListener('load', schedule, true)
       body.ownerDocument.fonts.removeEventListener('loadingdone', schedule)
     }
-  }, [fit, layout.scale, layout.padding, layout.width, layout.align, layout.vertical, layout.gap, layout.minScale])
+  }, [efficient, fit, layout.overflow, layout.scale, layout.padding, layout.width, layout.align, layout.vertical, layout.gap, layout.minScale])
   const style = {
     '--panel-content-width': layout.width === undefined ? undefined : `${layout.width}%`,
     '--panel-content-padding': layout.padding === undefined ? undefined : `${layout.padding}px`,

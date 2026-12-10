@@ -123,6 +123,15 @@ let busy = false
 const blankSince = new Map<number, number>()
 const samples = new Map<number, Sample>()
 let idle: ReturnType<typeof setTimeout> | undefined
+let stopping = false
+let drained: (()=>void) | undefined
+
+export function stopBackdrop(): Promise<void> | undefined {
+  stopping = true
+  clearTimeout(idle)
+  if (busy) return new Promise(resolve=>{drained=resolve})
+  gdi?.release()
+}
 
 function releaseWhenIdle(): void {
   clearTimeout(idle)
@@ -152,6 +161,7 @@ function blankFrame({ bytes, width, height }: Sample): boolean {
 
 /** A small picture of what is behind each screen's panels; `same` when nothing new was taken. */
 export async function backdrop(stamp?: string): Promise<Backdrop | { same: true } | null> {
+  if (stopping) return null
   const g = load()
   if (!g) return null
   releaseWhenIdle()
@@ -167,7 +177,9 @@ export async function backdrop(stamp?: string): Promise<Backdrop | { same: true 
     for (const [index, handle] of windows.entries()) {
       const r = g.rect(handle)
       if (!Number.isSafeInteger(r.w) || !Number.isSafeInteger(r.h) || r.w <= 0 || r.h <= 0 || r.w * r.h > 67_108_864) continue
-      if (!await g.capture(handle, r.w, r.h)) continue
+      const captured = await g.capture(handle,r.w,r.h)
+      if (stopping) return null
+      if (!captured) continue
       for (const display of screens) {
         if (!needed.has(display.id)) continue
         const p = screen.dipToScreenRect(null, display.bounds)
@@ -206,7 +218,10 @@ export async function backdrop(stamp?: string): Promise<Backdrop | { same: true 
   } catch {
     return null
   } finally {
-    g.releaseLargeCapture()
+    if (stopping) g.release()
+    else g.releaseLargeCapture()
     busy = false
+    drained?.()
+    drained = undefined
   }
 }

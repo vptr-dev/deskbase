@@ -27,6 +27,7 @@ function blockToMd(b: Block, n: number): string {
     }
     case 'panel': return workflowBlockText(b.panelType ?? '', b.text, b.panelConfig) ?? b.text
     case 'columns': return (b.cols ?? []).map(blocksToMarkdown).filter(Boolean).join('\n\n')
+    case 'section': return [`## ${b.text.trim() || 'Untitled section'}`,blocksToMarkdown(b.cols?.[0] ?? [])].filter(Boolean).join('\n\n')
     case 'tabs': return (b.cols ?? []).map((col, index) => `### ${b.labels?.[index] || `Tab ${index + 1}`}\n\n${blocksToMarkdown(col)}`).join('\n\n')
     default: return b.text
   }

@@ -5,7 +5,7 @@ import { addDays, addMonths, dayKey, friendlyDay, snoozeOptions, today } from '.
 import { taskReminderAt, validDay } from '../lib/recurrence'
 import { Button } from './ui'
 
-export function TaskSnooze({ task }: { task: Task }): JSX.Element {
+export function TaskSnooze({ task, onSnoozed }: { task: Task; onSnoozed?:()=>void }): JSX.Element {
   const [custom, setCustom] = useState(false)
   const [mode, setMode] = useState<'date' | 'interval'>('date')
   const [date, setDate] = useState(task.due && task.due >= today() ? task.due : today())
@@ -13,14 +13,16 @@ export function TaskSnooze({ task }: { task: Task }): JSX.Element {
   const [count, setCount] = useState('1')
   const [unit, setUnit] = useState('day')
   const amount = Number(count)
-  const relative = !Number.isSafeInteger(amount) || amount < 1 ? null :
+  const relative = !Number.isSafeInteger(amount) || amount < 1 || amount > 365 ? null :
     unit === 'month' ? addMonths(today(), amount) : addDays(today(), amount * (unit === 'week' ? 7 : 1))
   const target = mode === 'date' ? date : relative
   const due = target && validDay(target) && target >= today() ? target : null
-  return <div className="repeat-editor">
-    <div className="row gap-xs wrap">{snoozeOptions().map(option =>
-      <button key={option.label} className="chip-btn" title={friendlyDay(option.due)} onClick={() => snoozeTask(task.id, option.due)}>{option.label}</button>
-    )}<button className="chip-btn" aria-expanded={custom} onClick={() => setCustom(!custom)}>Choose date or interval…</button></div>
+  return <div className="repeat-editor task-snooze">
+    <div className="snooze-presets">{snoozeOptions().map(option =>
+      <button key={option.label} className="btn btn-sm snooze-preset" onClick={() => {snoozeTask(task.id,option.due);onSnoozed?.()}}>
+        <strong>{option.label}</strong><small>{new Date(option.due+'T12:00').toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'})}</small>
+      </button>
+    )}</div><button className="chip-btn" aria-expanded={custom} onClick={() => setCustom(!custom)}>Choose date or interval…</button>
     {custom && <div className="row gap-sm wrap">
       <select aria-label="Snooze mode" className="input input-sm" value={mode} onChange={event => setMode(event.target.value === 'interval' ? 'interval' : 'date')}>
         <option value="date">Until a date</option><option value="interval">For a period</option>
@@ -28,13 +30,13 @@ export function TaskSnooze({ task }: { task: Task }): JSX.Element {
       {mode === 'date'
         ? <input aria-label="Snooze date" type="date" min={today()} className="input input-sm" value={date} onChange={event => setDate(event.target.value)} />
         : <>
-          <input aria-label="Snooze interval" type="number" className="input input-sm w-60" min={1} value={count} onChange={event => setCount(event.target.value)} />
+          <input aria-label="Snooze interval" type="number" className="input input-sm w-60" min={1} max={365} value={count} onChange={event => setCount(event.target.value)} />
           <select aria-label="Snooze unit" className="input input-sm" value={unit} onChange={event => setUnit(event.target.value)}>
             {['day', 'week', 'month'].map(name => <option key={name} value={name}>{name}{amount === 1 ? '' : 's'}</option>)}
           </select>
         </>}
       <input aria-label="Snooze time" type="time" className="input input-sm" value={time} onChange={event => setTime(event.target.value)} />
-      <Button small disabled={!due} onClick={() => { if (due) { snoozeTask(task.id, due, time || null); setCustom(false) } }}>
+      <Button small kind="primary" disabled={!due} onClick={() => { if (due) { snoozeTask(task.id, due, time || null); setCustom(false); onSnoozed?.() } }}>
         {due ? 'Snooze to ' + friendlyDay(due) : 'Snooze'}
       </Button>
     </div>}

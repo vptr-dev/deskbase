@@ -1232,7 +1232,9 @@ export function StyleFields({ style, set, desktop, inherit, part, hideMaterial, 
         {desktop && <Field label="Border width"><Segmented small value={style.borderWidth} onChange={(v) => set({ borderWidth: v })} options={BORDER_WIDTHS} /></Field>}
         <Field label="Border color"><ColorField value={style.borderColor} onChange={(v) => set({ borderColor: v })} auto="Auto" /></Field>
       </>}
-      <Field label="Corners"><input type="range" min={0} max={40} value={style.radius} onChange={(e) => set({ radius: Number(e.target.value) })} /><span className="muted small w-40">{style.radius}px</span></Field>
+      {desktop && <Field label="Corner shape"><Segmented small value={style.cornerShape ?? 'round'} onChange={cornerShape => set({cornerShape})}
+        options={[{value:'round',label:'Rounded'},{value:'squircle',label:'Squircle'}]} /></Field>}
+      <Field label="Corner radius"><input type="range" min={0} max={40} value={style.radius} onChange={(e) => set({ radius: Number(e.target.value) })} /><span className="muted small w-40">{style.radius}px</span></Field>
       {style.material === 'tint' && <Field label="Shadow"><Toggle checked={style.shadow} onChange={(v) => set({ shadow: v })} /></Field>}
       </>}
       {show('spacing') && <Field label="Padding"><input type="range" min={0} max={40} value={style.padding} onChange={(e) => set({ padding: Number(e.target.value) })} /><span className="muted small w-40">{style.padding}px</span></Field>}

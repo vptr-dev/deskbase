@@ -42,10 +42,11 @@ import {
   blockLink, findBlock, imageFromFile, mentionOptions, parseBlockLink, type MentionState
 } from '../components/Blocks'
 
-interface SlashItem { type: BlockType; label: string; icon: string; hint: string; cols?: number; tool?: PageType; creative?: string; category?: string; keywords?: string; panel?: WidgetType; panelConfig?: Record<string, any>; databaseStarter?: DatabaseStarter; tagKey?: string; initial?: Partial<Block>; choices?: SlashItem[] }
+type SectionStarter = 'p' | 'todo' | 'table'
+interface SlashItem { type: BlockType; label: string; icon: string; hint: string; cols?: number; sectionStart?: SectionStarter; tool?: PageType; creative?: string; category?: string; keywords?: string; panel?: WidgetType; panelConfig?: Record<string, any>; databaseStarter?: DatabaseStarter; tagKey?: string; initial?: Partial<Block>; choices?: SlashItem[] }
 const blockGroups: Partial<Record<BlockType, string>> = {
   bullet: 'Lists', number: 'Lists', todo: 'Lists', toggle: 'Lists',
-  divider: 'Page layout', columns: 'Page layout', tabs: 'Page layout',
+  divider: 'Page layout', columns: 'Page layout', tabs: 'Page layout', section: 'Page layout',
   link: 'Links and media', bookmark: 'Links and media', embed: 'Links and media', image: 'Links and media',
   code: 'Data and actions', equation: 'Data and actions', table: 'Data and actions', button: 'Data and actions', panel: 'Data and actions'
 }
@@ -59,6 +60,13 @@ function groupedBlockItems(items: SlashItem[], choose: (item: SlashItem) => void
       .map(item => ({label:item.label,icon:item.icon,hint:item.hint,onClick:() => choose(item)}))
   ])
 }
+
+const SECTION_STARTERS: SlashItem[] = [
+  { type:'section', label:'Blank section', icon:'rows', hint:'Group blocks under a title' },
+  { type:'section', label:'Text section', icon:'type', hint:'Start with a paragraph', sectionStart:'p' },
+  { type:'section', label:'Checklist section', icon:'listChecks', hint:'Start with a to-do item', sectionStart:'todo' },
+  { type:'section', label:'Table section', icon:'table', hint:'Start with a table', sectionStart:'table' }
+]
 
 const DOCUMENT_BLOCKS: SlashItem[] = [
   { type: 'p', label: 'Text', icon: 'type', hint: '' },
@@ -78,6 +86,7 @@ const DOCUMENT_BLOCKS: SlashItem[] = [
   { type: 'callout', label: 'Callout', icon: 'lightbulb', hint: '!' },
   { type: 'code', label: 'Code', icon: 'code', hint: '```' },
   { type: 'divider', label: 'Divider', icon: 'minus', hint: '---' },
+  { type:'section', label:'Section', icon:'rows', hint:'A titled group of blocks', choices:SECTION_STARTERS },
   { type: 'table', label: 'Table', icon: 'table', hint: '' },
   { type:'tabs', label:'Tabs', icon:'tabs', hint:'Group blocks into switchable sections' },
   { type:'columns', label:'Layout', icon:'columns', hint:'Columns', choices:[
@@ -145,7 +154,7 @@ function blockMatches(item: SlashItem, query: string): boolean {
 
 function exactBlockChoice(item: SlashItem, query: string): SlashItem | undefined {
   const term = query.trim().toLowerCase()
-  if (term) return item.choices?.find(choice => [choice.label.toLowerCase(), choice.type, choice.hint].includes(term))
+  if (term) return item.choices?.find(choice => [choice.label.toLowerCase(), choice.type==='section' ? undefined : choice.type, choice.hint].includes(term))
 }
 
 function BlockLibrary({ catalog, panelsOnly, close, choose, templates }: {
@@ -154,7 +163,7 @@ function BlockLibrary({ catalog, panelsOnly, close, choose, templates }: {
   const pins = useData(d => d.settings.blockPins)
   const [family, setFamily] = useState<SlashItem | null>(null)
   const entry = (item: SlashItem, group = blockCategory(item)): CatalogEntry => {
-    const key = [item.type, item.initial && item.label, item.tool, item.panel, item.creative, item.cols, item.databaseStarter].filter(Boolean).join(':')
+    const key = [item.type, item.initial && item.label, item.tool, item.panel, item.creative, item.cols, item.databaseStarter, item.sectionStart].filter(Boolean).join(':')
     const id = item.choices ? `family:${key}` : key
     return {
       id, label: item.label, icon: item.icon, group, description: item.hint || undefined, tagKey: panelsOnly ? item.tagKey : undefined,
@@ -216,6 +225,19 @@ const bgColor = (c?: string): string | undefined => (!c ? undefined : c.startsWi
 const EMPTY: Block[] = []
 const NONE: string[] = []
 const hasBlockContent = (block: Block): boolean => block.type !== 'p' || !!block.text || !!block.tags?.length
+
+function countWords(blocks:Block[]):number {
+  return blocks.reduce((total,block)=>total + (block.text.match(/\S+/g)?.length ?? 0) +
+    (block.cols?.reduce((sum,group)=>sum+countWords(group),0) ?? 0),0)
+}
+
+function sectionDraft(start?: SectionStarter, text = ''): Pick<Block,'type'|'text'|'cols'|'open'> {
+  const content: Block[] = []
+  if (text || start==='p') content.push({ id:uid(),type:'p',text })
+  if (start==='todo') content.push({id:uid(),type:'todo',text:''})
+  if (start==='table') content.push({id:uid(),type:'table',text:'',rows:[['',''],['','']]})
+  return { type:'section',text:'',cols:[content],open:true }
+}
 
 function unwrapLayout(layout: Block, blocks: Block[]): Block[] {
   const content: Block[] = blocks.length ? blocks : [{ id: uid(), type: 'p', text: '' }]
@@ -340,9 +362,9 @@ const INLINE_COLORS = ['red', 'orange', 'green', 'blue', 'purple', 'gray']
 
 const BlockRow = memo(function BlockRow({ render }: { b: Block; deps: string; render: () => JSX.Element }): JSX.Element { return render() }, (a, z) => a.b === z.b && a.deps === z.deps)
 
-export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: string; locked?: boolean; col?: ColumnRef; compatibleOnly?: boolean }): JSX.Element {
+export function BlockEditor({ pageId, locked, col, compatibleOnly, sectionBody }: { pageId: string; locked?: boolean; col?: ColumnRef; compatibleOnly?: boolean; sectionBody?: boolean }): JSX.Element {
   const slashCatalog = compatibleOnly
-    ? DOCUMENT_BLOCKS.filter(item => TEXT_TYPES.has(item.type) || ['table', 'divider', 'image', 'bookmark', 'link', 'columns'].includes(item.type))
+    ? DOCUMENT_BLOCKS.filter(item => TEXT_TYPES.has(item.type) || ['table', 'divider', 'image', 'bookmark', 'link', 'columns', 'section'].includes(item.type))
     : DOCUMENT_BLOCKS
   const panelCatalog = useMemo(() => compatibleOnly ? PANEL_BLOCKS.filter(item => item.type === 'mood-board')
     : [...PANEL_BLOCKS, ...inlinePanelBlocks()], [compatibleOnly])
@@ -549,6 +571,11 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
       const exact = exactBlockChoice(s, query)
       if(exact)applyInsert(id,exact)
       else setVariants({id,item:s})
+      return
+    }
+    if (s.type==='section') {
+      setBlock(id,block=>Object.assign(block,sectionDraft(s.sectionStart,block.text.replace(/\/[^/]*$/, ''))))
+      focusBlock(id,'start')
       return
     }
     const workflow=s.panel&&isWorkflowType(s.panel)?s.panel:undefined
@@ -873,6 +900,15 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
       items.push({label:next==='tabs'?'Show as tabs':'Show as columns',disabled:next==='columns'&&(b.cols?.length??0)>12,
         onClick:()=>setBlock(id,block=>{block.type=next})})
     }
+    if (b.type==='section') items.push({label:'Unwrap section',icon:'rows',onClick:()=>edit(list=>{
+      const index = list.findIndex(item=>item.id===id)
+      if (index<0) return
+      const section = list[index]
+      const {cols,open,...heading} = section
+      const body = (cols?.[0] ?? []).filter(hasBlockContent)
+      const content: Block[] = section.text.trim() ? [{...heading,type:'h2'},...body] : body
+      list.splice(index,1,...unwrapLayout(section,content))
+    })})
     if (b.type === 'columns') {
       const n = b.cols?.length ?? 0
       items.push({ divider: true, label: '' },
@@ -992,7 +1028,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
         const n = num
         // A row draws again only when its block or its place changes, so typing in one line of a
         // long page doesn't redraw every other line. Handlers read the editor's latest state.
-        const deps = `${pageId}|${idx}|${n}|${locked ? 1 : 0}|${spell ? 1 : 0}|${dragOver?.slice(1) === b.id ? dragOver[0] : ''}|${selIds.includes(b.id) ? 1 : 0}|${blocks.length === 1 ? 1 : 0}`
+        const deps = `${pageId}|${idx}|${n}|${locked ? 1 : 0}|${spell ? 1 : 0}|${dragOver?.slice(1) === b.id ? dragOver[0] : ''}|${selIds.includes(b.id) ? 1 : 0}|${blocks.length === 1 ? 1 : 0}|${compatibleOnly ? 1 : 0}`
         return <BlockRow key={b.id} b={b} deps={deps} render={() => {
         const set = (fn: (x: Block) => void, key?: string): void => setBlock(b.id, fn, key)
         const isToggle = TOGGLES.has(b.type)
@@ -1030,6 +1066,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
           case 'link': content = <LinkBlock block={b} pageId={pageId} locked={locked} set={set} />; break
           case 'synced': content = <SyncedBlock block={b} locked={locked} />; break
           case 'tabs': content = <TabsBlock block={b} pageId={pageId} locked={locked} compatibleOnly={compatibleOnly} set={set} />; break
+          case 'section': content = <SectionBlock block={b} pageId={pageId} locked={locked} compatibleOnly={compatibleOnly} set={set} />; break
           case 'tool': content = <InlineTool block={b} pageId={pageId} locked={locked} onPick={ref => set(x => { x.ref = ref })} />; break
           case 'database': content = <InlineDatabase block={b} pageId={pageId} locked={locked} set={set} />; break
           case 'columns':
@@ -1178,6 +1215,22 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
         )
         }} />
       })}
+      {!locked && sectionBody && <div className={`section-add-block${dragOver==='section-tail' ? ' drop-below' : ''}`}
+        onDragOver={event=>{
+          if (movingBlocks?.pageId!==pageId || movingBlocks.ids.some(id=>event.currentTarget.closest(`[data-block="${CSS.escape(id)}"]`))) return
+          event.preventDefault()
+          event.stopPropagation()
+          event.dataTransfer.dropEffect='move'
+          setDragOver('section-tail')
+        }} onDragLeave={()=>setDragOver(null)} onDrop={event=>{
+          if (movingBlocks?.pageId!==pageId) return
+          event.preventDefault()
+          event.stopPropagation()
+          moveBlocks(pageId,undefined,col,false)
+          setDragOver(null)
+        }}>
+        <Button small kind="ghost" icon="plus" className="section-insert-button" onClick={()=>openBlockPicker()}>Add block</Button>
+      </div>}
       {!locked && <div className="blocks-tail" role="button" tabIndex={0} aria-label="Insert a block"
         onContextMenu={event => showInsertContext(event)} onKeyDown={event => {
           if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
@@ -1295,6 +1348,48 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly }: { pageId: s
       )}
     </div>
   )
+}
+
+function SectionBlock({block,pageId,locked,compatibleOnly,set}: {
+  block:Block; pageId:string; locked?:boolean; compatibleOnly?:boolean; set:(edit:(block:Block)=>void,key?:string)=>void
+}):JSX.Element {
+  const bodyId = useId()
+  const root = useRef<HTMLElement>(null)
+  const open = block.open!==false
+  const children = block.cols?.[0] ?? EMPTY
+  useEffect(()=>{
+    if (open || !children.length) return
+    const reveal = (event:Event):void=>{
+      if (event instanceof CustomEvent && typeof event.detail==='string' && findBlock(children,event.detail)) {
+        set(section=>{section.open=true})
+      }
+    }
+    window.addEventListener('desk:reveal-block',reveal)
+    return ()=>window.removeEventListener('desk:reveal-block',reveal)
+  },[open,children,set])
+  return <section className="page-section" ref={root} aria-label={block.text.trim() || 'Untitled section'}>
+    <header className="page-section-header">
+      <button type="button" className="icon-btn section-disclosure" aria-label={open ? 'Collapse section' : 'Expand section'}
+        aria-expanded={open} aria-controls={bodyId} onClick={()=>set(section=>{section.open=!open})}>
+        <Icon name={open ? 'down' : 'right'} size={15}/>
+      </button>
+      {locked ? <h2 className="page-section-title">{block.text.trim() || 'Untitled section'}</h2> :
+        <textarea rows={1} className="autotext bt page-section-title" aria-label="Section title" placeholder="Section title" value={block.text}
+          ref={element=>{if(element)refs.set(block.id,element);else refs.delete(block.id)}}
+          onChange={event=>set(section=>{section.text=event.target.value.replace(/[\r\n]+/g,' ')},'section-title:'+block.id)}
+          onKeyDown={event=>{
+            if (event.key!=='Enter' || event.nativeEvent.isComposing) return
+            event.preventDefault()
+            if (!open) set(section=>{section.open=true})
+            const first = children[0]
+            if (first && (TEXT_TYPES.has(first.type) || first.type==='section')) focusBlock(first.id,'start')
+            else requestAnimationFrame(()=>root.current?.querySelector<HTMLElement>('.page-section-body :is(input, textarea, .section-insert-button)')?.focus())
+          }}/>}
+    </header>
+    <div id={bodyId} className="page-section-body" hidden={!open}>
+      {open && <BlockEditor pageId={pageId} locked={locked} compatibleOnly={compatibleOnly} col={{block:block.id,index:0}} sectionBody />}
+    </div>
+  </section>
 }
 
 function InlineTool({ block, pageId, locked, onPick }: { block: Block; pageId: string; locked?: boolean; onPick: (id: string) => void }): JSX.Element {
@@ -1564,6 +1659,9 @@ function useBlockSelection(pageId: string, root: React.RefObject<HTMLDivElement>
     const scroller = doc?.closest<HTMLElement>('.scroll')
     if (!doc || !scroller) return
     let start: { x: number; y: number; top: number } | null = null
+    let textRange: { row:HTMLElement; editor:HTMLElement; column?:ColumnRef } | null = null
+    let textActive = false
+    let keyboardRange: { ids:string[]; anchor:number; edge:number } | undefined
     let active = false
     let last = { x: 0, y: 0 }
     let raf = 0
@@ -1575,6 +1673,27 @@ function useBlockSelection(pageId: string, root: React.RefObject<HTMLDivElement>
       }
     }
     const update = (): void => {
+      if (textRange) {
+        const {row,editor,column} = textRange
+        const rows = Array.from(editor.querySelectorAll<HTMLElement>(':scope > .block'))
+        const first = rows.indexOf(row)
+        if (first<0) return
+        let lastIndex = rows.findIndex(item=>item.getBoundingClientRect().bottom>last.y)
+        if (lastIndex<0) lastIndex=rows.length-1
+        if (!textActive && lastIndex===first) return
+        if (!textActive) {
+          textActive=true
+          const field = document.activeElement
+          if (field instanceof HTMLTextAreaElement && row.contains(field)) {
+            field.setSelectionRange(field.selectionStart,field.selectionStart)
+            field.blur()
+          }
+          window.getSelection()?.removeAllRanges()
+          raf=requestAnimationFrame(tick)
+        }
+        select(rows.slice(Math.min(first,lastIndex),Math.max(first,lastIndex)+1).map(item=>item.dataset.block!),column)
+        return
+      }
       if (!start) return
       const sy = start.y - (scroller.scrollTop - start.top)
       const x1 = Math.min(start.x, last.x), x2 = Math.max(start.x, last.x)
@@ -1585,7 +1704,7 @@ function useBlockSelection(pageId: string, root: React.RefObject<HTMLDivElement>
     }
     // Near the top or bottom edge the page scrolls while the box is dragged.
     const tick = (): void => {
-      if (!active) return
+      if (!active && !textActive) return
       const r = scroller.getBoundingClientRect()
       const edge = 46
       const v = last.y < r.top + edge ? -Math.ceil((r.top + edge - last.y) / 3) : last.y > r.bottom - edge ? Math.ceil((last.y - r.bottom + edge) / 3) : 0
@@ -1598,13 +1717,30 @@ function useBlockSelection(pageId: string, root: React.RefObject<HTMLDivElement>
       const t = e.target as HTMLElement
       if (!scroller.contains(t) || t.closest('.popover, .modal')) return
       if (t === scroller && e.offsetX >= scroller.clientWidth) return // the scrollbar
-      if (t.closest(NO_BOX)) { if (!t.closest('.block-gutter')) clearSelection(); return }
+      eatClick=false
+      if (t.closest(NO_BOX)) {
+        if (!t.closest('.block-gutter')) clearSelection()
+        const row = t.closest<HTMLElement>('.block')
+        const editor = row?.parentElement
+        if (t.closest('textarea.bt,.rich') && row && editor?.classList.contains('blocks') && doc.contains(editor)) {
+          const owner = editor.dataset.columnOwner
+          textRange={row,editor,column:owner ? {block:owner,index:Number(editor.dataset.columnIndex)} : undefined}
+          last={x:e.clientX,y:e.clientY}
+        }
+        return
+      }
       clearSelection()
       start = { x: e.clientX, y: e.clientY, top: scroller.scrollTop }
       last = { x: e.clientX, y: e.clientY }
       e.preventDefault()
     }
     const move = (e: MouseEvent): void => {
+      if (textRange) {
+        last={x:e.clientX,y:e.clientY}
+        update()
+        if (textActive) e.preventDefault()
+        return
+      }
       if (!start) return
       last = { x: e.clientX, y: e.clientY }
       if (!active && Math.hypot(last.x - start.x, last.y - start.y) > 5) {
@@ -1615,9 +1751,11 @@ function useBlockSelection(pageId: string, root: React.RefObject<HTMLDivElement>
       if (active) update()
     }
     const up = (): void => {
-      if (active) eatClick = true
+      if (active || textActive) eatClick = true
       start = null
       active = false
+      textRange = null
+      textActive = false
       cancelAnimationFrame(raf)
       setBox(null)
     }
@@ -1665,7 +1803,7 @@ function useBlockSelection(pageId: string, root: React.RefObject<HTMLDivElement>
         e.preventDefault()
         const copies = picked.map(cloneBlock)
         edit((bs) => { const lastIdx = Math.max(...picked.map((p) => bs.findIndex((x) => x.id === p.id))); bs.splice(lastIdx + 1, 0, ...copies) })
-        select(copies.map((c) => c.id))
+        select(copies.map((c) => c.id),column)
       } else if (e.key === 'Tab' && !locked) {
         e.preventDefault()
         edit((bs) => { for (const b of bs) if (ids.has(b.id) && ['p', 'todo', 'bullet', 'number'].includes(b.type)) b.indent = Math.max(0, Math.min(4, (b.indent ?? 0) + (e.shiftKey ? -1 : 1))) })
@@ -1677,9 +1815,19 @@ function useBlockSelection(pageId: string, root: React.RefObject<HTMLDivElement>
         e.preventDefault()
         const idx = blocks.map((b) => b.id)
         const ends = picked.map((p) => idx.indexOf(p.id))
-        const at = e.key === 'ArrowUp' ? Math.max(0, Math.min(...ends) - 1) : Math.min(idx.length - 1, Math.max(...ends) + 1)
-        if (e.shiftKey) select(idx.slice(Math.min(at, ...ends), Math.max(at, ...ends) + 1), column)
-        else select([idx[at]], column)
+        const up = e.key==='ArrowUp'
+        const first = Math.min(...ends), last = Math.max(...ends)
+        const range = e.shiftKey && keyboardRange?.ids===sel.ids ? keyboardRange : undefined
+        const edge = range?.edge ?? (up ? first : last)
+        const at = Math.max(0,Math.min(idx.length-1,edge+(up ? -1 : 1)))
+        if (e.shiftKey) {
+          const anchor = range?.anchor ?? (up ? last : first)
+          select(idx.slice(Math.min(anchor,at),Math.max(anchor,at)+1),column)
+          keyboardRange={ids:useSelection.getState().ids,anchor,edge:at}
+        } else {
+          select([idx[at]],column)
+          keyboardRange=undefined
+        }
       }
     }
     window.addEventListener('mousedown', down)
@@ -1731,7 +1879,7 @@ export function DocPage({ pageId }: { pageId: string }): JSX.Element {
   const root = useRef<HTMLDivElement>(null)
   const box = useBlockSelection(pageId, root, locked)
   const showWords = useData(d => d.pages[pageId]?.view?.wordCount !== false)
-  const words = useData((d) => (d.pages[pageId]?.blocks ?? []).reduce((a, b) => a + (b.text.trim() ? b.text.trim().split(/\s+/).length : 0), 0))
+  const words = useData(d=>countWords(d.pages[pageId]?.blocks ?? []))
   useEffect(() => {
     // Focus the first block of a fresh empty page.
     const page = (window as any).__lastCreated

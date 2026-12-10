@@ -1,6 +1,7 @@
 import type { LauncherKind, LauncherPickMode, LaunchRequest } from '../shared/desktop-launcher'
 import type { AudioDirection, SystemSetting } from '../shared/system-controls'
 import type { DesktopGrid, PanelDragMode } from '../shared/desktop-grid'
+import type { BrightnessMethod } from '../shared/brightness'
 import { contextBridge, ipcRenderer } from 'electron'
 
 const api = {
@@ -56,8 +57,9 @@ const api = {
   linkInfo: (url: string) => ipcRenderer.invoke('net:linkInfo', url),
   displays: () => ipcRenderer.invoke('app:displays'),
   brightness: {
-    read: (force?: boolean) => ipcRenderer.invoke('brightness:read', force),
-    set: (ids: string[], percent: number) => ipcRenderer.invoke('brightness:set', ids, percent)
+    read: (force?: boolean, method?: BrightnessMethod) => ipcRenderer.invoke('brightness:read',force,method),
+    set: (ids: string[], percent: number, method?: BrightnessMethod) => ipcRenderer.invoke('brightness:set',ids,percent,method),
+    resetSoftware: () => ipcRenderer.invoke('brightness:reset-software')
   },
   systemControls: {
     open: (id:SystemSetting) => ipcRenderer.invoke('system:settings',id),

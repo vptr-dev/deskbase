@@ -28,6 +28,7 @@ import { WidgetBody, widgetDef, widgetTitle } from '../components/Widgets'
 import { DocContext } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { DESK_LOOKS } from '../components/WidgetConfig'
+import { copiedPanelConfig, copyPanels, type PanelCopy } from './panelClipboard'
 
 // ---------- shared UI state ----------
 interface DeskUi { editing: boolean; selected: string | null; adding?: boolean; customizing?: boolean; expandedGroups: Record<string, boolean> }
@@ -103,7 +104,7 @@ function useScreenPos(doc: Document, x: number, y: number): { x: number; y: numb
   return pos
 }
 
-function Frost({ doc, w, material, radius, amount: blur }: { doc: Document; w: DeskWidget; material: string; radius: number|string; amount: number }): JSX.Element | null {
+function Frost({ doc, w, material, radius, amount: blur, squircle }: { doc: Document; w: DeskWidget; material: string; radius: number|string; amount: number; squircle?:boolean }): JSX.Element | null {
   const wp = useWall((s) => s.wp)
   const displays = useWall((s) => s.displays)
   const sat = useData((d) => d.settings.look.saturation)
@@ -116,7 +117,7 @@ function Frost({ doc, w, material, radius, amount: blur }: { doc: Document; w: D
   const amount = Math.round((blur ?? 28) * (material === 'acrylic' ? 1.8 : 1))
   const margin = Math.min(48, Math.max(8, amount))
   return (
-    <div className="dw-frost" style={{ borderRadius: radius }} aria-hidden>
+    <div className={squircle ? 'dw-frost panel-squircle' : 'dw-frost'} style={{ borderRadius: radius }} aria-hidden>
       <div className="dw-frost-img" style={{
         inset: -margin,
         backgroundImage: `url("${img.url}")`, backgroundSize: `${d.bounds.width}px ${d.bounds.height}px`,
@@ -527,6 +528,45 @@ export async function addDesktopWidget(type: WidgetType, init: Partial<DeskWidge
   return id
 }
 
+export function desktopPanelCopy(panel: DeskWidget): PanelCopy {
+  const data = getData()
+  const link = panel.config.deskLink as WidgetSource | undefined
+  const owner = link?.page && data.pages[link.page]
+  const source = link && owner && owner.view?.desktopPanelSources && link.id===`panel-${panel.id}` ? linkedPanel(data,link) : undefined
+  const config = source ? desktopPanelConfig(source,panel) : panel.config
+  if (source) delete config.deskLink
+  return {type:source?.type ?? panel.type,title:panel.title ?? source?.title,config,style:desktopPanelStyle(panel,data),w:panel.w,h:panel.h,desktop:true}
+}
+
+export async function pasteDesktopPanels(copies: PanelCopy[]): Promise<void> {
+  if (!copies.length) return
+  const space = getData().desktop.active
+  const area = await desktopWorkArea()
+  const ids: string[] = []
+  act(data=>{
+    if (data.desktop.active!==space) return
+    const placed = activePanels(data.desktop).filter(panel=>panel.w>0 && panel.h>0 && !panel.hidden)
+    for (const copy of copies) {
+      const [width,height] = panelSize(copy.type)
+      const w = Math.max(MIN_PANEL_WIDTH,Math.min(area.width-48,copy.desktop && copy.w>0 ? copy.w : width))
+      const h = Math.max(MIN_PANEL_HEIGHT,Math.min(area.height-48,copy.desktop && copy.h>0 ? copy.h : height))
+      const position = freePanelPosition(area,placed,w,h)
+      if (!position) continue
+      const panel: DeskWidget = { id:uid(),type:copy.type,title:copy.title,config:copiedPanelConfig(copy,true),style:{...copy.style},
+        ...position,w,h,layer:'desktop',space,createdAt:Date.now() }
+      ensureDesktopPanelSource(data,panel,widgetDef(copy.type).name)
+      placed.push(panel)
+      data.desktop.widgets.push(panel)
+      ids.push(panel.id)
+    }
+    if (ids.length) data.desktop.enabled = true
+  })
+  if (ids.length) useDesk.setState({selected:ids.at(-1) ?? null})
+  if (ids.length===copies.length) toast(`${ids.length} ${ids.length===1 ? 'panel' : 'panels'} pasted`,{undo:true})
+  else if (ids.length) toast(`Pasted ${ids.length} of ${copies.length} panels. The display is full.`,{undo:true})
+  else toast('There is no free space for the copied panels.')
+}
+
 export function showPageOnDesktop(pageId: string): void {
   const page=getData().pages[pageId]
   const panel=page && !page.deletedAt ? pagePanel(page) : undefined
@@ -554,6 +594,7 @@ export function runCommand(id: string, cmd: string): void {
   if (cmd === 'lock-all' || cmd === 'lock') { setDeskEditing(false); return }
   if (!w) return
   switch (cmd) {
+    case 'copy': copyPanels([desktopPanelCopy(w)]); break
     case 'reset-position': void resetDesktopPanelPosition(id); break
     case 'edit': {
       if (!panelInWorkspace(w,getData().desktop.active) && w.space) switchSpace(w.space)
@@ -683,7 +724,9 @@ function deskAppearance(w:DeskWidget,data:AppData) {
 export function desktopPanelStyle(w: DeskWidget, data: AppData): WidgetStyle {
   const link = w.config.deskLink as WidgetSource | undefined
   const shared = link ? linkedPanel(data, link)?.style : undefined
-  return fullStyle(shared ? { ...data.desktop.style, ...shared } : data.desktop.style, w.style, surfaceMaterial(data.settings.look, true))
+  const style = fullStyle(shared ? { ...data.desktop.style, ...shared } : data.desktop.style, w.style, surfaceMaterial(data.settings.look, true))
+  if (data.settings.efficientPanels && frosted(style.material)) style.material = 'tint'
+  return style
 }
 
 // ---------- the widget inside its window ----------
@@ -770,7 +813,7 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
 
   return (
     <DocContext.Provider value={doc}>
-      {frosted(st.material) && <Frost doc={doc} w={w} material={st.material} radius={String(joinStyle?.borderRadius ?? st.radius+'px')} amount={st.blur} />}
+      {frosted(st.material) && <Frost doc={doc} w={w} material={st.material} radius={String(joinStyle?.borderRadius ?? st.radius+'px')} amount={st.blur} squircle={st.cornerShape==='squircle'} />}
       <WidgetActionHost widget={widget} name={title || widgetDef(widget.type).name} source={{page:null,id}}
         namedSource={origin} desktopId={id} patchConfig={!link || (source && !origin?.pageView) ? setContent : undefined}
         resetTimer={() => setContent(config => { config.endsAt = null; config.left = null })}
@@ -782,6 +825,7 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
           ] : []),
           { label: editing ? 'Switch to desktop View' : 'Switch to desktop Edit', icon: editing ? 'eye' : 'edit', onClick: () => setDeskEditing(!editing) },
           { label: 'Panel settings', icon: 'settings', onClick: () => { runCommand(id, 'edit'); void api.showMain() } },
+          { label: 'Copy panel', icon:'copy', onClick:()=>runCommand(id,'copy') },
           { label: 'Remove panel', icon: 'trash', onClick: () => runCommand(id, 'remove') },
           ...(editing ? [
           { label: 'Reset panel position', icon: 'refresh', onClick: () => runCommand(id, 'reset-position') },
@@ -1132,7 +1176,7 @@ export function startDesktop(): () => void {
     const afterGroups = pageGroups(s.data.pages)
     const changedGroups = beforeGroups!==afterGroups && (beforeGroups.length!==afterGroups.length ||
       afterGroups.some((group,index)=>group.config!==beforeGroups[index]?.config))
-    if (s.data.desktop !== last || surface !== lastSurface || changedSource || changedGroups) {
+    if (s.data.desktop !== last || surface !== lastSurface || changedSource || changedGroups || s.data.settings.efficientPanels !== previous.data.settings.efficientPanels) {
       last = s.data.desktop; lastSurface = surface
       syncGrid(last)
       reconcile(); syncWall()

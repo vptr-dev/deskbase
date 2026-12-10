@@ -147,13 +147,19 @@ const host = (url: string): string => { try { return new URL(url).hostname.repla
 
 // ---------- table of contents ----------
 
-const HEAD_LEVEL: Record<string, number> = { h1: 1, h2: 2, h3: 3, 'toggle-h1': 1, 'toggle-h2': 2, 'toggle-h3': 3 }
+const HEAD_LEVEL: Record<string, number> = { h1: 1, h2: 2, h3: 3, 'toggle-h1': 1, 'toggle-h2': 2, 'toggle-h3': 3, section:2 }
 
-function outlineHeadings(blocks: Block[]): { id: string; text: string; level: number }[] {
-  return blocks.flatMap(block => [
-    ...(HEAD_LEVEL[block.type] && block.text.trim() ? [{ id: block.id, text: plainText(block.text), level: HEAD_LEVEL[block.type] }] : []),
-    ...(block.cols ?? []).flatMap(outlineHeadings)
-  ])
+function outlineHeadings(blocks: Block[], minimumLevel = 1): { id: string; text: string; level: number }[] {
+  return blocks.flatMap(block => {
+    const heading = HEAD_LEVEL[block.type]
+    const level = Math.max(minimumLevel,heading ?? 0)
+    const childrenLevel = block.type==='section' ? Math.min(3,level+1) : minimumLevel
+    const text = heading ? (block.type==='section' ? block.text : plainText(block.text)).trim() : ''
+    return [
+      ...(text ? [{id:block.id,text,level}] : []),
+      ...(block.cols ?? []).flatMap(group=>outlineHeadings(group,childrenLevel))
+    ]
+  })
 }
 
 function headingParents(blocks: Block[], id: string): string[] | undefined {
@@ -164,10 +170,21 @@ function headingParents(blocks: Block[], id: string): string[] | undefined {
     if (block.id === id) return closed.map(item => item.id)
     for (const col of block.cols ?? []) {
       const parents = headingParents(col, id)
-      if (parents) return [...closed.map(item => item.id), ...parents]
+      if (parents) return [...closed.map(item => item.id), ...(block.type==='section' && block.open===false ? [block.id] : []), ...parents]
     }
     if (block.type.startsWith('toggle') && !block.open) closed.push({ id: block.id, indent })
   }
+}
+
+function revealHeading(pageId: string, blocks: Block[], id: string): void {
+  const parents = headingParents(blocks,id) ?? []
+  if (parents.length) updatePage(pageId,page=>{
+    for (const parent of parents) {
+      const block = findBlock(page.blocks,parent)
+      if (block) block.open = true
+    }
+  })
+  window.dispatchEvent(new CustomEvent('desk:reveal-block',{detail:id}))
 }
 
 export function PageOutline({ pageId }: { pageId: string }): JSX.Element {
@@ -194,14 +211,7 @@ export function PageOutline({ pageId }: { pageId: string }): JSX.Element {
   }, [heads])
   function jump(id: string): void {
     const pane = nav.current?.closest('.tab-pane')
-    const parents = headingParents(blocks ?? [], id) ?? []
-    if (parents.length) updatePage(pageId, p => {
-      for (const parent of parents) {
-        const block = findBlock(p.blocks, parent)
-        if (block) block.open = true
-      }
-    })
-    window.dispatchEvent(new CustomEvent('desk:reveal-block', { detail: id }))
+    revealHeading(pageId,blocks ?? [],id)
     requestAnimationFrame(() => requestAnimationFrame(() => {
       const target = pane?.querySelector(`[data-block="${CSS.escape(id)}"]`)
       if (!target) return
@@ -225,7 +235,10 @@ export function TocBlock({ pageId }: { pageId: string }): JSX.Element {
   return (
     <nav className="toc">
       {heads.map((h) => (
-        <button key={h.id} className={`toc-item toc-${h.level}`} onClick={() => scrollToBlock(h.id)}>{h.text}</button>
+        <button key={h.id} className={`toc-item toc-${h.level}`} onClick={() => {
+          revealHeading(pageId,blocks ?? [],h.id)
+          requestAnimationFrame(()=>requestAnimationFrame(()=>scrollToBlock(h.id)))
+        }}>{h.text}</button>
       ))}
     </nav>
   )

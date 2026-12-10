@@ -124,6 +124,7 @@ export function SettingsPage(): JSX.Element {
   const target = useApp((st) => st.settingsTarget)
   const SECTIONS = [
     { id: 'general', label: 'General', icon: 'settings' },
+    { id: 'performance', label: 'Performance', icon: 'gauge' },
     { id: 'assistant', label: 'Assistant', icon: 'sparkles' },
     { id: 'data', label: 'Data & backups', icon: 'database' },
     { id: 'updates', label: 'Updates', icon: 'download' },
@@ -212,6 +213,13 @@ export function SettingsPage(): JSX.Element {
             <Row label="Keyboard shortcuts"><Button small icon="keyboard" onClick={() => openView('@keybinds')}>Open keybinds</Button></Row>
             {isDesktop && <Row label="Quick add hotkey" sub="Add a task from anywhere"><Toggle checked={s.quickAddHotkey} onChange={(v) => set((x) => { x.quickAddHotkey = v })} /></Row>}
             </PreferenceGroup>
+          </section>
+          <section className="set-section glass" data-section="performance">
+            <h3>Performance</h3>
+            <Row label="Efficient panel rendering" sub="Use a solid tint for desktop blur and skip automatic text shrinking.">
+              <Toggle checked={!!s.efficientPanels} onChange={value=>set(settings=>{settings.efficientPanels=value})}/>
+            </Row>
+            <Row label="Reduce motion"><Toggle checked={s.reduceMotion} onChange={value=>set(settings=>{settings.reduceMotion=value})}/></Row>
           </section>
           <section className="set-section glass" data-section="assistant"><AssistantSettings /></section>
           <section className="set-section glass" data-section="data">

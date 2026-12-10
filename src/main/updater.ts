@@ -19,9 +19,9 @@ function send(s: UpdateStatus): void {
   win?.webContents.send('updater:status', s)
 }
 
-export function initUpdater(w: BrowserWindow): void {
+export function initUpdater(w: BrowserWindow, testBuild = false): void {
   win = w
-  if (!app.isPackaged) {
+  if (!app.isPackaged || testBuild) {
     status = { state: 'dev' }
     return
   }

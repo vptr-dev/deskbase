@@ -1,5 +1,7 @@
 import { resizePanel, type ResizeEdge } from '../../../shared/desktop-grid'
 import { PanelResizeEdges } from '../components/PanelResizeEdges'
+import { BulkPanelAppearance, PanelBulkTools } from '../components/PanelBulkTools'
+import { copiedPanelConfig, copyPanels, usePanelClipboard, type PanelCopy } from '../lib/panelClipboard'
 import { requiresWindowsPanel } from '../../../shared/page-panel-sources'
 import { panelLayout } from '../../../shared/panel-layout'
 import { groupPanelChoices, panelFamily } from '../../../shared/panel-families'
@@ -57,6 +59,23 @@ function reflowPanels(widgets: Widget[], columns: number): void {
     if (placed.some(other => overlap(widget, other))) Object.assign(widget, freeSpot(placed, widget.w, widget.h, columns))
     placed.push(widget)
   }
+}
+
+function closeDashboardGaps(pageId: string): void {
+  let moved = false
+  act(data=>{
+    const page = data.pages[pageId]
+    if (!page?.widgets || page.locked || page.deletedAt) return
+    const bottom: number[] = []
+    for (const panel of [...page.widgets].sort((a,b)=>a.y-b.y || a.x-b.x)) {
+      let y = 0
+      for (let x=panel.x; x<panel.x+panel.w; x++) y = Math.max(y,bottom[x] ?? 0)
+      if (panel.y !== y) { panel.y = y; moved = true }
+      for (let x=panel.x; x<panel.x+panel.w; x++) bottom[x] = y+panel.h
+    }
+  })
+  if (moved) toast('Gaps closed',{undo:true})
+  else toast('Panels are already aligned to the top')
 }
 
 /** Widget picker grouped by kind. Used by dashboards and the desktop. */
@@ -153,6 +172,9 @@ function AddWidgetDialog({ pageId, onClose }: { pageId: string; onClose: () => v
   const [linking,setLinking] = useState(false)
   const [previewSize,setPreviewSize] = useState<'compact'|'wide'>('wide')
   const [tab, setTab] = useState<'content'|'layout'|'style'>('content')
+  const previewStyle = fullStyle(DASH_STYLE,draft?.style,surfaceMaterial(d.settings.look,false))
+  const previewTitle = draft && widgetTitle(draft,d)
+  const previewLayout = panelLayout(draft?.config.panelLayout)
   const makeDraft = (type: WidgetType): Widget => {
     const def = widgetDef(type)
     return {id:uid(),type,x:0,y:0,w:Math.min(def.w,cols),h:def.h,config:initialConfig(type,d,pageId),style:{}}
@@ -162,7 +184,9 @@ function AddWidgetDialog({ pageId, onClose }: { pageId: string; onClose: () => v
       const page = data.pages[pageId]
       if (!page || page.locked || page.deletedAt) return
       const widgets = page.widgets ??= []
-      widgets.push({...widget,...freeSpot(widgets,widget.w,widget.h,cols)})
+      const columns = page.view?.cols ?? 12
+      const width = Math.min(columns,widget.w)
+      widgets.push({...widget,w:width,...freeSpot(widgets,width,widget.h,columns)})
     })
     onClose()
   }
@@ -183,11 +207,13 @@ function AddWidgetDialog({ pageId, onClose }: { pageId: string; onClose: () => v
             <strong>{widgetDef(draft.type).name}</strong>
             <Segmented small value={previewSize} onChange={setPreviewSize} options={[{value:'compact',label:'Compact preview'},{value:'wide',label:'Wide preview'}]}/>
             <div className="panel-picker-preview" data-preview-size={previewSize} ref={node=>{if(node)node.inert=true}}>
-              <div className={`widget wt-${draft.type} ${widgetClass(fullStyle(DASH_STYLE,draft.style))}`} style={widgetVars(fullStyle(DASH_STYLE,draft.style))}>
+              <div className={`widget wt-${draft.type} ${widgetClass(previewStyle)}`} data-theme={previewStyle.theme === 'auto' ? undefined : previewStyle.theme} style={widgetVars(previewStyle)}>
+                {previewTitle && previewStyle.header && previewLayout.title !== 'hidden' && <div className="widget-head" data-position={previewLayout.title} data-align={previewLayout.titleAlign}><span className="widget-title ellipsis">{previewTitle}</span></div>}
                 <PanelBody config={draft.config}><WidgetBody w={draft} preview setConfig={()=>{}}/></PanelBody>
               </div>
             </div>
             <PanelSettingsTabs value={tab} onChange={setTab}/>
+            {tab==='layout' && <DashboardPanelSize panel={draft} columns={cols} save={(key,value)=>setDraft(current=>current && {...current,[key]:value})}/>}
             {tab==='style' ? <PanelAppearanceFields style={fullStyle(DASH_STYLE,draft.style)} inherit={draft.style}
               set={value=>setDraft(current=>current && {...current,style:{...current.style,...value}})}/>
               : <WidgetConfigFields key={draft.id} section={tab} w={draft} selfPageId={pageId} set={(key,value) => patch(x => { x.config[key]=value })} patch={patch}/>}
@@ -202,6 +228,24 @@ function AddWidgetDialog({ pageId, onClose }: { pageId: string; onClose: () => v
         choose={choice=>{if(addDashboardPanel(pageId,choice.source))onClose()}}/>}
     </Modal>
   )
+}
+
+function DashboardPanelSize({panel,columns,save}: {panel:Widget;columns:number;save:(key:'w'|'h',size:number)=>void}):JSX.Element {
+  return <div className="form-grid panel-form">{(['w','h'] as const).map(key=>{
+    const label = key==='w' ? 'Width in columns' : 'Height in rows'
+    const max = key==='w' ? columns : Math.max(panel.h,50)
+    return <Field key={key} label={label}><input className="input" type="number" min={1} max={max} aria-label={label} key={panel.id+':'+panel[key]} defaultValue={panel[key]}
+      onKeyDown={event=>{
+        if (event.key==='Escape') {event.stopPropagation();event.currentTarget.value=String(panel[key]);event.currentTarget.blur()}
+        if (event.key==='Enter') event.currentTarget.blur()
+      }}
+      onBlur={event=>{
+        const value = event.currentTarget.valueAsNumber
+        const size = Number.isFinite(value) ? Math.max(1,Math.min(max,Math.round(value))) : panel[key]
+        event.currentTarget.value=String(size)
+        if (size!==panel[key]) save(key,size)
+      }}/></Field>
+  })}</div>
 }
 
 function WidgetSettings({ pageId, w, onClose }: { pageId: string; w: Widget; onClose: () => void }): JSX.Element {
@@ -253,20 +297,8 @@ function WidgetSettings({ pageId, w, onClose }: { pageId: string; w: Widget; onC
           {canEdit && <WidgetConfigFields w={tab==='content' && source && !pageView ? source : rendering} section={tab} fixedSource={pageView}
             selfPageId={pageId} set={(key,value)=>editFields(panel=>{panel.config[key]=value})} patch={editFields}/>}
           {tab==='layout' && link && w.config.presentation && <Button small kind="ghost" onClick={()=>patch(panel=>{delete panel.config.presentation})}>Use source layout</Button>}
-          {tab==='layout' && <div className="form-grid panel-form">
-            {(['w','h'] as const).map(key=>{
-              const label=key==='w'?'Width in columns':'Height in rows'
-              const max=key==='w'?data.pages[pageId]?.view?.cols ?? 12:50
-              return <Field key={key} label={label}><input className="input" type="number" min={1} max={max} aria-label={label} key={w[key]} defaultValue={w[key]}
-                onKeyDown={event=>{if(event.key==='Enter')event.currentTarget.blur()}}
-                onBlur={event=>{
-                  const value=event.currentTarget.valueAsNumber
-                  const size=Number.isFinite(value)?Math.max(1,Math.min(max,Math.round(value))):w[key]
-                  event.currentTarget.value=String(size)
-                  placePanel(pageId,w.id,(panel,cols)=>({...panel,[key]:size,x:key==='w'?Math.min(panel.x,cols-size):panel.x}))
-                }}/></Field>
-            })}
-          </div>}
+          {tab==='layout' && <DashboardPanelSize panel={w} columns={data.pages[pageId]?.view?.cols ?? 12}
+            save={(key,size)=>placePanel(pageId,w.id,(panel,cols)=>({...panel,[key]:size,x:key==='w'?Math.min(panel.x,cols-size):panel.x}))}/>}
         </> : (
           <PanelAppearanceFields style={st} inherit={w.style} set={(p) => patch((x) => { x.style = { ...(x.style ?? {}), ...p } }, 'wstyle:' + w.id)} />
         )}
@@ -350,17 +382,75 @@ export function DashboardGrid({ pageId, bare, layoutReadOnly }: { pageId: string
   useEffect(() => () => cancelDrag.current?.(), [pageId, editing])
   const [settingsFor, setSettingsFor] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
+  const [bulkIds,setBulkIds] = useState<string[] | null>(null)
+  const [bulkAppearance,setBulkAppearance] = useState(false)
+  const clipboard = usePanelClipboard(state=>state.panels)
   useListen(id => { if (editing) setSettingsFor(id) })
   useEffect(() => {
     if (!editing) { setAdding(false); setSettingsFor(null) }
-  }, [editing])
+    setBulkIds(null); setBulkAppearance(false)
+  }, [editing,pageId])
   if (!page) return <div />
   const widgets = page.widgets ?? []
+  const picked = (bulkIds ?? []).flatMap(id=>widgets.find(widget=>widget.id===id) ?? [])
+  const reference = picked[0]
+  const selectPanel = (id:string):void=>setBulkIds(ids=>ids?.includes(id) ? ids.filter(value=>value!==id) : [...ids ?? [],id])
+  const styleOf = (panel:Widget):WidgetStyle=>fullStyle({ ...DASH_STYLE,...(panel.config.panelLink && linkedPanel(d,panel.config.panelLink)?.style) },panel.style,auto)
+  const copyOf = (panel:Widget):PanelCopy=>({type:panel.type,title:panel.title,config:panel.config,style:styleOf(panel),w:panel.w,h:panel.h,desktop:false})
+  const paste = ():void=>{
+    let count = 0
+    act(data=>{
+      const target = data.pages[pageId]
+      if (!target || target.locked || target.deletedAt) return
+      const items = target.widgets ??= []
+      const columns = target.view?.cols ?? 12
+      for (const panel of clipboard) {
+        const config = copiedPanelConfig(panel,false)
+        const link = config.panelLink as WidgetSource | undefined
+        const source = link && linkedPanel(data,link)
+        if (link?.pageView && link.page===pageId || (source?.type ?? panel.type)==='dashboard' && (source?.config ?? config).pageId===pageId) continue
+        const def = widgetDef(panel.type)
+        const w = Math.max(1,Math.min(columns,panel.desktop ? def.w : panel.w))
+        const h = Math.max(1,panel.desktop ? def.h : panel.h)
+        items.push({id:uid(),type:panel.type,title:panel.title,config,style:{...panel.style},w,h,...freeSpot(items,w,h,columns)})
+        count++
+      }
+    })
+    if (count===clipboard.length) toast(`${count} ${count===1 ? 'panel' : 'panels'} pasted`,{undo:true})
+    else if (count) toast(`Pasted ${count} of ${clipboard.length} panels`,{undo:true})
+    else toast('A dashboard cannot contain a copy of itself.')
+  }
+  const editBulk = (mode:'size'|'left'|'style',style?:Partial<WidgetStyle>):void=>{
+    if (!editing || !reference || picked.length<2) return
+    const ids = new Set(picked.map(panel=>panel.id))
+    act(data=>{
+      const page = data.pages[pageId]
+      if (!page?.widgets || page.locked || page.deletedAt) return
+      const columns = page.view?.cols ?? 12
+      const ordered = [...page.widgets].sort((a,b)=>a.y-b.y || a.x-b.x)
+      const anchor = Math.min(reference.x,columns-Math.max(...picked.map(panel=>panel.w)))
+      const placed:Widget[] = []
+      for (const panel of ordered) {
+        if (ids.has(panel.id)) {
+          if (mode==='style') panel.style={...panel.style,...style}
+          if (mode==='size') {panel.w=Math.min(columns,reference.w);panel.h=reference.h;panel.x=Math.min(panel.x,columns-panel.w)}
+          if (mode==='left') panel.x = Math.max(0,anchor)
+        }
+        if (mode!=='style') {
+          let other = placed.find(candidate=>overlap(panel,candidate))
+          while (other) {panel.y=other.y+other.h;other=placed.find(candidate=>overlap(panel,candidate))}
+          placed.push(panel)
+        }
+      }
+    })
+    toast(`${ids.size} panels updated`,{undo:true})
+  }
 
   const startDrag = (e: React.PointerEvent, w: Widget, mode: GridGesture): void => {
     if (e.button !== 0 || !e.isPrimary) return
     e.preventDefault()
     e.stopPropagation()
+    if (mode==='move' && (bulkIds || e.shiftKey || e.ctrlKey || e.metaKey)) {selectPanel(w.id);return}
     const grid = gridRef.current
     if (!grid) return
     cancelDrag.current?.()
@@ -412,10 +502,19 @@ export function DashboardGrid({ pageId, bare, layoutReadOnly }: { pageId: string
   const rows = Math.max(1, ...widgets.map((w) => (drag?.id === w.id ? drag.y + drag.h : w.y + w.h))) + (editing ? 2 : 0)
   const settingsWidget = widgets.find((w) => w.id === settingsFor)
   return (
-    <div className={`dash ${editing ? 'editing' : ''} ${bare ? 'bare' : ''}`}>
+    <div className={`dash ${editing ? 'editing' : ''} ${bare ? 'bare' : ''}`} onKeyDown={event=>{
+      const target = event.target as HTMLElement
+      if (!editing || event.defaultPrevented || !event.currentTarget.contains(target) || target.closest('input, select, textarea, [contenteditable]') || !(event.ctrlKey || event.metaKey)) return
+      const panel = widgets.find(item=>item.id===target.closest<HTMLElement>('[data-panel-id]')?.dataset.panelId)
+      if(event.key.toLowerCase()==='c' && (picked.length || panel)) {event.preventDefault();copyPanels((picked.length ? picked : [panel!]).map(copyOf))}
+      if(event.key.toLowerCase()==='v' && clipboard.length) {event.preventDefault();paste()}
+    }}>
       {editing && (
         <div className="dash-toolbar">
             <Button small kind="primary" icon="plus" onClick={() => setAdding(true)}>Add panel</Button>
+            <details className="dashboard-layout-options">
+            <summary><Icon name="sliders-horizontal" size={15}/> Layout</summary>
+            <div className="dashboard-layout-fields">
             <span className="muted small">Columns</span>
             <Segmented small value={cols} onChange={(v) => updatePage(pageId, (p) => { p.view = { ...(p.view ?? {}), cols: v }; reflowPanels(p.widgets ?? [], v) })} options={[8, 12, 16, 20, 24].map((n) => ({ value: n, label: String(n) }))} />
             <label className="muted small" htmlFor={`dashboard-row-${pageId}`}>Row height</label>
@@ -425,9 +524,18 @@ export function DashboardGrid({ pageId, bare, layoutReadOnly }: { pageId: string
                 <option value={6}>Compact</option><option value={12}>Regular</option><option value={20}>Spacious</option>
               </select>
             </label>
-
+            {widgets.length > 0 && <Button small icon="arrow-up" onClick={()=>closeDashboardGaps(pageId)}>Close gaps</Button>}
+            </div>
+            </details>
         </div>
       )}
+      {editing && <PanelBulkTools selecting={bulkIds!==null} count={picked.length} canPaste={!!clipboard.length}
+        onToggle={()=>setBulkIds(ids=>ids ? null : [])} onAll={()=>setBulkIds(widgets.map(panel=>panel.id))} onClear={()=>setBulkIds([])}
+        onCopy={()=>copyPanels(picked.map(copyOf))} onPaste={paste} actions={[
+          {label:'Edit appearance',icon:'palette',onClick:()=>setBulkAppearance(true)},
+          {label:'Match first panel’s size',icon:'resize',onClick:()=>editBulk('size')},
+          {label:'Align left',icon:'alignLeft',onClick:()=>editBulk('left')}
+        ]}/>}
       {editing && <span className="dashboard-key-hint small muted" id={'dashboard-keys-' + pageId}>Use arrow keys to move a focused panel. Hold Shift and use arrow keys to resize.</span>}
       {widgets.length === 0 && editing ? (
         <button className="dash-empty glass" onClick={() => setAdding(true)}>
@@ -436,7 +544,7 @@ export function DashboardGrid({ pageId, bare, layoutReadOnly }: { pageId: string
       ) : (
         <div ref={gridRef} className="dash-grid" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${rows}, ${rowH}px)`, gap }}>
           {drag && <div aria-hidden className="dash-drop-target" style={{ gridColumn: drag.x + 1 + ' / span ' + drag.w, gridRow: drag.y + 1 + ' / span ' + drag.h }} />}
-          {widgets.map((w) => {
+          {[...widgets].sort((a,b)=>a.y-b.y || a.x-b.x).map((w) => {
             const g = drag?.id === w.id ? drag : w
             const link = w.config.panelLink as WidgetSource | undefined
             const source = link && linkedPanel(d,link)
@@ -470,29 +578,38 @@ export function DashboardGrid({ pageId, bare, layoutReadOnly }: { pageId: string
                 resetTimer={() => editContent(config => { config.endsAt = null; config.left = null })}
                 layoutReadOnly={!editing}
                 globalActions={editing ? [
+                  {label:'Copy panel',icon:'copy',onClick:()=>copyPanels([copyOf(w)])},
                   {label:'Panel settings',icon:'settings',onClick:()=>setSettingsFor(w.id)},
                   {label:'Remove panel',icon:'trash',danger:true,onClick:()=>removeDashboardPanel(pageId,w.id)},
                   { label: 'Duplicate panel', icon: 'copy', onClick: () => updatePage(pageId,p => {
+                  if(p.locked || p.deletedAt) return
+                  const items = p.widgets ??= []
                   const copy = structuredClone(w)
-                  copy.id = uid(); copy.y = Math.max(0,...(p.widgets ?? []).map(v => v.y + v.h)); (p.widgets ??= []).push(copy)
+                  const columns = p.view?.cols ?? 12
+                  copy.w = Math.min(copy.w,columns)
+                  items.push({...copy,id:uid(),...freeSpot(items,copy.w,copy.h,columns)})
                 }) }] : []}
+                data-bulk-selected={bulkIds?.includes(w.id) || undefined}
                 className={`widget wt-${view.type} ${widgetClass(st)} ${drag?.id === w.id ? 'dragging' : ''}`} style={{ ...widgetVars(st), gridColumn: `${g.x + 1} / span ${g.w}`, gridRow: `${g.y + 1} / span ${g.h}` }}>
                 {((title && st.header && layout.title !== 'hidden') || editing) && (
                   <div className="widget-head" data-position={layout.title} data-align={layout.titleAlign} onPointerDown={editing ? (e) => startDrag(e, w, 'move') : undefined}>
-                    {editing && <Icon name="grip" size={14} className="muted" />}
+                    {editing && (bulkIds ? <input aria-label={`Select ${title || widgetDef(view.type).name}`} type="checkbox" checked={bulkIds.includes(w.id)}
+                      onPointerDown={event=>event.stopPropagation()} onChange={()=>selectPanel(w.id)}/> : <Icon name="grip" size={14} className="muted" />)}
                     <span className="widget-title ellipsis">{st.header && layout.title !== 'hidden' && title}</span>
                   </div>
                 )}
                 <PanelBody config={view.config}>{link && !source ? <div className="w-missing">
                   <span>Linked source unavailable</span>{editing && <Button small onClick={()=>setSettingsFor(w.id)}>Choose another source</Button>}
                 </div> : <WidgetBody w={view} patchConfig={editContent} setConfig={(key,value)=>editContent(config=>{config[key]=value})}/>}</PanelBody>
-                {editing && <PanelResizeEdges onDrag={(event, edge) => startDrag(event, w, edge)} />}
+                {editing && !bulkIds && <PanelResizeEdges onDrag={(event, edge) => startDrag(event, w, edge)} />}
               </WidgetActionHost>
             )
           })}
         </div>
       )}
       {editing && adding && <AddWidgetDialog pageId={pageId} onClose={() => setAdding(false)} />}
+      {editing && bulkAppearance && reference && picked.length>1 && <BulkPanelAppearance count={picked.length} style={styleOf(reference)}
+        onClose={()=>setBulkAppearance(false)} onApply={style=>{editBulk('style',style);setBulkAppearance(false)}}/>}
       {editing && settingsWidget && <WidgetSettings pageId={pageId} w={settingsWidget} onClose={() => setSettingsFor(null)} />}
     </div>
   )

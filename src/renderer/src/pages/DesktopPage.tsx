@@ -1,5 +1,7 @@
 import { MIN_PANEL_WIDTH, MIN_PANEL_HEIGHT } from '../../../shared/panelBounds'
 import { PanelResizeEdges } from '../components/PanelResizeEdges'
+import { BulkPanelAppearance, PanelBulkTools } from '../components/PanelBulkTools'
+import { copyPanels, usePanelClipboard } from '../lib/panelClipboard'
 import { CatalogTagEditor, CatalogTagLabels, type CatalogTagCard } from '../components/CatalogTagEditor'
 import { cardTags, catalogTagNames } from '../lib/catalogTags'
 import { brightnessSizes } from '../../../shared/brightness'
@@ -18,10 +20,10 @@ import { joinedPanelEdges } from '../../../shared/panel-joins'
 import { combineDesktopPanels, desktopJoinStyle, desktopPanelStyle, moveStackPanel, panelDisplay, resetDesktopPanelPosition, samePanelStack, setStackControls, showStackPanel, stackDesktopPanels, stackMembers, syncStackPosition, unstackDesktopPanel, visibleDesktopPanels } from '../lib/desktop'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { NewWorkspace } from '../components/NewWorkspace'
-import { act, getData, useData } from '../store'
+import { act, getData, toast, useData } from '../store'
 import type { DeskWidget, PanelPlacement, WidgetStyle, WidgetType } from '../types'
 import { api, type DisplayInfo, isDesktop } from '../lib/api'
-import { activePanels, panelInWorkspace, addDesktopWidget, desktopPanelName, panelSize, patchDesk, removeSpace, runCommand, setDeskEditing, switchSpace, useDesk } from '../lib/desktop'
+import { activePanels, panelInWorkspace, addDesktopWidget, desktopPanelCopy, desktopPanelName, panelSize, pasteDesktopPanels, patchDesk, removeSpace, runCommand, setDeskEditing, switchSpace, useDesk } from '../lib/desktop'
 import { currentAppWorkspace, desktopSpaceName, desktopSpaces } from '../lib/workspaces'
 import { widgetClass, widgetVars } from '../lib/widgetStyle'
 import { WidgetBody, WIDGETS, widgetDef, widgetTitle } from '../components/Widgets'
@@ -76,7 +78,7 @@ function mapWorkArea(rect: Rect, displays: DisplayInfo[], fallback: Rect): Rect 
 }
 
 /** Miniature of all screens with every widget; drag to move, drag a border to resize. */
-function ScreenMap({ widgets, displays, selected, onSelect, readOnly, movingGrid, canArrange = !readOnly }: { readOnly?: boolean; canArrange?: boolean; movingGrid?: boolean; widgets: DeskWidget[]; displays: DisplayInfo[]; selected: string | null; onSelect: (id: string) => void }): JSX.Element {
+function ScreenMap({ widgets, displays, selected, bulkSelected, onSelect, readOnly, movingGrid, canArrange = !readOnly }: { readOnly?: boolean; canArrange?: boolean; movingGrid?: boolean; widgets: DeskWidget[]; displays: DisplayInfo[]; selected: string | null; bulkSelected?: string[]; onSelect: (id: string) => void }): JSX.Element {
   const data = useData(d => d)
   const ref = useRef<HTMLDivElement>(null)
   const gridDrag = useRef<{ id: number; x: number; y: number; origin: GridOrigin }>()
@@ -233,8 +235,9 @@ function ScreenMap({ widgets, displays, selected, onSelect, readOnly, movingGrid
           const count = stackMembers(w, widgets).length
           const display = panelDisplay(w, displays)
           return (
-            <div key={w.id} className={`map-widget ${selected === w.id ? 'active' : ''} ${w.hidden ? 'hidden' : ''}`}
+            <div key={w.id} className={`map-widget ${(bulkSelected ? bulkSelected.includes(w.id) : selected === w.id) ? 'active' : ''} ${w.hidden ? 'hidden' : ''}`}
               style={{...px(r),...desktopJoinStyle(joinedPanelEdges(w,widgets),6)}} role={readOnly?undefined:'button'} tabIndex={readOnly?undefined:0} aria-label={desktopPanelName(w,data)} onKeyDown={e=>keyPanel(e,w)} onPointerDown={(e) => drag(e, w, 'move')} title={desktopPanelName(w,data)}
+              aria-pressed={bulkSelected?.includes(w.id)}
               data-stack-target={stackTarget === w.id || undefined}
               data-monitor-hidden={!!display && data.desktop.hiddenDisplays?.includes(display.id) || undefined}>
               <Icon name={widgetDef(w.type).icon} size={Math.max(10, Math.min(18, r.height * k * 0.4))} />
@@ -947,6 +950,9 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
   const [tab, setTab] = useState<'content' | 'layout' | 'style'>('content')
   const [draft, setDraft] = useState<DeskWidget | null>(null)
   const [count, setCount] = useState(0)
+  const [adding,setAdding] = useState(false)
+  const [error,setError] = useState('')
+  const pending = useRef(false)
   const patch: Patch = edit => setDraft(current => {
     if (!current) return null
     const copy = structuredClone(current)
@@ -955,7 +961,7 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
   })
   const term = q.trim().toLowerCase()
   const available = WIDGETS.filter(w =>
-    (w.name + ' ' + w.desc + ' ' + (panelFamily(w.type,true)?.name ?? '')).toLowerCase().includes(term))
+    (w.type + ' ' + w.name + ' ' + w.desc + ' ' + (panelFamily(w.type,true)?.name ?? '')).toLowerCase().includes(term))
   const categoryOf = insertPanelCategory
   const sourceItems=useMemo(()=>panelSources(data,panel=>widgetTitle(panel,data)?.trim() || widgetDef(panel.type).name),[data])
   const list = cat==='All panels' ? available : available.filter(w => categoryOf(w) === cat)
@@ -964,6 +970,8 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
   const link = draft?.config.deskLink as WidgetSource | undefined
   const selectedSource = link && sourceItems.find(item=>item.key===panelSourceKey(link))
   const showDraft = draft && (cat !== 'Page panels' || !!selectedSource)
+  const [baseWidth,baseHeight] = draft ? panelSize(draft.type) : [0,0]
+  const sizePreset = SIZES.find(({value})=>draft?.w===Math.round(baseWidth*value) && draft?.h===Math.round(baseHeight*value))?.value ?? 0
 
   const pick = (type: WidgetType): void => { setDraft(draftOf(type, scale)); setTab('content') }
   const fromSource = (item: NamedPanel): DeskWidget => ({ ...draftOf(item.type,scale),config:{deskLink:item.source} })
@@ -975,19 +983,30 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
     patch(x=>{x.w=Math.max(MIN_PANEL_WIDTH,Math.round(w*k));x.h=Math.max(MIN_PANEL_HEIGHT,Math.round(h*k))})
   }
   const add = async (d: DeskWidget, close: boolean): Promise<void> => {
+    if (pending.current) return
     const origin = d.config.deskLink && canonicalPanelSource(getData(),d.config.deskLink)
-    if (d.config.deskLink && !origin) return
+    if (d.config.deskLink && !origin) { setError('This source is unavailable. Choose another panel.'); return }
     const { id: _id, x: _x, y: _y, createdAt: _c, space: _s, ...init } = d
     if (origin) init.config = {...init.config,deskLink:origin}
-    const id = await addDesktopWidget(d.type, init, screen)
-    setCount((n) => n + 1)
-    if (close) { useDesk.setState({ selected: id }); onClose() }
+    pending.current=true
+    setAdding(true)
+    setError('')
+    try {
+      const id = await addDesktopWidget(d.type, init, screen)
+      setCount(n => n + 1)
+      if (close) { useDesk.setState({ selected: id }); onClose() }
+    } catch {
+      setError('The panel could not be added. Try again.')
+    } finally {
+      pending.current=false
+      setAdding(false)
+    }
   }
   return (
     <Modal onClose={onClose} width={1080} className="add-panel panel-settings" title="Add a panel">
       <div className="add-panel-layout">
         <nav className="add-panel-cats">
-          <div className="add-panel-search"><Icon name="search" size={14} /><input autoFocus className="input-bare" placeholder="Search panels" value={q} onChange={e=>{setQ(e.target.value);setFamilyKey('');setDraft(null)}} /></div>
+          <div className="add-panel-search"><Icon name="search" size={14} /><input autoFocus className="input-bare" aria-label="Search panels" placeholder="Search panels" value={q} onChange={e=>{setQ(e.target.value);setFamilyKey('');setDraft(null)}} /></div>
           {categories.map((c) => (
             <button key={c.id} className={cat === c.id ? 'active' : ''} onClick={()=>{setCat(c.id);setFamilyKey('');setDraft(null)}}>
               <Icon name={c.icon} size={14} /><span className="grow">{c.id==='Page panels'?'Link existing':c.id}</span>
@@ -1019,26 +1038,29 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
         </div>
         <div className="add-panel-setup">
           {!showDraft ? <p className="muted small">Choose a panel to preview it.</p> : <>
-          <strong>{selectedSource?.name || widgetDef(draft.type).name}</strong>
+          <div className="add-panel-preview-title"><strong>{selectedSource?.name || widgetDef(draft.type).name}</strong><span className="muted small">{draft.w} × {draft.h} px</span></div>
           <div className="panel-picker-preview" ref={node=>{if(node)node.inert=true}}><Preview w={draft} st={desktopPanelStyle(draft,data)} patch={patch} displays={displays} max={320} /></div>
           <PanelSettingsTabs value={tab} onChange={setTab} />
           <div className="add-panel-fields">
-            {tab === 'content' ? link ? <p className="panel-link-note">Content follows the linked page or panel.</p>
-              : <ContentFields w={draft} patch={patch} /> : <LookFields w={draft} patch={patch} section={tab} />}
-            <div className="form-grid">
-              <Field label="Size"><Segmented small value={scale} onChange={resize} options={SIZES} /></Field>
+            {tab==='layout' && <div className="form-grid panel-form add-panel-dimensions">
+              <Field label="Size preset"><Segmented small value={sizePreset} onChange={resize} options={SIZES} /></Field>
               {displays.length > 1 && (
                 <Field label="Screen">
                   <Segmented small value={screen ?? -1} onChange={(v) => setScreen(v === -1 ? undefined : v)} options={[{ value: -1, label: 'Main' }, ...displays.filter((x) => !x.primary).map((x) => ({ value: x.id, label: String(displays.indexOf(x) + 1) }))]} />
                 </Field>
               )}
-            </div>
+              <PanelCoordinate label="Width (px)" min={MIN_PANEL_WIDTH} value={draft.w} save={value=>patch(panel=>{panel.w=value})}/>
+              <PanelCoordinate label="Height (px)" min={MIN_PANEL_HEIGHT} value={draft.h} save={value=>patch(panel=>{panel.h=value})}/>
+            </div>}
+            {tab === 'content' ? link ? <p className="panel-link-note">Content follows the linked page or panel.</p>
+              : <ContentFields w={draft} patch={patch} /> : <LookFields w={draft} patch={patch} section={tab} />}
           </div>
+          {error && <p className="danger small" role="alert">{error}</p>}
           <div className="row gap-sm add-panel-go">
-            {count > 0 && <span className="muted small">{count} added</span>}
+            {count > 0 && <span className="muted small" role="status">{count} added</span>}
             <div className="spacer" />
-            <Button small kind="ghost" icon="plus" onClick={() => { void add(draft, false) }}>Add another</Button>
-            <Button small kind="primary" icon="check" onClick={() => { void add(draft, true) }}>Add to desktop</Button>
+            <Button small kind="ghost" disabled={adding} icon="plus" onClick={() => { void add(draft, false) }}>Add and keep open</Button>
+            <Button small kind="primary" disabled={adding} icon="check" onClick={() => { void add(draft, true) }}>Add to desktop</Button>
           </div>
           </>}
         </div>
@@ -1051,6 +1073,9 @@ export function DesktopPage(): JSX.Element {
   const desk = useData((d) => d.desktop)
   const [creating, setCreating] = useState(false)
   const [movingGrid, setMovingGrid] = useState(false)
+  const [bulkIds,setBulkIds] = useState<string[] | null>(null)
+  const [bulkAppearance,setBulkAppearance] = useState(false)
+  const clipboard = usePanelClipboard(state=>state.panels)
   const selected = useDesk((s) => s.selected)
   const editing = useDesk((s) => s.editing)
   const customizing = useDesk(s => !!s.customizing)
@@ -1059,23 +1084,57 @@ export function DesktopPage(): JSX.Element {
   const setAdding = (v: boolean): void => useDesk.setState({ adding: v })
   const panels = activePanels(desk)
   const activePanel = panels.find(w => w.id === selected)
+  const picked = (bulkIds ?? []).flatMap(id=>panels.find(panel=>panel.id===id) ?? [])
+  const reference = picked[0]
+  const referenceDisplay = reference && panelDisplay(reference,displays)
+  const canArrangeBulk = picked.length>1 && picked.every(panel=>!panel.locked && !panel.group && !panel.config.stackId && panel.w>0 && panel.h>0)
+  const canAlignBulk = canArrangeBulk && picked.every(panel=>panelDisplay(panel,displays)?.id===referenceDisplay?.id)
+  const toggleBulk = (id:string):void=>setBulkIds(ids=>ids?.includes(id) ? ids.filter(value=>value!==id) : [...ids ?? [],id])
+  const editBulk = (edit:(panel:DeskWidget)=>void):void=>{
+    if (!editing || picked.length<2) return
+    const ids = new Set(picked.map(panel=>panel.id))
+    act(data=>{for (const panel of activePanels(data.desktop)) if (ids.has(panel.id)) edit(panel)})
+    toast(`${ids.size} panels updated`,{undo:true})
+  }
+  const applyGeometry = (mode:'left'|'top'|'size'):void=>{
+    if (!reference || !canArrangeBulk || mode!=='size' && !canAlignBulk) return
+    editBulk(panel=>{
+      const area = panelDisplay(panel,displays)?.workArea
+      if (mode==='size') {
+        panel.w = area ? Math.min(reference.w,area.width) : reference.w
+        panel.h = area ? Math.min(reference.h,area.height) : reference.h
+      } else if (mode==='left') panel.x = reference.x
+      else panel.y = reference.y
+      if (area) {
+        panel.x = Math.max(area.x,Math.min(panel.x,area.x+area.width-panel.w))
+        panel.y = Math.max(area.y,Math.min(panel.y,area.y+area.height-panel.h))
+      }
+    })
+  }
   const showScreenGrid = gridMode(desk.screenGrid)
   const grid = gridAppearance(desk.gridAppearance)
   const setGrid = (change: Partial<GridAppearance>): void => act(d => { d.desktop.gridAppearance = gridAppearance({ ...grid, ...change }) }, { key: Object.keys(change).map(k => 'desktop-grid-' + k).join(':') })
-  useEffect(() => { if (!editing) setMovingGrid(false) }, [editing])
+  useEffect(() => { if (!editing) setMovingGrid(false); setBulkIds(null); setBulkAppearance(false) }, [editing,desk.active])
+  const copySelection = ():void=>copyPanels((picked.length ? picked : activePanel ? [activePanel] : []).map(desktopPanelCopy))
+  const pasteSelection = ():void=>{void pasteDesktopPanels(clipboard).catch(()=>toast('Could not paste panels.',{kind:'error'}))}
   useEffect(() => {
     const key = (e: KeyboardEvent): void => {
       const t = e.target as HTMLElement
-      if (e.defaultPrevented || e.key !== 'Delete' || adding || movingGrid ||
+      if (e.defaultPrevented || e.key !== 'Delete' || adding || movingGrid || bulkIds ||
         !t.closest('.page-desktop') || t.closest('input, textarea, select, [contenteditable="true"]')) return
       const id = useDesk.getState().selected
       if (id && getData().desktop.widgets.some((x) => x.id === id)) { e.preventDefault(); removePanel(id) }
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [adding, movingGrid])
+  }, [adding, movingGrid, bulkIds])
   return (
-    <div className="page full page-desktop" data-mode={editing ? "edit" : "view"}>
+    <div className="page full page-desktop" data-mode={editing ? "edit" : "view"} onKeyDown={event=>{
+      const target = event.target as HTMLElement
+      if (!editing || event.defaultPrevented || !event.currentTarget.contains(target) || target.closest('input, select, textarea, [contenteditable]') || !(event.ctrlKey || event.metaKey)) return
+      if(event.key.toLowerCase()==='c' && (picked.length || activePanel)) {event.preventDefault();copySelection()}
+      if(event.key.toLowerCase()==='v' && clipboard.length) {event.preventDefault();pasteSelection()}
+    }}>
       <div className="page-header row between">
         <h1 className="page-title static">Desktop</h1>
         <div className="row wrap gap-sm">
@@ -1119,6 +1178,14 @@ export function DesktopPage(): JSX.Element {
         <span className="muted small">Show on desktop</span>
         <Toggle checked={desk.enabled} onChange={(v) => act((d) => { d.desktop.enabled = v })} />
       </div>
+      {editing && <PanelBulkTools selecting={bulkIds!==null} count={picked.length} canPaste={!!clipboard.length}
+        onToggle={()=>setBulkIds(ids=>ids ? null : [])} onAll={()=>setBulkIds(panels.map(panel=>panel.id))} onClear={()=>setBulkIds([])}
+        onCopy={copySelection} onPaste={pasteSelection} actions={[
+          {label:'Edit appearance',icon:'palette',onClick:()=>setBulkAppearance(true)},
+          {label:'Match first panel’s size',icon:'resize',disabled:!canArrangeBulk,onClick:()=>applyGeometry('size')},
+          {label:'Align left',icon:'alignLeft',disabled:!canAlignBulk,onClick:()=>applyGeometry('left')},
+          {label:'Align top',icon:'arrowUp',disabled:!canAlignBulk,onClick:()=>applyGeometry('top')}
+        ]}/>}
       {!isDesktop && <div className="field-note"><Icon name="info" size={13} /> Panels open on your Windows desktop in the installed app. Here you can set them up and preview them.</div>}
       {editing && <>
         <WorkspaceOptions key={desk.active} displays={displays}/>
@@ -1146,17 +1213,21 @@ export function DesktopPage(): JSX.Element {
         <small className="muted">{movingGrid ? 'Drag the monitor map or use arrow keys to move the grid on every screen.'
           : 'Drag a panel to move it or a border to resize it. Drop onto another panel to stack. Hold Alt for free placement.'}</small>
       </>}
-      <ScreenMap widgets={panels} displays={displays} selected={selected} canArrange={editing} movingGrid={editing && movingGrid} onSelect={(id) => useDesk.setState({ selected: id })} />
+      <ScreenMap widgets={panels} displays={displays} selected={selected} bulkSelected={bulkIds ?? undefined} canArrange={editing && !bulkIds} movingGrid={editing && movingGrid && !bulkIds} onSelect={id=>bulkIds ? toggleBulk(id) : useDesk.setState({ selected:id })} />
       <div className="desk-list">
         {panels.length === 0 && editing && (
           <button className="dash-empty glass" onClick={() => setAdding(true)}>
             <Icon name="monitor" size={22} /><span>Put your first panel on the desktop</span>
           </button>
         )}
-        {panels.map((w) => <PanelRow key={w.id} w={w} open={selected === w.id} displays={displays} editing={editing} />)}
+        {bulkIds ? panels.map(w=><label className="panel-bulk-choice" key={w.id}>
+          <input type="checkbox" checked={bulkIds.includes(w.id)} onChange={()=>toggleBulk(w.id)}/><Icon name={widgetDef(w.type).icon} size={15}/><span>{desktopPanelName(w)}</span>
+        </label>) : panels.map(w=><PanelRow key={w.id} w={w} open={selected===w.id} displays={displays} editing={editing}/>)}
       </div>
       </>}
       {editing && adding && <AddPanel onClose={() => setAdding(false)} />}
+      {editing && bulkAppearance && reference && picked.length>1 && <BulkPanelAppearance desktop count={picked.length} style={desktopPanelStyle(reference,getData())}
+        onClose={()=>setBulkAppearance(false)} onApply={style=>{editBulk(panel=>{panel.style={...panel.style,...style}});setBulkAppearance(false)}}/>}
       {creating && <NewWorkspace close={() => setCreating(false)} />}
     </div>
   )

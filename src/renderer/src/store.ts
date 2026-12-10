@@ -616,6 +616,20 @@ export function updateTask(id: string, fn: (t: Task) => void, key?: string): voi
   }, {key})
 }
 
+export function moveTaskToPlanner(id:string, pageId:string):void {
+  let name:string|undefined
+  act(data=>{
+    const task=data.tasks[id]
+    const page=data.pages[pageId]
+    if (!task || task.pageId===pageId || !page || page.deletedAt || page.template || page.locked ||
+        !['tasks','board','project','today'].includes(page.type)) return
+    task.order=Object.values(data.tasks).reduce((max,item)=>item.pageId===pageId?Math.max(max,item.order):max,-1)+1
+    task.pageId=pageId
+    name=page.title || 'Untitled planner'
+  })
+  if (name) toast('Moved to '+name,{undo:true})
+}
+
 export function wouldCycle(tasks:AppData['tasks'], id:string, parent:string):boolean {
   const seen=new Set([id])
   for(let next:string|undefined=parent;next;next=tasks[next]?.blockedBy){if(seen.has(next))return true;seen.add(next)}

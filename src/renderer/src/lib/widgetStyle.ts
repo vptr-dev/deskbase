@@ -51,4 +51,4 @@ export function fullStyle(base: Partial<WidgetStyle> | undefined, own: Partial<W
 }
 
 /** Class names for a widget's look. */
-export const widgetClass = (st: WidgetStyle): string => `mat-${st.material} ${st.shadow ? 'w-shadow' : ''} ${st.align === 'center' ? 'w-center' : ''} ${st.header ? '' : 'w-nohead'} w-title-${st.titleStyle}`
+export const widgetClass = (st: WidgetStyle): string => `mat-${st.material} ${st.shadow ? 'w-shadow' : ''} ${st.align === 'center' ? 'w-center' : ''} ${st.header ? '' : 'w-nohead'} w-title-${st.titleStyle}${st.cornerShape === 'squircle' ? ' panel-squircle' : ''}`

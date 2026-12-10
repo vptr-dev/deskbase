@@ -1,23 +1,23 @@
 import { binding, chord, commandIds, type AppCommand } from './lib/keybinds'
-import { LayoutViewContext, ModeSwitch } from './components/ModeSwitch'
+import { LayoutViewContext } from './components/ModeSwitch'
 import { TrashPage } from './pages/TrashPage'
 import { applyActions } from './lib/assistant'
 import { RoutinePromptDialog, useTimerRoutines } from './components/ButtonActions'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ConfirmationDialog } from './components/ConfirmationDialog'
-import { APP_VIEWS, act, boot, createPage, duplicatePage, flushSave, toast, getData, isView, onConfetti, openPage, openView, openSettings, redo, renamePageTitle, reopenOverlay, setOverlay, setSettings, setAppearance, trashPage, undo, updatePage, useApp, useData } from './store'
+import { APP_VIEWS, act, boot, createPage, createSidebarPage, flushSave, toast, getData, isView, onConfetti, openPage, openView, openSettings, redo, renamePageTitle, reopenOverlay, setOverlay, setSettings, setAppearance, undo, updatePage, useApp, useData } from './store'
 import { api } from './lib/api'
 import { COVERS, coverStyle, typeInfo } from './lib/defaults'
 import { pickImageData } from './lib/image'
 import { WorkspacePassword } from './components/WorkspacePassword'
-import { exportPageMarkdown } from './lib/exporters'
 import { MovePageDialog } from './components/MovePage'
 import { habitWeek } from './lib/habits'
 import { playLevelUp } from './lib/sound'
 import { uid } from './lib/util'
 import { Sidebar } from './components/Sidebar'
+import { PageSettings } from './components/PageSettings'
 import { Glyph, Icon } from './components/Icon'
-import { IconPicker, IconPickerButton, MenuButton, Modal, Popover, Button } from './components/ui'
+import { IconPicker, IconPickerButton, Modal, Popover, Button } from './components/ui'
 import { CommandPalette, NewPageDialog, QuickAddDialog, KeybindsPage } from './components/Overlays'
 import { AppMenu } from './components/AppMenu'
 import { ToolBody } from './pages/ToolBody'
@@ -42,8 +42,7 @@ import { dueFastingWindow } from './lib/timeTracking'
 import { ConnectionsPage } from './pages/ConnectionsPage'
 import { isDesktop } from './lib/api'
 import { accentInk, applyCustomCss, applyLook, readableOn } from './lib/look'
-import { activePanels, addDesktopWidget, addSpace, runCommand, showPageOnDesktop, startDesktop, switchSpace, useDesk } from './lib/desktop'
-import { pagePanel } from '../../shared/page-panel-sources'
+import { activePanels, addDesktopWidget, addSpace, runCommand, startDesktop, switchSpace, useDesk } from './lib/desktop'
 import { PanelLinksDialog } from './components/PanelLinks'
 import { WIDGETS } from './components/Widgets'
 import { watchHistory } from './lib/history'
@@ -52,7 +51,7 @@ import { PagePicker, Backlinks, PageOutline } from './components/Blocks'
 import { TabLayoutView, TabStrip, StartView, endTabDrag, startTabDrag, tabLook } from './components/Tabs'
 import { closeTab, cycleTab, detachTab, goBack, goForward, newTab, openFromClick, reopenTab, restoreTabs, splitTab, switchTab, useTabs } from './lib/tabs'
 import { layoutTabs, type TabEdge } from './lib/tabLayout'
-import { setPageHeaderPart, showPageHeaderPart, type PageHeaderPart } from './lib/pageHeader'
+import { setPageHeaderPart, showPageHeaderPart } from './lib/pageHeader'
 
 // Browser preview only: lets an import result be applied from the dev console for testing.
 if (!isDesktop) (window as any).__deskApplyImport = applyImport
@@ -158,7 +157,7 @@ function PageCover({ page }: { page: Page }): JSX.Element | null {
   )
 }
 
-function PageView({ id, active, pageActions }: { id: string; active: boolean; pageActions?: React.ReactNode }): JSX.Element | null {
+function PageView({ id, active }: { id: string; active: boolean }): JSX.Element | null {
   const page = useData((d) => d.pages[id])
   const [draftTitle, setDraftTitle] = useState<string | null>(null)
   const [dark, setDark] = useState(() => document.documentElement.dataset.theme === "dark")
@@ -184,7 +183,6 @@ function PageView({ id, active, pageActions }: { id: string; active: boolean; pa
     <div ref={pageRef} style={page.accent ? { "--accent":page.accent, "--accent-ink":accentInk(page.accent, dark), "--on-accent":readableOn(page.accent), "--on-accent-ink":readableOn(accentInk(page.accent, dark)) } as React.CSSProperties : undefined} className={`page page-content ${page.fullWidth || ['calendar', 'board', 'project', 'database', 'dashboard'].includes(page.type) ? 'full' : ''} page-${page.type} ${hasCover ? 'page-has-cover' : ''}`}>
       {hasCover && <PageCover page={page} />}
       <div className="page-top">
-      {pageActions && <div className="page-options no-drag">{pageActions}</div>}
       <div className="page-header">
         {page.icon && showPageHeaderPart(page, 'icon') && (page.locked ? <Glyph value={page.icon} size={42} color={page.iconColor} /> : <IconPickerButton size="lg" value={page.icon} placeholder={info.icon} color={page.iconColor} onColor={(c) => updatePage(id, (p) => { p.iconColor = c || undefined })} onChange={(icon) => updatePage(id, (p) => { p.icon = icon })} />)}
         <textarea
@@ -368,7 +366,7 @@ const splitEdges: Record<string, TabEdge | undefined> = { arrowleft: 'left', arr
 function runAppShortcut(command: AppCommand): void {
   switch (command) {
     case 'search': setOverlay(useApp.getState().overlay === 'search' ? null : 'search'); break
-    case 'newPage': setOverlay('newPage', { parentId: null }); break
+    case 'newPage': setOverlay(null); createSidebarPage(null); break
     case 'save': flushSave(); break
     case 'sidebar': setSettings(s => { s.sidebarCollapsed = !s.sidebarCollapsed }); break
     case 'settings': openSettings(); break
@@ -391,17 +389,32 @@ function runAppShortcut(command: AppCommand): void {
 
 function useShortcuts(): void {
   useEffect(() => {
+    let pending: { chord:string; until:number } | undefined
     const onKey = (e: KeyboardEvent): void => {
       const mod = e.ctrlKey || e.metaKey
       const typing = (e.target as HTMLElement)?.closest?.('input, textarea, [contenteditable]')
       const k = e.key.toLowerCase()
       const edge = splitEdges[k]
-      if (e.defaultPrevented || document.querySelector('.confirm-action')) return
+      if (e.defaultPrevented || e.isComposing || document.querySelector('.confirm-action')) { pending=undefined; return }
       const combo = chord(e)
-      const command = commandIds.find(id => binding(getData().settings, id) === combo)
+      const settings = getData().settings
+      if (pending && performance.now() < pending.until) {
+        if (['Control','Alt','Shift','Meta'].includes(e.key)) return
+        const sequence = pending.chord + ', ' + combo
+        pending=undefined
+        const command = commandIds.find(id => binding(settings,id)===sequence)
+        if (command) { e.preventDefault(); if (!e.repeat) runAppShortcut(command); return }
+      }
+      pending=undefined
+      const command = commandIds.find(id => binding(settings, id) === combo)
       if (command) {
         e.preventDefault()
         runAppShortcut(command)
+        return
+      }
+      if (!e.repeat && commandIds.some(id=>binding(settings,id).startsWith(combo + ', '))) {
+        e.preventDefault()
+        pending={chord:combo,until:performance.now()+1400}
         return
       }
       if(e.key==='F6' && !useApp.getState().overlay && !document.querySelector('[role=dialog]')){
@@ -504,8 +517,8 @@ export function App(): JSX.Element {
   return <MainApp />
 }
 
-function TabPane({ tab, current, active, split, positions, pageActions }: {
-  tab: string; current: string | null; active: boolean; split: boolean; positions: Map<string, number>; pageActions: (page: Page) => JSX.Element
+function TabPane({ tab, current, active, split, positions }: {
+  tab: string; current: string | null; active: boolean; split: boolean; positions: Map<string, number>
 }): JSX.Element {
   const view = isView(current) ? current : null
   const page = useData(data => current ? data.pages[current] : undefined)
@@ -532,7 +545,7 @@ function TabPane({ tab, current, active, split, positions, pageActions }: {
         view === '@habits' || view === '@since' ? <SincePage /> : view === '@time' ? <TimePage /> :
         view === '@appearance' ? <AppearancePage key="appearance" /> : view === '@assistant' ? <AssistantPage key="assistant" /> :
         view === '@connections' ? <ConnectionsPage key="connections" /> : view === '@trash' ? <TrashPage /> :
-        page && !page.deletedAt ? <PageView key={page.id} id={page.id} active={active} pageActions={pageActions(page)} /> : <StartView />}
+        page && !page.deletedAt ? <PageView key={page.id} id={page.id} active={active} /> : <StartView />}
     </div>
     {page?.view?.outline === true && <PageOutline pageId={page.id} />}
   </section>
@@ -540,8 +553,11 @@ function TabPane({ tab, current, active, split, positions, pageActions }: {
 
 function MainApp(): JSX.Element {
   const [pageArt, setPageArt] = useState<{ id: string; kind: 'cover' | 'icon' } | null>(null)
+  const [settingsFor,setSettingsFor] = useState<string | null>(null)
+  const settingsOpener = useRef<HTMLButtonElement | null>(null)
   const ready = useApp((s) => s.ready)
   const current = useApp((s) => s.current)
+  useEffect(()=>{setSettingsFor(null)},[current])
   const activeTab = useTabs(s => s.active)
   const tabs = useTabs(s => s.tabs)
   const layout = useTabs(s => s.split)
@@ -578,53 +594,23 @@ function MainApp(): JSX.Element {
   useDesktopWidgets()
   if (!ready) return <main className="boot">{locked?<section className="panel glass"><h2>Unlock Deskbase</h2><WorkspacePassword mode="unlock" onDone={load}/></section>:bootError?<section role="alert">{bootError}{isDesktop&&<button className="btn" onClick={()=>api.openDataFolder()}>Open data folder</button>}<button className="btn" onClick={load}>Retry</button></section>:null}</main>
   const view = isView(current) ? current : null
-  const pageActions = (page: Page): JSX.Element => (
-    <MenuButton key={page.id} align="end" popoverClass="page-options-popover" title="Page settings" icon="ellipsis" items={[
-                { label: page.locked ? 'Switch to Edit mode' : 'Switch to View mode', icon: page.locked ? 'edit' : 'eye',
-                  onClick: () => updatePage(page.id, p => { p.locked = !p.locked }) },
-                { label: page.favorite ? 'Unpin page' : 'Pin page', icon: 'star', onClick: () => updatePage(page.id, (p) => { p.favorite = !p.favorite }) },
-                { label: 'Page appearance', heading: true },
-                ...([
-                { label: page.cover ? 'Change cover' : 'Add cover', icon: 'image', disabled: page.locked, onClick: () => setPageArt({ id: page.id, kind: 'cover' }) },
-                ...(page.cover ? [{ label: 'Remove cover', icon: 'x', disabled: page.locked, onClick: () => updatePage(page.id, p => { p.cover = null }) }] : []),
-                { label: page.icon ? 'Change icon' : 'Add icon', icon: 'smile', disabled: page.locked, onClick: () => setPageArt({ id: page.id, kind: 'icon' }) },
-                ...(['icon', 'cover', ...(page.rowOf ? ['properties'] : [])] as PageHeaderPart[]).map(part => ({
-                  label: `Show ${part}`, checked: showPageHeaderPart(page, part),
-                  onClick: () => updatePage(page.id, p => setPageHeaderPart(p, part, !showPageHeaderPart(p, part)))
-                })),
-                ...(page.type === 'doc' ? [{ label: 'Show word count', checked: page.view?.wordCount !== false, onClick: () => updatePage(page.id, p => { (p.view ??= {}).wordCount = p.view?.wordCount === false }) }] : []),
-                { label: 'Table of contents', icon: 'toc', checked: !!page.view?.outline, onClick: () => updatePage(page.id, p => { (p.view ??= {}).outline = !p.view?.outline }) },
-                { label: 'Full width', checked: !!page.fullWidth, onClick: () => updatePage(page.id, (p) => { p.fullWidth = !p.fullWidth }) },
-                { label: 'Page tools', heading: true },
-                { label: page.rowOf ? 'Template for new rows' : 'Use as a template', checked: !!page.template, onClick: () => updatePage(page.id, (p) => { p.template = !p.template || undefined }) },
-                ...(page.type !== 'doc' ? [{ label: 'Show notes area', checked: !!page.view?.notes, onClick: () => updatePage(page.id, (p) => { p.view = { ...(p.view ?? {}), notes: !p.view?.notes } }) }] : []),
-                { divider: true, label: '' },
-                ...(page.type !== 'doc' ? [{ label: 'Add to a normal page…', icon: 'pageLink', onClick: () => setEmbedId(page.id) }] : []),
-                { label: 'Add subpage', icon: 'plus', onClick: () => setOverlay('newPage', { parentId: page.id }) },
-                { label: 'Duplicate', icon: 'copy', onClick: () => duplicatePage(page.id) },
-                { label: 'Move to…', icon: 'folder', onClick: () => setOverlay('movePage', { pageId: page.id }) },
-                { label: 'Page accent', icon: 'palette', onClick: () => {const input=document.createElement('input'); input.type='color'; input.value=page.accent||'#6488cc'; input.onchange=()=>updatePage(page.id,p=>{p.accent=input.value}); input.click()} },
-                ...(page.accent?[{ label:'Reset page accent',onClick:()=>updatePage(page.id,p=>{delete p.accent}) }]:[]),
-                ].map(item => ({ ...item, disabled: !!page.locked }))),
-                { label: 'Share and history', heading: true },
-                { label: 'Print or save PDF', icon: 'download', onClick: () => window.print() },
-                { label: 'Export as Markdown', icon: 'download', onClick: () => exportPageMarkdown(page.id) },
-                {label:page.view?.reviewedAt?'Reviewed '+new Date(page.view.reviewedAt).toLocaleDateString()+' · Mark reviewed today':'Mark page reviewed today',icon:'check',onClick:()=>updatePage(page.id,p=>{p.view={...p.view,reviewedAt:Date.now()}})},
-                ...(page.view?.reviewedAt?[{label:'Clear review date',onClick:()=>updatePage(page.id,p=>{delete p.view!.reviewedAt})}]:[]),
-                { label: 'Page history' , icon: 'history', onClick: () => setOverlay('history', { pageId: page.id }) },
-                ...(page.source?.kind === 'notion' ? [{ label: 'Refresh from Notion', icon: 'refresh', onClick: () => { refreshFromNotion([page.id]) } }] : []),
-                ...(isDesktop && pagePanel(page) ? [{ label: 'Show on desktop', icon: 'monitor', onClick: () => showPageOnDesktop(page.id) }] : []),
-                { divider: true, label: '' },
-                { label: `Edited ${new Date(page.updatedAt).toLocaleString()}`, disabled: true },
-                ...(!page.locked ? [{ label: 'Move to trash', icon: 'trash', danger: true, onClick: () => trashPage(page.id) }] : [])
-              ]} />
-
-  )
-
+  const canOpenPageSettings = !!page && !page.deletedAt && !view
+  const pageSettingsOpen = canOpenPageSettings && settingsFor===page.id
+  const closePageSettings = ():void=>{
+    setSettingsFor(null)
+    settingsOpener.current?.focus({preventScroll:true})
+  }
+  const togglePageSettings = (event:React.MouseEvent):void=>{
+    if (!page || !canOpenPageSettings) return
+    if (pageSettingsOpen) { closePageSettings(); return }
+    settingsOpener.current = event.currentTarget as HTMLButtonElement
+    setSettingsFor(page.id)
+  }
   return (
     <div className={`app ${collapsed ? 'sidebar-collapsed' : ''} ${assistantVisible ? 'assistant-open' : ''}`}>
       <RoutinePromptDialog/>
-      <Sidebar />
+      <Sidebar pageSettings={canOpenPageSettings && !collapsed ? <Button small kind="ghost" title="Page settings" icon="sliders-horizontal"
+        expanded={pageSettingsOpen} onClick={togglePageSettings}>Page settings</Button> : undefined} />
       <main className="main">
         <TabStrip captionSpace={!assistantVisible} />
         <header className="topbar under-tabs">
@@ -635,23 +621,20 @@ function MainApp(): JSX.Element {
           <div className="spacer" />
           <FocusMini />
           <SaveIndicator />
-          {page && !view && <ModeSwitch scope="Page" editing={!page.locked} onChange={editing => {
-            setPageArt(null)
-            act(d => {
-              const target = d.pages[page.id]
-              if (target && !target.deletedAt && !!target.locked === editing) target.locked = !editing
-            }, { history: false })
-          }} />}
+          {canOpenPageSettings && collapsed && <Button small kind="ghost" title="Page settings" icon="sliders-horizontal"
+            expanded={pageSettingsOpen} onClick={togglePageSettings}/>}
           <button className="icon-btn no-drag" title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={undo}><Icon name="undo" size={15} /></button>
           <button className="icon-btn no-drag" title="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo}><Icon name="redo" size={15} /></button>
           <button className={`icon-btn no-drag ${assistantOpen ? 'accent' : ''}`} title="Assistant" onClick={toggleAssistant}><Icon name="sparkle" size={15} /></button>
         </header>
         <div className="tab-panes" data-split={!!split}>
-          <TabLayoutView layout={split ?? activeTab} render={id => <TabPane key={id} tab={id} active={id === activeTab} split={!!split} pageActions={pageActions}
+          <TabLayoutView layout={split ?? activeTab} render={id => <TabPane key={id} tab={id} active={id === activeTab} split={!!split}
             current={id === activeTab ? current : tabs.find(tab => tab.id === id)?.page ?? null} positions={scrollPositions.current} />} />
         </div>
       </main>
       <AssistantPanel />
+      {page && pageSettingsOpen && <PageSettings key={page.id} page={page} close={closePageSettings}
+        editArt={kind=>setPageArt({id:page.id,kind})} embed={()=>setEmbedId(page.id)}/>}
       {embedId && <Modal title="Add to a normal page" width={390} onClose={() => setEmbedId(null)}>
         <div className="erase-confirm"><Button small onClick={() => embedIn(createPage('doc'))}>New normal page</Button><PagePicker only="doc" onPick={embedIn} /></div>
       </Modal>}

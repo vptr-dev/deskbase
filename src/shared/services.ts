@@ -13,6 +13,8 @@ export const SERVICES = {
   asana: { name: 'Asana', icon: 'list-todo', desc: 'Tasks in a project', field: 'Project ID', secret: 'Personal access token', setup: 'https://app.asana.com/0/my-apps' },
   clickup: { name: 'ClickUp', icon: 'checkSquare', desc: 'Tasks and statuses in a list', field: 'List ID', secret: 'Personal API token', setup: 'https://app.clickup.com/settings/apps' },
   linear: { name: 'Linear', icon: 'issue', desc: 'Your assigned issues', secret: 'Personal API key', setup: 'https://linear.app/settings/api' },
+  jira: { name:'Jira Cloud', icon:'issue', desc:'Your open assigned issues', field:'Atlassian site URL', example:'https://your-team.atlassian.net', secret:'Email and API token, separated by a colon', setup:'https://id.atlassian.com/manage-profile/security/api-tokens' },
+  miro: { name:'Miro', icon:'layout-grid', desc:'Boards shared with your account', secret:'Access token with boards:read', setup:'https://developers.miro.com/docs/getting-started' },
   monday: { name: 'monday.com', icon: 'columns', desc: 'Items on a board', field: 'Board ID', secret: 'Personal API token', setup: 'https://developer.monday.com/api-reference/docs/authentication' },
   airtable: { name: 'Airtable', icon: 'table', desc: 'Records in a table', field: 'Base ID / table ID', example: 'app…/tbl…', secret: 'Personal access token', setup: 'https://airtable.com/create/tokens' },
   figma: { name: 'Figma', icon: 'palette', desc: 'Files in a project', field: 'Project ID', secret: 'Personal access token', setup: 'https://www.figma.com/developers/api#access-tokens' },

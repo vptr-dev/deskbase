@@ -16,7 +16,15 @@ import { EventRow, FeedRow } from '../components/PanelKit5'
 import { serviceInfo, serviceIds, isService } from '../../../shared/services'
 import { addDesktopWidget } from '../lib/desktop'
 
-const KINDS: ConnectionKind[] = ['calendar', 'mail', 'todoist', 'rss', 'github', 'notion', ...serviceIds]
+const connectionGroups: { title:string; kinds:ConnectionKind[] }[] = [
+  {title:'Projects and planning',kinds:['notion','calendar','todoist','trello','asana','clickup','linear','jira','monday','airtable']},
+  {title:'Messages and files',kinds:['mail','slack','figma','miro','dropbox','box','raindrop']},
+  {title:'Development',kinds:['github','gitlab','bitbucket','dockerhub','npm','pypi','crates','rubygems','packagist','codex','claude']},
+  {title:'Time tracking',kinds:['toggl','clockify']},
+  {title:'Reading and research',kinds:['rss','youtube','openlibrary','stackoverflow','hackernews','devto','huggingface','crossref','europepmc','arxiv','datacite','zenodo']}
+]
+const groupedKinds = new Set(connectionGroups.flatMap(group=>group.kinds))
+const otherKinds = serviceIds.filter(kind=>!groupedKinds.has(kind))
 
 const KEY_LINKS: Partial<Record<ConnectionKind, { url: string; label: string }>> = {
   notion: { url: 'https://www.notion.so/profile/integrations', label: 'Create an integration' },
@@ -354,27 +362,34 @@ export function ConnectionsPage(): JSX.Element {
   const conns = useData((d) => d.connections)
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState<string | null>(null)
+  const [adding,setAdding] = useState(conns.length===0)
+  const term=query.trim().toLowerCase()
+  const groups=[...connectionGroups,{title:'Other',kinds:otherKinds}].map(group=>({...group,kinds:group.kinds.filter(kind=>
+    [CONN_INFO[kind].name,CONN_INFO[kind].desc,group.title].join(' ').toLowerCase().includes(term))})).filter(group=>group.kinds.length)
   return (
     <div className="page full page-connections">
       <div className="page-header row between">
         <h1 className="page-title static">Connections</h1>
+        <Button small kind="primary" icon={adding?'x':'plus'} expanded={adding} onClick={()=>setAdding(!adding)}>{adding?'Close catalog':'Add connection'}</Button>
       </div>
       {conns.length > 0 && (
         <div className="conn-list">
           {conns.map((c) => <ConnCard key={c.id} c={c} open={open === c.id} onToggle={() => setOpen(open === c.id ? null : c.id)} />)}
         </div>
       )}
-      <div className="section-label mt">Add a connection</div>
-      <input className="input conn-search" aria-label="Find a connection" placeholder="Find a connection" value={query} onChange={e => setQuery(e.target.value)} />
-      <div className="conn-add">
-        {KINDS.filter(k => (CONN_INFO[k].name + ' ' + CONN_INFO[k].desc).toLowerCase().includes(query.trim().toLowerCase())).map((k) => (
+      {adding && <div className="connection-catalog">
+      <input className="input conn-search" type="search" aria-label="Find a connection" placeholder="Find a connection" value={query} onChange={e => setQuery(e.target.value)} />
+      {!groups.length && <p className="muted">No connections match your search.</p>}
+      {groups.map(group=><section className="connection-group" key={group.title}><h2>{group.title}</h2><div className="conn-add">
+        {group.kinds.map(k => (
           <button key={k} className="conn-tile" onClick={() => setOpen(addConnection(k))}>
             <Icon name={CONN_INFO[k].icon} size={18} />
             <span className="strong">{CONN_INFO[k].name}</span>
             <span className="muted small">{CONN_INFO[k].desc}</span>
           </button>
         ))}
-      </div>
+      </div></section>)}
+      </div>}
     </div>
   )
 }

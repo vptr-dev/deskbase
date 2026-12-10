@@ -58,6 +58,20 @@ export async function serviceFeed(kind: ServiceId, value: string, token: string,
         if (data.errors) throw new Error('Linear could not read your assigned issues.')
         return data.data.viewer.assignedIssues.nodes.map((r: Row) => item(r.id, r.identifier + ' ' + r.title, r.url, r.state?.name))
       }
+      case 'jira': {
+        const site = /^https:\/\/([a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.atlassian\.net)\/?$/i.exec(v)?.[1]
+        if (!site) throw new Error('Enter the HTTPS address of your Atlassian Cloud site.')
+        const [email, accessToken] = token.split(':', 2).map(part=>part.trim())
+        if (!email?.includes('@') || !accessToken) throw new Error('Save your Atlassian email and API token separated by a colon.')
+        const origin = 'https://' + site
+        const query = new URLSearchParams({ jql:'assignee=currentUser() AND resolution is EMPTY ORDER BY updated DESC', maxResults:'50', fields:'summary,status,updated' })
+        const data = await json(origin + '/rest/api/3/search/jql?' + query, {Authorization:'Basic '+Buffer.from(email+':'+accessToken).toString('base64')})
+        return (data.issues ?? []).map((row:Row)=>item(row.id,row.key+' '+(row.fields?.summary ?? ''),origin+'/browse/'+enc(row.key),row.fields?.status?.name,row.fields?.updated))
+      }
+      case 'miro': {
+        const data = await json('https://api.miro.com/v2/boards?limit=50', bearer)
+        return (data.data ?? []).map((row:Row)=>item(row.id,row.name,'https://miro.com/app/board/'+enc(row.id)+'/',undefined,row.modifiedAt))
+      }
       case 'monday': {
         const data = await json('https://api.monday.com/v2', { Authorization: token }, {
           query: 'query($ids:[ID!]!) { boards(ids:$ids) { items_page(limit:50) { items { id name url } } } }', variables: { ids: [v] }
