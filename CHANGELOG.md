@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.14.0 — 2026-12-10
+
 - Open a dedicated Page settings panel with separate Display, Page, and History & export sections. Display changes apply live while the page stays open.
 - Create blank pages directly and add titled text, checklist, table, or mixed sections with the block picker. Drag across lines to select consecutive blocks together.
 - Copy panels between dashboards and the desktop. Select several panels to align them, match their size, or apply appearance changes together.
