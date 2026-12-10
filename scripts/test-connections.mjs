@@ -11,6 +11,8 @@ const fixture = {
   asana: ['123', { data: [{ gid: '1', name: 'Plan', permalink_url: 'https://app.asana.com/0/1' }] }],
   clickup: ['123', { tasks: [{ id: '1', name: 'Plan', url: 'https://app.clickup.com/t/1', status: { status: 'open' } }] }],
   linear: ['', { data: { viewer: { assignedIssues: { nodes: [{ id: '1', identifier: 'APP-1', title: 'Plan', url: 'https://linear.app/team/issue/APP-1' }] } } } }],
+  jira: ['https://team.atlassian.net',{issues:[{id:'1',key:'APP-1',fields:{summary:'Plan',status:{name:'Open'}}}]}],
+  miro: ['',{data:[{id:'board-1',name:'Design'}]}],
   monday: ['3', { data: { boards: [{ items_page: { items: [{ id: '4', name: 'Plan', url: 'https://example.monday.com/boards/3/pulses/4' }] } }] } }],
   airtable: ['app123/tbl456', { records: [{ id: 'rec7', fields: { Name: 'Plan' } }] }],
   figma: ['123', { files: [{ key: 'abc', name: 'Design' }] }],
@@ -49,12 +51,13 @@ try {
   const { serviceIds, serviceInfo } = require(path.join(out, 'shared/services.js'))
   assert.deepEqual(serviceIds.filter(k => !['codex','claude'].includes(k)).sort(), Object.keys(fixture).sort())
   for (const [id, [setting, response]] of Object.entries(fixture)) {
-    const token = id === 'trello' ? 'a'.repeat(32) + ':' + 'b'.repeat(44) : 'fixture-token'
+    const token = id === 'trello' ? 'a'.repeat(32) + ':' + 'b'.repeat(44) : id === 'jira' ? 'user@example.com:fixture-token' : 'fixture-token'
     const read = async (url, init) => {
       assert.equal(new URL(url).protocol, 'https:')
       if (id === 'zenodo') assert.ok(Number(new URL(url).searchParams.get('size')) <= 25)
       assert.ok(!url.includes(token))
       if (serviceInfo(id).secret) assert.equal(init.redirect, 'error')
+      if (id === 'jira') assert.equal(new URL(url).hostname,'team.atlassian.net')
       return new Response(typeof response === 'string' ? response : JSON.stringify(response))
     }
     const result = await serviceFeed(id, setting, token, read)
@@ -62,6 +65,9 @@ try {
     assert.ok(result.items[0].id && result.items[0].title, id)
     assert.match(result.items[0].url, /^https?:/, id)
   }
+  await assert.rejects(serviceFeed('jira','https://team.atlassian.net.evil.example','user@example.com:token',async()=>{
+    assert.fail('Jira credentials must stay on the Atlassian Cloud host')
+  }),/Atlassian Cloud/)
   await serviceFeed('youtube','https://www.youtube.com/playlist?list=PL123456789','',async address=>{
     assert.equal(new URL(address).searchParams.get('playlist_id'),'PL123456789')
     return new Response(atom)

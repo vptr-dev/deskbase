@@ -11,9 +11,11 @@ if (!process.versions.electron) {
   try {
     const env = { ...process.env, DESKBASE_WIDGET_QA: profile, APPDATA: profile, LOCALAPPDATA: profile }
     delete env.ELECTRON_RUN_AS_NODE
-    for (const phase of ['create','restore']) {
+    const audit = ['brightness','layout','sections','bulk-panels'].find(name=>process.argv.includes('--'+name+'-audit'))
+    const phases = audit ? [audit] : ['create','restore']
+    for (const phase of phases) {
       const result = spawnSync(require('electron'), [__filename,'--hidden','--disable-gpu','--user-data-dir='+profile], {
-        env:{...env,DESKBASE_QA_PHASE:phase}, stdio:'inherit',windowsHide:true,timeout:105000
+        env:{...env,DESKBASE_QA_PHASE:phase}, stdio:'inherit',windowsHide:true,timeout:phase==='layout'?150000:105000
       })
       if(result.error)throw result.error
       assert.equal(result.status,0,'Electron checks failed during '+phase)
@@ -50,9 +52,16 @@ if (!process.versions.electron) {
   async function setInput(win, selector, value) {
     await evaluate(win, `(() => {
       const input = document.querySelector(${JSON.stringify(selector)})
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)})
+      const prototype = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+      Object.getOwnPropertyDescriptor(prototype, 'value').set.call(input, ${JSON.stringify(value)})
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })()`)
+  }
+  async function capture(win,name) {
+    if (!process.env.DESKBASE_LAYOUT_SHOTS) return
+    await pause(320)
+    const shot = await win.webContents.capturePage()
+    fs.writeFileSync(path.join(process.env.DESKBASE_LAYOUT_SHOTS,name+'.png'),shot.toPNG())
   }
   function setSelect(win, selector, value) {
     return evaluate(win, `(() => {
@@ -108,12 +117,228 @@ if (!process.versions.electron) {
     await waitFor(type + ' content', () => evaluate(win, '!!document.querySelector(".dw")'))
     return { id, win }
   }
+  async function auditPanelLayouts(main) {
+    const desktop = await createPanel(main,'text',{text:'Compact desktop panel'})
+    const catalog = await evaluate(main,'__desk.panelCatalog()')
+    await evaluate(main,`__desk.act(d=>{
+      d.pages['qa-layout']={id:'qa-layout',title:'Panel layouts',type:'dashboard',parentId:null,children:[],blocks:[],createdAt:1,updatedAt:1,widgets:[]}
+      d.rootOrder.push('qa-layout')
+      d.desktop.style={...d.desktop.style,cornerShape:'squircle',material:'tint'}
+    }); __desk.openPage('qa-layout')`)
+    const measurement = selector => `(() => {
+      const card=document.querySelector(${JSON.stringify(selector)}), body=card?.querySelector('.fit-panel')
+      if (!body || !body.clientWidth || !body.clientHeight) return null
+      const overflow=body.scrollWidth-body.clientWidth
+      const edge=body.getBoundingClientRect().left+body.clientWidth*Number(getComputedStyle(body).zoom)
+      const clipped=overflow>3 ? [...body.querySelectorAll('*')].filter(element=>element.getBoundingClientRect().right>edge+4)
+        .slice(0,4).map(element=>element.getAttribute('class') || element.localName) : []
+      return {w:card.clientWidth,h:card.clientHeight,overflow,clipped,
+        squircle:getComputedStyle(card).getPropertyValue('corner-shape'), children:body.childElementCount}
+    })()`
+    const output = process.env.DESKBASE_LAYOUT_SHOTS
+    const report = []
+    for (const {type,name,config = {}} of catalog) {
+      for (const size of ['compact','wide']) {
+        const compact=size==='compact'
+        await evaluate(main,`__desk.act(d=>{
+          const panel=d.desktop.widgets.find(w=>w.id===${JSON.stringify(desktop.id)})
+          d.pages['qa-layout'].widgets=[{id:'qa-'+${JSON.stringify(type)},type:${JSON.stringify(type)},title:${JSON.stringify(name)},x:0,y:0,w:${compact?3:8},h:${compact?2:4},config:${JSON.stringify(config)}}]
+          Object.assign(panel,{type:${JSON.stringify(type)},config:${JSON.stringify(config)},title:${JSON.stringify(name)},w:${compact?180:420},h:${compact?132:252}})
+        },{history:false})`)
+        const selector='.wt-'+type
+        const appPanel = await waitFor(name+' app '+size,()=>evaluate(main,measurement('.dash-grid > '+selector)))
+        const deskPanel = await waitFor(name+' desktop '+size,async()=>{
+          const value=await evaluate(desktop.win,measurement('.dw'+selector))
+          return value && Math.abs(value.w-(compact?180:420))<5 && value
+        })
+        for (const [surface,result] of [['app',appPanel],['desktop',deskPanel]]) {
+          assert.ok(result.children>0,`${name} has no content in ${surface} ${size}`)
+          if (result.overflow>3) report.push({type,surface,size,pixels:result.overflow,clipped:result.clipped})
+        }
+        assert.ok(deskPanel.squircle.includes('squircle') || deskPanel.squircle.includes('superellipse'), 'Desktop squircle CSS is active')
+        if (output && ['text','weather','agenda','app-launcher'].includes(type)) for (const [surface,win] of [['app',main],['desktop',desktop.win]]) {
+          const shot=await win.webContents.capturePage()
+          fs.writeFileSync(path.join(output,`${type}-${surface}-${size}.png`),shot.toPNG())
+        }
+      }
+    }
+    console.log(JSON.stringify(report))
+    console.log(`Measured ${catalog.length} panel types at compact and wide sizes in the app and native desktop windows.`)
+  }
+  async function auditBrightness(main) {
+    const panel = await createPanel(main,'brightness',{mode:'group',look:'stepper'})
+    await rightClick(panel.win,'.dw')
+    await choose(panel.win,'Panel settings')
+    const methodPicker = '.desktop-customizer-main [aria-label="Brightness control method"]'
+    await waitFor('brightness method picker',()=>evaluate(main,`!!document.querySelector(${JSON.stringify(methodPicker)})`))
+    assert.deepEqual(await evaluate(main,`[...document.querySelector(${JSON.stringify(methodPicker)}).options].map(option=>option.value)`),['auto','windows','ddc','software'])
+    await setSelect(main,methodPicker,'software')
+    const read = method=>evaluate(main,`__desk.api.brightness.read(true,${JSON.stringify(method)})`)
+    const software = await read('software')
+    assert.equal(software.error,undefined)
+    assert.equal(software.monitors.length,screen.getAllDisplays().length)
+    assert.ok(software.monitors.every(display=>display.percent===100 && display.kind==='software'))
+    await waitFor('software brightness controls',()=>evaluate(panel.win,`!!document.querySelector('[aria-label="Lower Selected monitors brightness"]')`))
+    const display = software.monitors.find(monitor=>monitor.id==='software:'+screen.getPrimaryDisplay().id)
+    assert.ok(display)
+    await evaluate(main,`__desk.act(d=>{d.desktop.widgets.find(w=>w.id===${JSON.stringify(panel.id)}).config.methodMonitorIds={software:[${JSON.stringify(display.id)}]}})`)
+    await evaluate(panel.win,'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
+    try {
+      await evaluate(panel.win,`document.querySelector('[aria-label="Lower Selected monitors brightness"]').click()`)
+      const layer = await waitFor('software dimming layer',()=>BrowserWindow.getAllWindows().find(w=>w.getTitle()==='Software dimming' && w.isVisible()))
+      assert.equal(layer.isAlwaysOnTop(),true)
+      assert.equal(layer.isFocusable(),false)
+      assert.ok(layer.getOpacity()>0 && layer.getOpacity()<0.1)
+      assert.deepEqual(layer.getBounds(),screen.getPrimaryDisplay().bounds)
+      const dimmed = await read('software')
+      assert.equal(dimmed.monitors.find(item=>item.id===display.id).percent,95)
+      assert.ok(dimmed.monitors.filter(item=>item.id!==display.id).every(item=>item.percent===100))
+      await evaluate(panel.win,`[...document.querySelectorAll('.brightness-panel button')].find(button=>button.textContent==='Clear dimming').click()`)
+      await waitFor('software brightness restored',()=>layer.isDestroyed())
+    } finally {
+      await evaluate(main,'__desk.api.brightness.resetSoftware()')
+    }
+    for (const method of ['auto','windows','ddc']) {
+      const result = await read(method)
+      assert.equal(result.error,undefined,method)
+      console.log(`${method}: ${result.monitors.length} monitors, ${result.monitors.filter(monitor=>monitor.percent!==null).length} adjustable (read only).`)
+    }
+    console.log('Software dimming, live panel control, individual display targeting and reset passed.')
+  }
+  async function auditSections(main) {
+    const before = await evaluate(main,'Object.keys(__desk.getData().pages)')
+    const blankDocs = `Object.values(__desk.getData().pages).filter(page=>!${JSON.stringify(before)}.includes(page.id)&&page.type==='doc'&&page.blocks.every(block=>block.type==='p'&&!block.text)).length`
+    await evaluate(main,`document.querySelector('.sidebar-page-tools button').click()`)
+    await waitFor('sidebar creates a blank page directly',()=>evaluate(main,`${blankDocs}===1 && !!document.querySelector('[data-tab-active=true] .page-doc') && !document.querySelector('[role=dialog]')`))
+    await evaluate(main,`window.dispatchEvent(new KeyboardEvent('keydown',{key:'n',ctrlKey:true,cancelable:true}))`)
+    await waitFor('New page shortcut creates a blank page directly',()=>evaluate(main,`${blankDocs}===2 && !document.querySelector('[role=dialog]')`))
+    await evaluate(main,`window.dispatchEvent(new KeyboardEvent('keydown',{key:'k',ctrlKey:true,cancelable:true}))`)
+    await waitFor('search commands',()=>evaluate(main,`!!document.querySelector('#palette-q')`))
+    await setInput(main,'#palette-q','New page')
+    await evaluate(main,`[...document.querySelectorAll('.palette-item')].find(button=>button.querySelector('.palette-title')?.textContent==='New page').click()`)
+    await waitFor('New page command creates a blank page directly',()=>evaluate(main,`${blankDocs}===3 && !document.querySelector('[role=dialog]')`))
+    assert.equal(await evaluate(main,`!!document.querySelector('[aria-label="Add section"],[aria-label="Page creation options"]')`),false)
+    await evaluate(main,`__desk.act(d=>{
+      d.pages['section-qa']={id:'section-qa',type:'doc',title:'Page sections',parentId:null,children:[],blocks:[{id:'section-qa-first-line',type:'p',text:'Page introduction'}],createdAt:1,updatedAt:1,view:{outline:true}}
+      d.rootOrder.push('section-qa')
+    }); __desk.openPage('section-qa')`)
+    const chooseSection = async label=>{
+      await evaluate(main,`document.querySelector('[data-tab-active=true] .doc > .blocks > .blocks-tail').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))`)
+      await waitFor('block catalog',()=>evaluate(main,`!!document.querySelector('[aria-label="Search blocks"]')`))
+      await setInput(main,'[aria-label="Search blocks"]',label)
+      await evaluate(main,`[...document.querySelectorAll('.creation-browser .type-card')].find(button=>button.textContent.includes('Section')).click()`)
+    }
+    await waitFor('page editor open',()=>evaluate(main,`!!document.querySelector('[data-tab-active=true] .doc > .blocks > .blocks-tail')`))
+    await chooseSection('Text section')
+    const section = '.page-section[aria-label="Project notes"]'
+    await waitFor('new section title gets focus',()=>evaluate(main,`document.activeElement?.getAttribute('aria-label')==='Section title'`))
+    await setInput(main,'.page-section-title','Project notes')
+    await setInput(main,section+' .page-section-body textarea','Write a short brief')
+    await evaluate(main,`document.querySelector('${section} [aria-label="Collapse section"]').click()`)
+    assert.equal(await evaluate(main,`document.querySelector('${section} .page-section-body').hidden`),true)
+    await evaluate(main,`document.querySelector('${section} [aria-label="Expand section"]').click()`)
+    await waitFor('text kept inside its section',()=>evaluate(main,`document.querySelector('${section} .page-section-body textarea')?.value==='Write a short brief'`))
+    assert.equal(await evaluate(main,`!!document.querySelector('.page-outline [aria-label="Project notes"]')`),true)
+    await evaluate(main,`document.querySelector('${section} .section-insert-button').click()`)
+    await waitFor('section block picker opens',()=>evaluate(main,`!!document.querySelector('[aria-label="Search blocks"]')`))
+    await setInput(main,'[aria-label="Search blocks"]','Heading 2')
+    await waitFor('heading can be added inside section',()=>evaluate(main,`(() => {
+      const card=[...document.querySelectorAll('.creation-browser .type-card')].find(button=>button.textContent.includes('Heading'))
+      if (!card) return false
+      card.click()
+      return true
+    })()`))
+    await waitFor('section contains heading',()=>evaluate(main,`!!document.querySelector('${section} .page-section-body .bt-h2')`))
+    await setInput(main,section+' .page-section-body .bt-h2','Next steps')
+    assert.equal(await evaluate(main,`document.querySelector('.page-outline [aria-label="Next steps"]')?.dataset.level`),'3')
+    await evaluate(main,`document.querySelector('${section} [aria-label="Collapse section"]').click()`)
+    await evaluate(main,`document.querySelector('.page-outline [aria-label="Next steps"]').click()`)
+    await waitFor('outline opens containing section',()=>evaluate(main,`!document.querySelector('${section} .page-section-body').hidden`))
+    await chooseSection('Checklist section')
+    await waitFor('checklist section has a to-do',()=>evaluate(main,`!![...document.querySelectorAll('.page-section')].at(-1)?.querySelector('.block-todo')`))
+    await setInput(main,'.page-section[aria-label="Untitled section"] .page-section-title','Launch checklist')
+    await chooseSection('Table section')
+    await waitFor('table section has a table',()=>evaluate(main,`!![...document.querySelectorAll('.page-section')].at(-1)?.querySelector('.tbl-wrap')`))
+    await setInput(main,'.page-section[aria-label="Untitled section"] .page-section-title','Schedule')
+    await capture(main,'page-sections')
+    await evaluate(main,'__desk.api.save(__desk.getData())')
+    await new Promise(resolve=>{main.webContents.once('did-finish-load',resolve);main.webContents.reload()})
+    await waitFor('section data reloaded',()=>evaluate(main,`typeof __desk!=='undefined' && __desk.getData().pages['section-qa']?.blocks.filter(b=>b.type==='section').length===3`))
+    await evaluate(main,"__desk.openPage('section-qa')")
+    await waitFor('text section reopened after reload',()=>evaluate(main,`document.querySelector('${section} .page-section-body textarea')?.value==='Write a short brief'`))
+    console.log('Direct blank-page creation, titled sections from the block picker, nested blocks, outline navigation and reload passed.')
+  }
+  async function auditBulkPanels(main) {
+    await evaluate(main,`__desk.act(d=>{
+      d.pages['range-qa']={id:'range-qa',type:'doc',title:'Range selection',parentId:null,children:[],createdAt:1,updatedAt:1,
+        blocks:['First line','Second line','Third line','Fourth line'].map((text,i)=>({id:'line-'+i,type:'p',text}))}
+      d.pages['bulk-qa']={id:'bulk-qa',type:'dashboard',title:'Bulk panels',parentId:null,children:[],blocks:[],createdAt:1,updatedAt:1,
+        widgets:[{id:'left-panel',type:'text',title:'Left panel',x:0,y:0,w:4,h:2,config:{text:'First panel content'}},
+          {id:'right-panel',type:'text',title:'Right panel',x:4,y:0,w:5,h:3,config:{text:'Second panel content'}}]}
+      d.rootOrder.push('range-qa','bulk-qa')
+    }); __desk.openPage('range-qa')`)
+    await waitFor('range document',()=>evaluate(main,`!!document.querySelector('[data-block="line-0"] textarea')`))
+    const point = id=>evaluate(main,`(() => {
+      const r=document.querySelector('[data-block="'+${JSON.stringify(id)}+'"] textarea').getBoundingClientRect()
+      return {x:Math.round(r.left+22),y:Math.round((r.top+r.bottom)/2)}
+    })()`)
+    await mouseDrag(main,await point('line-0'),await point('line-2'))
+    await waitFor('drag selected the first three rows',()=>evaluate(main,`document.querySelectorAll('.doc .block.selected').length===3`))
+    const edges=await evaluate(main,`[...document.querySelectorAll('.doc .block.selected')].map(row=>{
+      const style=getComputedStyle(row,'::before'); return [style.borderTopWidth,style.borderBottomWidth]
+    })`)
+    assert.deepEqual(edges,[['1px','0px'],['0px','0px'],['0px','1px']])
+    await capture(main,'selected-page-lines')
+
+    await evaluate(main,`__desk.openPage('bulk-qa')`)
+    const clickText = (root,label)=>evaluate(main,`[...document.querySelectorAll(${JSON.stringify(root)})].find(button=>button.textContent.trim()===${JSON.stringify(label)}).click()`)
+    const toolbar = '[data-tab-active=true] .panel-bulk-tools button'
+    await waitFor('dashboard bulk toolbar',()=>evaluate(main,`!!document.querySelector(${JSON.stringify(toolbar)})`))
+    await clickText(toolbar,'Select panels')
+    await clickText(toolbar,'Select all')
+    await clickText(toolbar,'Bulk edit')
+    await clickText('.popover .menu-item','Match first panel’s size')
+    await waitFor('dashboard selected panels now have matching sizes',()=>evaluate(main,`__desk.getData().pages['bulk-qa'].widgets.every(panel=>panel.w===4 && panel.h===2)`))
+    await clickText(toolbar,'Bulk edit')
+    await clickText('.popover .menu-item','Edit appearance')
+    await clickText('.panel-settings .material-opt','Solid')
+    await clickText('.panel-settings .modal-foot button','Apply to selected panels')
+    await waitFor('dashboard appearance applied to both panels',()=>evaluate(main,`__desk.getData().pages['bulk-qa'].widgets.every(panel=>panel.style?.material==='tint')`))
+    await clickText(toolbar,'Copy panels')
+    await clickText(toolbar,'Paste panels')
+    await waitFor('dashboard copies retain their contents',()=>evaluate(main,`__desk.getData().pages['bulk-qa'].widgets[3]?.config.text==='Second panel content'`))
+    const dashboard = await evaluate(main,`__desk.getData().pages['bulk-qa'].widgets`)
+    assert.equal(new Set(dashboard.map(panel=>panel.id)).size,4)
+    for (const a of dashboard) for (const b of dashboard) if (a!==b) assert.ok(a.x+a.w<=b.x || b.x+b.w<=a.x || a.y+a.h<=b.y || b.y+b.h<=a.y)
+
+    await evaluate(main,`__desk.openView('@desktop')`)
+    await waitFor('Desktop page opens',()=>evaluate(main,`!!document.querySelector('[aria-label="Desktop mode"]')`))
+    await setSelect(main,'[aria-label="Desktop mode"]','edit')
+    await clickText(toolbar,'Paste panels')
+    await waitFor('both dashboard panels pasted to the desktop',()=>evaluate(main,`__desk.getData().desktop.widgets.filter(panel=>panel.config.text?.endsWith('panel content')).length===2`))
+    await clickText(toolbar,'Select panels')
+    await clickText(toolbar,'Select all')
+    await clickText(toolbar,'Bulk edit')
+    await clickText('.popover .menu-item','Align left')
+    await waitFor('desktop panels align together',()=>evaluate(main,`new Set(__desk.getData().desktop.widgets.filter(panel=>panel.config.text?.endsWith('panel content')).map(panel=>panel.x)).size===1`))
+    await clickText(toolbar,'Bulk edit')
+    await clickText('.popover .menu-item','Edit appearance')
+    await clickText('.panel-settings .material-opt','Glass')
+    await clickText('.panel-settings .modal-foot button','Apply to selected panels')
+    await waitFor('desktop panels get the shared appearance',()=>evaluate(main,`__desk.getData().desktop.widgets.filter(panel=>panel.config.text?.endsWith('panel content')).every(panel=>panel.style.material==='acrylic')`))
+    await capture(main,'desktop-bulk-panels')
+    console.log('Joined block range, dashboard copying and styling, desktop paste, alignment and styling passed.')
+  }
   async function test() {
     await app.whenReady()
     const main = await waitFor('main window', () => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/renderer/index.html')))
     await waitFor('app startup', () => evaluate(main, '!!window.__desk'))
     await waitFor('tab bar is available on startup', () => evaluate(main, '!!document.querySelector(".tabstrip .tab-new")'))
     assert.equal(path.dirname(app.getPath('userData')), path.join(profile, 'appData'))
+    if(process.env.DESKBASE_QA_PHASE==='layout') return auditPanelLayouts(main)
+    if(process.env.DESKBASE_QA_PHASE==='brightness') return auditBrightness(main)
+    if(process.env.DESKBASE_QA_PHASE==='sections') return auditSections(main)
+    if(process.env.DESKBASE_QA_PHASE==='bulk-panels') return auditBulkPanels(main)
 
     const expected={x:52,y:70,width:72,height:44}
     if(process.env.DESKBASE_QA_PHASE==='restore'){
@@ -127,6 +352,10 @@ if (!process.versions.electron) {
       assert.equal(await evaluate(main, '__desk.getData().desktop.spaces.some(s => s.name === "QA copied layout")'), true)
       assert.deepEqual(await evaluate(main, '__desk.getData().desktop.gridOrigin'), { x: 1, y: 0 })
       assert.equal(await evaluate(main, '__desk.getData().desktop.screenGrid'), 'off')
+      assert.equal(await evaluate(main, `(() => {
+        const list=__desk.getData().pages['list-source-qa'].view.collection
+        return list.views.find(view=>view.id===list.defaultViewId)?.name
+      })()`),'Morning routine')
       console.log('Saved and native bounds match after a second Electron launch.');return
     }
     await evaluate(main, `document.querySelector('button[aria-label="Keybinds"]').click()`)
@@ -138,6 +367,15 @@ if (!process.versions.electron) {
     await evaluate(main, `window.dispatchEvent(new KeyboardEvent('keydown', {key:'F8', bubbles:true, cancelable:true}))`)
     await waitFor('rebound shortcut opens search', () => evaluate(main, `!!document.querySelector('input[placeholder="Search pages, tasks, or commands"]')`))
     await evaluate(main, `window.dispatchEvent(new KeyboardEvent('keydown', {key:'F8', bubbles:true, cancelable:true}))`)
+    await evaluate(main, `[...document.querySelectorAll('.keybinds-page button')].find(b => b.textContent === 'Two-step shortcut').click()`)
+    await evaluate(main, `document.querySelector('${editSearch}').click()`)
+    await evaluate(main, `document.querySelector('${editSearch}').dispatchEvent(new KeyboardEvent('keydown', {key:'g', ctrlKey:true, bubbles:true, cancelable:true}))`)
+    await waitFor('first shortcut step captured', () => evaluate(main, `document.querySelector('${editSearch}').textContent.includes('Ctrl G')`))
+    await evaluate(main, `document.querySelector('${editSearch}').dispatchEvent(new KeyboardEvent('keydown', {key:'s', bubbles:true, cancelable:true}))`)
+    await waitFor('two-step search binding saved', () => evaluate(main, "__desk.getData().settings.shortcuts?.search === 'Ctrl G, S'"))
+    await evaluate(main, `window.dispatchEvent(new KeyboardEvent('keydown', {key:'g', ctrlKey:true, cancelable:true})); window.dispatchEvent(new KeyboardEvent('keydown', {key:'s', cancelable:true}))`)
+    await waitFor('two-step shortcut opens search', () => evaluate(main, `!!document.querySelector('input[placeholder="Search pages, tasks, or commands"]')`))
+    await evaluate(main, `window.dispatchEvent(new KeyboardEvent('keydown', {key:'g', ctrlKey:true, cancelable:true})); window.dispatchEvent(new KeyboardEvent('keydown', {key:'s', cancelable:true}))`)
     await evaluate(main, `[...document.querySelectorAll('.keybinds-page button')].find(b => b.textContent === 'Restore default app shortcuts').click()`)
     const created = await evaluate(main, `(async () => {
       const previous = __desk.getData().assistant.settings.access
@@ -390,7 +628,11 @@ if (!process.versions.electron) {
       document.querySelector('button[aria-label="Page settings"]').click()
     })()`)
     await waitFor('word count on document', () => evaluate(main, `document.querySelector('.doc-foot')?.innerText.trim().endsWith(' words')`))
-    await evaluate(main, `[...document.querySelectorAll('.page-options-popover button')].find(button => button.innerText === 'Show word count').click()`)
+    const pageSwitch = label=>evaluate(main,`(() => {
+      const label=[...document.querySelectorAll('.page-settings-inspector .page-setting-row label')].find(item=>item.textContent===${JSON.stringify(label)})
+      document.getElementById(label.htmlFor).click()
+    })()`)
+    await pageSwitch('Show word count')
     await waitFor('word count hidden in page settings', () => evaluate(main, `!document.querySelector('.doc-foot') && __desk.getData().pages['native-linked-planner'].view?.wordCount === false`))
     await evaluate(main, `(() => {
       __desk.act(d => d.pages['native-linked-planner'].blocks.push({
@@ -399,10 +641,17 @@ if (!process.versions.electron) {
           [{ id: 'outline-keep-qa', type: 'p', text: 'Keep this content' }]
         ]
       }))
-      document.querySelector('.page-options button[aria-label="Page settings"]').click()
     })()`)
-    await evaluate(main, `[...document.querySelectorAll('.page-options-popover button')].find(button => button.innerText === 'Table of contents').click()`)
+    await pageSwitch('Table of contents')
     await waitFor('outline includes headings inside columns', () => evaluate(main, '!!document.querySelector(".page-outline button[aria-label=\'Nested heading\']")'))
+    await evaluate(main, `[...document.querySelectorAll('.page-settings-navigation button')].find(button=>button.textContent==='Page').click()`)
+    assert.equal(await evaluate(main, `[...document.querySelectorAll('.page-settings-inspector button')].some(button=>button.textContent==='Duplicate page')`),true)
+    await evaluate(main, `[...document.querySelectorAll('.page-settings-navigation button')].find(button=>button.textContent==='History & export').click()`)
+    assert.equal(await evaluate(main, `[...document.querySelectorAll('.page-settings-inspector button')].some(button=>button.textContent==='Export as Markdown')`),true)
+    await evaluate(main, `document.querySelector('.page-settings-navigation button').click()`)
+    await capture(main,'page-settings-inspector')
+    await evaluate(main, `document.querySelector('[aria-label="Close page settings"]').click()`)
+    assert.equal(await evaluate(main, `document.activeElement?.getAttribute('aria-label')==='Page settings'`),true)
     await evaluate(main, 'document.querySelector(\'[data-block="outline-columns-qa"] button[aria-label="Merge column 2"]\').click()')
     await waitFor('merge keeps blocks and removes the column group', () => evaluate(main, `(() => {
       const blocks = __desk.getData().pages['native-linked-planner'].blocks
@@ -657,6 +906,23 @@ if (!process.versions.electron) {
     await waitFor('desktop catalog opened', () => evaluate(main, '!!document.querySelector(".add-panel-cats")'))
     await evaluate(main, `[...document.querySelectorAll('.add-panel-cats button')].find(b=>b.textContent.includes('Utilities')).click()`)
     assert.equal(await evaluate(main, '!!document.querySelector(".add-panel .desk-preview, .add-panel .widget-pick.active")'), false)
+    await evaluate(main, `document.querySelector('.add-panel-cats button').click()`)
+    await setInput(main,'.add-panel-search input','countdown')
+    await waitFor('desktop panel search result',()=>evaluate(main,`!!document.querySelector('.add-panel-list .widget-pick')`))
+    await evaluate(main, `document.querySelector('.add-panel-list .widget-pick').click();`)
+    await waitFor('desktop panel setup',()=>evaluate(main,`!!document.querySelector('.add-panel .panel-settings-tabs')`))
+    await evaluate(main, `[...document.querySelectorAll('.add-panel .panel-settings-tabs button')].find(b=>b.textContent==='Layout').click()`)
+    const desktopWidth = '.add-panel-dimensions label:has(>input):first-of-type input'
+    await evaluate(main, `document.querySelector(${JSON.stringify(desktopWidth)}).focus()`)
+    await setInput(main,desktopWidth,'257')
+    await evaluate(main, `document.querySelector(${JSON.stringify(desktopWidth)}).blur()`)
+    await waitFor('custom desktop width in preview',()=>evaluate(main,`document.querySelector('.add-panel-preview-title').textContent.includes('257 ×')`))
+    await capture(main,'desktop-panel-size-setup')
+    const beforeAdd = await evaluate(main, '__desk.getData().desktop.widgets.map(w=>w.id)')
+    await evaluate(main, `[...document.querySelectorAll('.add-panel-go button')].find(b=>b.textContent==='Add and keep open').click()`)
+    const addedId = await waitFor('panel added at its chosen desktop size',()=>evaluate(main,`__desk.getData().desktop.widgets.find(w=>!${JSON.stringify(beforeAdd)}.includes(w.id) && w.w===257)?.id`))
+    assert.equal(await evaluate(main, `!!document.querySelector('.add-panel')`),true)
+    await evaluate(main,`__desk.act(d=>{d.desktop.widgets=d.desktop.widgets.filter(w=>w.id!==${JSON.stringify(addedId)})})`)
     await evaluate(main, `document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`)
     await evaluate(main, `document.querySelector('.desk-entry:not(.open) .desk-item')?.click()`)
     await waitFor('desktop preview', () => evaluate(main, '!!document.querySelector(".desk-entry.open .desk-preview-frame")'))
@@ -806,6 +1072,24 @@ if (!process.versions.electron) {
     await waitFor('deadline setup before insertion', () => evaluate(main, `!!document.querySelector('.panel-settings .modal-foot .btn-primary') && __desk.getData().pages['panel-catalog-qa'].widgets.length===1`))
     await evaluate(main, `document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`)
     await waitFor('cancelled setup leaves dashboard untouched', () => evaluate(main, `!document.querySelector('.panel-settings') && __desk.getData().pages['panel-catalog-qa'].widgets.length===1`))
+    await openGallery()
+    await setInput(main,'.widget-gallery-search input','countdown')
+    await waitFor('deadline result for sized panel', () => evaluate(main, "document.querySelector('.widget-gallery .strong')?.textContent === 'Deadline'"))
+    await evaluate(main, `document.querySelector('.widget-gallery .widget-pick').click()`)
+    await selectTab('.panel-settings','Layout')
+    const widthField = '.panel-settings [aria-label="Width in columns"]'
+    await evaluate(main, `document.querySelector(${JSON.stringify(widthField)}).focus()`)
+    await setInput(main,widthField,'7')
+    await evaluate(main, `document.querySelector(${JSON.stringify(widthField)}).blur()`)
+    await evaluate(main, `document.querySelector('.panel-settings .modal-foot .btn-primary').click()`)
+    await waitFor('panel added at its chosen width', () => evaluate(main, `__desk.getData().pages['panel-catalog-qa'].widgets[1]?.w === 7`))
+    await evaluate(main, `__desk.undo(); __desk.act(d=>{d.pages['panel-catalog-qa'].widgets[0].y=5})`)
+    await evaluate(main, `document.querySelector('.dashboard-layout-options').open=true; [...document.querySelectorAll('.dashboard-layout-options button')].find(b=>b.textContent==='Close gaps').click()`)
+    await waitFor('dashboard gaps closed', () => evaluate(main, `__desk.getData().pages['panel-catalog-qa'].widgets[0].y===0`))
+    await evaluate(main, `__desk.undo()`)
+    assert.equal(await evaluate(main, `__desk.getData().pages['panel-catalog-qa'].widgets[0].y`),5)
+    await evaluate(main, `__desk.act(d=>{d.pages['panel-catalog-qa'].widgets[0].y=0}); document.querySelector('.dashboard-layout-options').open=false`)
+    console.log('Dashboard panel creation sizing and undoable gap closing passed.')
     const frameSelector = '.dash-grid > .wt-note'
     await evaluate(main, `(() => {
       const frame=document.querySelector('${frameSelector}')
@@ -836,7 +1120,28 @@ if (!process.versions.electron) {
     await evaluate(main, `document.querySelector('.wt-list [aria-label="Choose an existing source"]').click()`)
     await evaluate(main, `[...document.querySelectorAll('.source-popover button')].find(b=>b.textContent.includes('Replacement QA list')).click()`)
     await waitFor('list reconnected in place', () => evaluate(main, `__desk.getData().pages['panel-catalog-qa'].widgets[1].config.pageId==='list-source-qa' && !!document.querySelector('.wt-list .custom-list')`))
-    await evaluate(main, `__desk.act(d=>{ d.pages['panel-catalog-qa'].widgets.pop(); delete d.pages['list-source-qa'] })`)
+    await evaluate(main, `__desk.act(d=>{d.pages['list-source-qa'].entries=['Morning walk','Evening reading'].map((name,i)=>({id:'qa-entry-'+i,name,target:1,done:0,unit:''}))})`)
+    await evaluate(main, `document.querySelector('.wt-list .list-toolbar [aria-label="Filters"]').click()`)
+    await setInput(main,'.wt-list [aria-label="Search entries"]','Morning')
+    await evaluate(main, `[...document.querySelectorAll('.wt-list .list-views button')].find(b=>b.textContent==='Save as new view').click()`)
+    await setInput(main,'.wt-list [aria-label="View name"]','Morning routine')
+    await evaluate(main, `document.querySelector('.wt-list .list-view-name [type=submit]').click()`)
+    await waitFor('list view saved and filtered',()=>evaluate(main,`__desk.getData().pages['list-source-qa'].view.collection.views[0]?.name==='Morning routine' && document.querySelectorAll('.wt-list .list-entry').length===1`))
+    await evaluate(main, `document.querySelector('.wt-list [aria-label="List view options"]').click()`)
+    await evaluate(main, `[...document.querySelectorAll('.popover .menu-item')].find(b=>b.textContent.trim()==='Set as default view').click()`)
+    const linkedList = await createPanel(main,'list',{pageId:'list-source-qa'})
+    await waitFor('desktop linked list starts on the default saved view',()=>evaluate(linkedList.win,`document.querySelector('.list-entry-title')?.textContent==='Morning walk' && document.querySelectorAll('.list-entry').length===1`))
+    assert.equal(await evaluate(linkedList.win,`document.querySelector('.list-entry-title').getBoundingClientRect().bottom < innerHeight && !document.querySelector('[aria-label="List item"]')`),true)
+    await capture(main,'dashboard-saved-list-view')
+    await capture(linkedList.win,'desktop-saved-list-view')
+    await evaluate(linkedList.win, `document.querySelector('[aria-label="List view"]').click()`)
+    await evaluate(linkedList.win, `[...document.querySelectorAll('.source-popover .menu-item')].find(b=>b.textContent.trim()==='All entries').click()`)
+    await waitFor('switching the desktop view leaves the app filtered',async()=>await evaluate(linkedList.win,`document.querySelectorAll('.list-entry').length===2`) && await evaluate(main,`document.querySelectorAll('.wt-list .list-entry').length===1`))
+    await evaluate(linkedList.win, `document.querySelector('[aria-label="Add item"]').click()`)
+    await waitFor('compact add form only shows when requested',()=>evaluate(linkedList.win,`!!document.querySelector('[aria-label="List item"]')`))
+    await evaluate(main, `__desk.act(d=>{d.desktop.widgets=d.desktop.widgets.filter(w=>w.id!==${JSON.stringify(linkedList.id)})})`)
+    console.log('Saved list views, default selection and independent app and desktop switching passed.')
+    await evaluate(main, `__desk.act(d=>{ d.pages['panel-catalog-qa'].widgets.pop() })`)
     await evaluate(main, `window.dispatchEvent(new CustomEvent('desk:panel-settings', { detail:${JSON.stringify(widgetId)} }))`)
     const noteText = settingsPanel + ' .field-body textarea'
     await waitFor('note settings use the full row and advanced settings are closed', () => evaluate(main, `(() => {
@@ -963,7 +1268,7 @@ if (!process.versions.electron) {
 
     await evaluate(main,'__desk.api.save(__desk.getData())')
   }
-  test().then(() => app.exit(0)).catch(error => {
+  test().then(() => app.quit()).catch(error => {
     console.error(error)
     app.exit(1)
   })

@@ -11,6 +11,7 @@ async function test() {
     stdin:{contents:[
       "export * from './src/shared/mood-board'",
       "export * from './src/shared/system-controls'",
+      "export { brightnessMethod, brightnessMonitorIds, normalizeBrightnessConfig } from './src/shared/brightness'",
       "export * from './src/shared/desktop-media'",
       "export * from './src/shared/database-display'",
       "export { editLinkedPanel, linkedPanel, namedPagePanels } from './src/renderer/src/lib/widgetSources'",
@@ -25,7 +26,8 @@ async function test() {
       "export { act, getData, movePage, redo, undo, useApp } from './src/renderer/src/store'",
       "export { splitAtHeading } from './src/renderer/src/lib/documentTools'",
       "export { EmbeddedWidget, embeddablePanels } from './src/renderer/src/components/EmbeddedWidget'",
-      "export { WidgetBody, widgetTitle } from './src/renderer/src/components/Widgets'",
+      "export { WidgetBody, widgetTitle, sectionNames, sectionBlocks } from './src/renderer/src/components/Widgets'",
+      "export { blocksToText } from './src/renderer/src/lib/selection'",
       "export { nextWorkflowDate, startWorkflowRun, workflowLayout } from './src/renderer/src/lib/workflowBlocks'",
       "export { makeChecklistTask } from './src/renderer/src/lib/checklistTasks'",
       "export { newPage, newDatabase } from './src/renderer/src/lib/defaults'",
@@ -57,6 +59,20 @@ async function test() {
   entry._compile(bundle.outputFiles[0].text,'system-mood-qa.cjs')
   const {boardCard,boardUrl,boardSettings,boardStrings,wrapBoardAngle,normalize,creativeBlock,linkedPanel,namedPagePanels,MoodBoard,CreativeStudio,BlockEditor,useApp,VolumePanel,NetworkControls,systemPanelTypes}=entry.exports
   const { photoOrder, screenTimeSummary, databaseDisplay, newDatabase } = entry.exports
+  const { brightnessMethod, brightnessMonitorIds, normalizeBrightnessConfig } = entry.exports
+  const brightness = { method:'software', monitorIds:['display:legacy'], methodMonitorIds:{ software:['software:1','software:1',null], ddc:[], windows:null } }
+  normalizeBrightnessConfig(brightness)
+  assert.equal(brightnessMethod(brightness.method),'software')
+  assert.deepEqual(brightnessMonitorIds(brightness,'auto'),['display:legacy'])
+  assert.deepEqual(brightnessMonitorIds(brightness,'software'),['software:1'])
+  assert.deepEqual(brightnessMonitorIds(brightness,'ddc'),[])
+  assert.equal(brightnessMonitorIds(brightness,'windows'),null)
+  assert.equal(brightnessMethod(undefined),'auto')
+  const pageBlocks = [{id:'s',type:'section',text:'Schedule',cols:[[{id:'t',type:'todo',text:'Send the draft'}]]},
+    {id:'u',type:'p',text:'Outside the section'}]
+  assert.deepEqual(entry.exports.sectionNames(pageBlocks),['Schedule'])
+  assert.deepEqual(entry.exports.sectionBlocks(pageBlocks,'Schedule').map(block=>block.id),['t'])
+  assert.match(entry.exports.blocksToText(pageBlocks),/^## Schedule\n- \[ \] Send the draft\nOutside the section$/)
   const photos = ['first.jpg', 'second.png', 'third.webp']
   assert.deepEqual(photoOrder(photos, false), photos)
   for (let i = 0; i < 10; i++) {
@@ -257,7 +273,7 @@ function testWorkspaces({ migrate, normalize, addSpace, switchAppWorkspace, swit
       { ...panel, id: 'pinned', config: { pinnedEverywhere: true } }
     ] } }
   const { data: migrated } = migrate(prior)
-  assert.equal(migrated.schema, 61)
+  assert.equal(migrated.schema, 65)
   assert.equal(migrated.desktop.workspaces[0].lastDesktop, 'second')
   const original = normalize(migrated)
   useApp.setState({ data: original })
