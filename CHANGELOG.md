@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Open a dedicated Page settings panel with separate Display, Page, and History & export sections. Display changes apply live while the page stays open.
+- Create blank pages directly and add titled text, checklist, table, or mixed sections with the block picker. Drag across lines to select consecutive blocks together.
+- Copy panels between dashboards and the desktop. Select several panels to align them, match their size, or apply appearance changes together.
+- Set panel dimensions before adding them, close gaps in dashboards, and save named list views with their filters and sort order.
+- Choose Direct DDC/CI, Windows brightness, or software dimming in the Brightness panel. Add Squircle corners and enable efficient panel rendering for the desktop.
+- Use two-step shortcuts, choose task snooze dates or destinations, and browse categorized Connections with Jira Cloud and Miro feeds.
+
 ## 1.13.0 — 2026-12-05
 
 - Link panels between pages, dashboards, and the Windows desktop. Share content and keep each placement's own size, layout, and appearance.

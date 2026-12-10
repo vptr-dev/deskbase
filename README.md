@@ -12,7 +12,7 @@ Download **`Deskbase-Setup-1.13.0.exe`** from the [latest release](https://githu
 
 ## What you can do
 
-- **Build pages.** Type `/` for text, lists and layout blocks. Right-click empty page space to add a planner, database or mood board. Use tabs to keep two pages open side by side.
+- **Build pages.** Type `/` for text, lists and titled sections. Open **Page settings** to change the layout, see history, or export. Use tabs to keep two pages open side by side.
 - **Put a page on your desktop.** Add a named page block as a panel. Changes to the original show up on the desktop, and you can open the source from the panel.
 - **Set up your desktop.** Add a photo slideshow, Now playing, screen time or a launcher. Keep a database visible, collapse it, or open it with a click.
 
