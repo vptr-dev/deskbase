@@ -29,7 +29,7 @@ export async function authorizeMail(provider:MailProvider,user:string,client:str
   if (!Object.hasOwn(providers, provider) || !client.trim()) throw Error('Browser sign-in is unavailable.')
   if (provider === 'outlook' && !user.trim()) throw Error('Enter your Outlook email address.')
   const identify = provider !== 'outlook' && !user.trim()
-  const {code,redirect,verifier}=await browserCode(providers[provider].authorize,{client_id:client,response_type:'code',scope:providers[provider].scope + (identify ? " email" : ""),...(user ? {login_hint:user} : {}),...(provider!=='outlook'?{access_type:'offline',prompt:'consent select_account'}:{})},0,true,signal)
+  const {code,redirect,verifier}=await browserCode(providers[provider].authorize,{client_id:client,response_type:'code',scope:providers[provider].scope + (identify ? " email" : ""),...(user ? {login_hint:user} : {}),...(provider!=='outlook'?{access_type:'offline',prompt:'consent select_account'}:{})},0,true,signal,provider === 'outlook' ? 'localhost' : '127.0.0.1')
     const tokens=await exchange(provider,{grant_type:'authorization_code',code,client_id:client,...(clientSecret?{client_secret:clientSecret}:{}),code_verifier:verifier,redirect_uri:redirect})
     if(!tokens.refresh)throw Error('Offline access was not granted. Sign in again.')
     if (identify) {
@@ -40,7 +40,7 @@ export async function authorizeMail(provider:MailProvider,user:string,client:str
     }
     return {provider,user,client,clientSecret,...tokens}
 }
-export async function browserCode(endpoint:string,parameters:Record<string,string>,port=0,pkce=true,signal?:AbortSignal){
+export async function browserCode(endpoint:string,parameters:Record<string,string>,port=0,pkce=true,signal?:AbortSignal,host: 'localhost' | '127.0.0.1' = '127.0.0.1'){
   const state=randomBytes(32).toString('hex'),verifier=randomBytes(48).toString('base64url')
   const server=createServer()
   let abort: (() => void) | undefined
@@ -48,7 +48,7 @@ export async function browserCode(endpoint:string,parameters:Record<string,strin
   try{
     await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve)})
     const address=server.address();if(!address||typeof address==='string')throw Error('Could not start local sign-in')
-    const redirect='http://127.0.0.1:'+address.port+'/'
+    const redirect='http://'+host+':'+address.port+'/'
     const u=new URL(endpoint)
     u.search=new URLSearchParams({...parameters,redirect_uri:redirect,state,...(pkce?{code_challenge_method:'S256',code_challenge:createHash('sha256').update(verifier).digest('base64url')}:{})}).toString()
     const code=await new Promise<string>((resolve,reject)=>{

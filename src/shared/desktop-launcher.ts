@@ -1,5 +1,5 @@
 export type LauncherKind = 'games' | 'apps'
-export type LauncherProvider = 'steam' | 'epic' | 'gog' | 'windows'
+export type LauncherProvider = 'steam' | 'epic' | 'gog' | 'ubisoft' | 'clients' | 'windows'
 export type ShortcutKind = 'exe' | 'shortcut' | 'folder' | 'web'
 export type LauncherPickMode = 'file' | Exclude<ShortcutKind, 'web'>
 
@@ -27,5 +27,5 @@ export function isDesktopLauncher(type: string): boolean {
 }
 
 export const providerNames: Record<LauncherProvider, string> = {
-  steam: 'Steam', epic: 'Epic Games', gog: 'GOG', windows: 'Start menu'
+  steam: 'Steam', epic: 'Epic Games', gog: 'GOG', ubisoft: 'Ubisoft Connect', clients: 'Launchers', windows: 'Start menu'
 }

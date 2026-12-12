@@ -1,6 +1,7 @@
+import { ServiceLogo } from '../components/ServiceLogo'
 import { confirmAction } from '../lib/confirmation'
 import { PagePicker } from '../components/Blocks'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { act, getData, openPage, toast, useData } from '../store'
 import type { Connection, ConnectionKind } from '../types'
 import type { NotionPageInfo } from '../../../shared/import-types'
@@ -69,41 +70,112 @@ function BrowserSignIn({ c, provider, email, connected, onConnected }: {
   connected: boolean
   onConnected: (user: string) => void
 }): JSX.Element {
-  const [ready, setReady] = useState<boolean | null>(null)
+  const [state, setState] = useState<'checking' | 'ready' | 'setup' | 'locked' | 'error'>('checking')
   const [busy, setBusy] = useState(false)
-  const brand = provider === 'outlook' ? 'Microsoft' : 'Google'
+  const [client, setClient] = useState('')
+  const [desktopSecret, setDesktopSecret] = useState('')
+  const [error, setError] = useState('')
+  const [retry, setRetry] = useState(0)
+  const microsoft = provider === 'outlook'
+  const fileInput = useRef<HTMLInputElement>(null)
+  const pending = useRef(false)
+  useEffect(() => () => {
+    if (pending.current) void api.conn.cancelAccount(c.id).catch(() => {})
+  }, [c.id])
+  const importGoogle = async (file: File): Promise<void> => {
+    try {
+      if (file.size > 16_384) throw Error()
+      const { installed } = JSON.parse(await file.text())
+      if (typeof installed?.client_id !== 'string' || !installed.client_id.endsWith('.apps.googleusercontent.com')) throw Error()
+      setClient(installed.client_id)
+      setDesktopSecret(typeof installed.client_secret === 'string' ? installed.client_secret : '')
+      setError('')
+    } catch { setError('Choose the client JSON downloaded for a Google Desktop app.') }
+  }
+  const brand = microsoft ? 'Microsoft' : 'Google'
+  const setup = state === 'setup' && !connected
   useEffect(() => {
     let active = true
-    setReady(null)
-    void api.conn.browserAvailability().then(result => { if (active) setReady(result[provider]) })
-      .catch(() => { if (active) setReady(false) })
+    setState('checking')
+    void api.conn.browserAvailability().then(result => {
+      if (active) setState(!result.secure ? 'locked' : result[provider] ? 'ready' : 'setup')
+    }).catch(() => { if (active) setState('error') })
     return () => { active = false }
-  }, [provider])
-  return <Field label={connected ? brand + ' account connected' : brand + ' account'} sub={
-    connected ? (c.account?.user || undefined) : provider === 'calendar' ? 'Read events from your primary Google Calendar.' : 'Open your browser to review and approve access.'
-  }>
-    {!isDesktop ? <span className="muted small">Open the Windows app to sign in.</span> :
-      ready === false && !connected ? <span className="muted small">Browser sign-in for {brand} is unavailable in this build.</span> :
-      <Button small kind="primary" icon="external" disabled={busy || ready !== true || (provider === 'outlook' && !email?.trim())}
-        onClick={async () => {
-          setBusy(true)
-          try {
-            const result = await api.conn.authorizeAccount(c.id, provider, email)
-            clearFeedCache(c.id)
-            useFeeds.setState({ secrets: result.secrets })
-            onConnected(result.user)
-          } catch (error) {
-            toast(error instanceof Error ? error.message : 'Could not sign in', { kind: 'error' })
-          } finally { setBusy(false) }
-        }}>{busy ? 'Waiting for browser approval…' : connected ? 'Reconnect' : 'Sign in with ' + brand}</Button>}
-    {busy && <Button small kind="ghost" onClick={() => { void api.conn.cancelAccount(c.id).catch(() => {}) }}>Cancel sign-in</Button>}
-    {connected && <Button small kind="ghost" onClick={() => confirmAction({
-      title: 'Disconnect this account?',
-      message: 'This removes the saved authorization on this device.',
-      action: 'Disconnect',
-      confirm: () => { void setSecret(c.id, null).catch(() => toast('Could not disconnect this account', { kind: 'error' })) }
+  }, [provider, retry])
+  const signIn = async (): Promise<void> => {
+    if (pending.current) return
+    pending.current = true
+    setBusy(true)
+    setError('')
+    try {
+      const result = await api.conn.authorizeAccount(c.id, provider, email, setup ? {client, desktopSecret} : undefined)
+      clearFeedCache(c.id)
+      useFeeds.setState({ secrets: result.secrets })
+      setDesktopSecret('')
+      setClient('')
+      onConnected(result.user)
+    } catch (e) {
+      setError(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': Error: /, '') : 'Could not sign in. Try again.')
+    } finally { pending.current = false; setBusy(false) }
+  }
+  if (!isDesktop) return <p className="muted">Open the Windows app to sign in with {brand}.</p>
+  if (state === 'checking') return <p role="status">Checking sign-in options…</p>
+  if (state === 'locked' || state === 'error') return <div role="alert" className="row wrap">
+    {state === 'locked' ? 'Windows secure storage is unavailable.' : 'Could not check sign-in options.'}
+    <Button small onClick={() => setRetry(retry + 1)}>Try again</Button>
+  </div>
+  const actions = <div className="account-actions">
+    <Button kind="primary" disabled={busy || (setup && !client.trim()) || (microsoft && !email?.trim())} onClick={signIn}>
+      {busy ? 'Waiting for approval…' : connected ? 'Reconnect' : 'Sign in with ' + brand}
+    </Button>
+    {busy && <Button kind="ghost" onClick={() => { void api.conn.cancelAccount(c.id).catch(() => {}) }}>Cancel</Button>}
+    {connected && !busy && <Button kind="ghost" onClick={() => confirmAction({
+      title: 'Disconnect this account?', message: 'This removes the saved authorization on this device.', action: 'Disconnect',
+      confirm: () => { void setSecret(c.id, null).catch(() => setError('Could not disconnect this account.')) }
     })}>Disconnect</Button>}
-  </Field>
+  </div>
+  return <section className="account-access" aria-label={brand + ' sign-in'}>
+    <div className="account-heading">
+      <ServiceLogo name={microsoft ? 'microsoft' : 'google'} />
+      <div className="grow min0">
+        <strong>{connected ? brand + ' connected' : setup ? 'Set up ' + brand + ' sign-in' : brand + ' account'}</strong>
+        <div className="muted small">{connected ? (email || c.name || 'Connected on this device') :
+          setup ? (microsoft ? 'Use a Microsoft desktop app registration.' : 'Use your own Google Desktop app credentials.') :
+          provider === 'calendar' ? 'Read events from your primary calendar.' : 'Approve inbox access in your browser.'}</div>
+      </div>
+      {!setup && actions}
+    </div>
+    {setup && <details open={microsoft}>
+      <summary>Browser sign-in settings</summary>
+      <div className="account-setup">
+        <span className="muted small">{microsoft
+          ? 'Register a mobile and desktop application with http://localhost as its redirect URI. Allow delegated IMAP.AccessAsUser.All access.'
+          : 'Create a Desktop app in Google Cloud. ' + (provider === 'calendar' ? 'Enable the Google Calendar API. ' : '') + 'If the app is in testing, add your account as a test user.'}</span>
+        <div className="account-actions">
+        <Button small icon="external" onClick={() => api.openExternal(microsoft ? 'https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade' : 'https://console.cloud.google.com/auth/clients')}>
+          {microsoft ? 'Open Microsoft Entra' : 'Open Google Cloud'}
+        </Button>
+        {!microsoft && <>
+          <input type="file" hidden ref={fileInput} accept=".json,application/json" onChange={e => {
+            const file = e.target.files?.[0]
+            e.target.value = ''
+            if (file) void importGoogle(file)
+          }} />
+          <Button small disabled={busy} icon="folder" onClick={() => fileInput.current?.click()}>Import client JSON</Button>
+        </>}
+        </div>
+        <label>{microsoft ? 'Application (client) ID' : 'Desktop client ID'}
+          <input className="input" disabled={busy} spellCheck={false} value={client} onChange={e => setClient(e.target.value)}
+            placeholder={microsoft ? 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx' : '…apps.googleusercontent.com'}/>
+        </label>
+        {!microsoft && <label>Desktop client secret, if provided
+          <input className="input" type="password" autoComplete="off" disabled={busy} value={desktopSecret} onChange={e => setDesktopSecret(e.target.value)} />
+        </label>}
+        {actions}
+      </div>
+    </details>}
+    {error && <div className="danger small" role="alert">{error}</div>}
+  </section>
 }
 
 function useBrowserGrant(id: string): boolean {
@@ -111,16 +183,15 @@ function useBrowserGrant(id: string): boolean {
   const [connected, setConnected] = useState(false)
   useEffect(() => {
     let active = true
-    if (isDesktop) void api.conn.mailGrant(id).then(value => { if (active) setConnected(value) }).catch(() => {})
+    if (isDesktop && id) void api.conn.mailGrant(id).then(value => { if (active) setConnected(value) }).catch(() => {})
     return () => { active = false }
   }, [id, secrets])
   return connected
 }
 
-function CalendarAccount({ c }: { c: Connection }): JSX.Element {
-  const connected = useBrowserGrant(c.id)
+function CalendarAccount({ c, connected }: { c: Connection; connected: boolean }): JSX.Element {
   return <BrowserSignIn c={c} provider="calendar" connected={connected} onConnected={user => {
-    patchConnection(c.id, entry => { if (!entry.name.trim()) entry.name = 'Google Calendar · ' + user })
+    patchConnection(c.id, entry => { if (!entry.name.trim() || entry.name.startsWith('Google Calendar · ')) entry.name = 'Google Calendar · ' + user })
     const current = getData().connections.find(entry => entry.id === c.id)
     if (current) void loadFeed(current, true)
   }} />
@@ -133,7 +204,8 @@ function SecretField({ c, label }: { c: Connection; label: string }): JSX.Elemen
   const link = pw ? { url: pw, label: 'Create an app password' } : isService(c.kind) && serviceInfo(c.kind).setup ? { url: serviceInfo(c.kind).setup!, label: 'Credential setup' } : KEY_LINKS[c.kind]
   const save = async (v: string | null): Promise<void> => { try { await setSecret(c.id, c.kind==='mail'&&c.account?.preset==='gmail'&&v?v.replace(/\s/g,''):v); setVal(''); void loadFeed(c, true) } catch { toast('Could not save the credential on this device.', { kind: 'error' }) } }
   return (
-    <Field label={label} sub={has ? 'Saved and encrypted on this computer' : c.kind === 'github' ? 'Needed for private repositories and for what is assigned to you' : 'Stored encrypted on this computer, never in exports'}>
+    <Field
+      label={label} sub={has ? 'Saved and encrypted on this computer' : c.kind === 'github' ? 'Needed for private repositories and for what is assigned to you' : 'Stored encrypted on this computer, never in exports'}>
       <input type="password" className="input input-sm w-220" placeholder={has ? '••••••••••••' : 'Paste it here'} value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && val.trim()) void save(val.trim()) }} />
       <Button small disabled={!val.trim()} onClick={() => save(val.trim())}>Save</Button>
       {has && <Button small kind="ghost" onClick={() => confirmAction({
@@ -221,6 +293,7 @@ function NotionPages({ c }: { c: Connection }): JSX.Element {
 
 function MailFields({ c }: { c: Connection }): JSX.Element {
   const a = c.account ?? { preset: 'gmail', host: 'imap.gmail.com', port: 993, user: '' }
+  const hasCredential = useFeeds(s => s.secrets.includes(c.id))
   const [user, setUser] = useState(a.user)
   const browserGrant = useBrowserGrant(c.id)
   const managed = a.preset === 'gmail' || a.preset === 'outlook'
@@ -231,13 +304,13 @@ function MailFields({ c }: { c: Connection }): JSX.Element {
     setTimeout(() => { const now = getData().connections.find((x) => x.id === c.id); if (now?.account?.user && now.account.host) void loadFeed(now, true) }, 0)
   }
   return <>
-    <Field label="Service">
-      <select className="input input-sm" value={a.preset} disabled={browserGrant} onChange={(e) => { const p = mailPreset(e.target.value); setHost(p.host || host); setPort(String(p.port)); save({ preset: p.id, host: p.host || host, port: p.port }) }}>
+    <Field label="Service" sub={hasCredential ? "Disconnect or remove the saved credential to switch services." : undefined}>
+      <select className="input input-sm" value={a.preset} disabled={hasCredential} onChange={(e) => { const p = mailPreset(e.target.value); setHost(p.host || host); setPort(String(p.port)); save({ preset: p.id, host: p.host || host, port: p.port }) }}>
         {MAIL_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select>
     </Field>
-    {a.preset !== 'gmail' && !browserGrant && <Field label="Email address"><input className="input input-sm w-220" autoFocus={!a.user} value={user} placeholder="you@gmail.com" onChange={(e) => setUser(e.target.value)} onBlur={() => { if (user.trim() !== a.user) save({ user: user.trim() }) }} /></Field>}
-    {a.preset === 'other' && (
+    {a.preset !== 'gmail' && !browserGrant && <Field label="Email address"><input className="input input-sm w-220" autoFocus={!a.user} value={user} placeholder="you@example.com" onChange={(e) => setUser(e.target.value)} onBlur={() => { if (user.trim() !== a.user) save({ user: user.trim() }) }} /></Field>}
+    {a.preset === 'other' && !hasCredential && (
       <Field label="IMAP server" sub="Over SSL, usually port 993">
         <input className="input input-sm w-220" value={host} placeholder="imap.example.com" onChange={(e) => setHost(e.target.value)} onBlur={() => { if (host.trim() !== a.host) save({ host: host.trim() }) }} />
         <input className="input input-sm w-60" value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))} onBlur={() => { const n = Number(port) || 993; if (n !== a.port) save({ port: n }) }} />
@@ -245,18 +318,25 @@ function MailFields({ c }: { c: Connection }): JSX.Element {
     )}
     {managed && <BrowserSignIn key={a.preset} c={c} provider={a.preset === 'gmail' ? 'gmail' : 'outlook'} email={user}
       connected={browserGrant} onConnected={address => { setUser(address); save({ user: address }) }} />}
-    {!browserGrant && <details className="connection-manual"><summary>Manual mail settings</summary>
+    {!browserGrant && (a.preset !== 'outlook' || hasCredential) && <section className="connection-manual">
+      {a.preset === 'gmail' && <strong>Connect with an app password</strong>}
       {a.preset === 'gmail' && <Field label="Email address">
-        <input type="email" className="input input-sm" value={user} onChange={e => setUser(e.target.value)}
+        <input type="email" className="input input-sm" placeholder="you@gmail.com" value={user} onChange={e => setUser(e.target.value)}
           onBlur={() => { if (user.trim() !== a.user) save({ user: user.trim() }) }} />
       </Field>}
-      <SecretField c={c} label="Mail credential" />
-    </details>}
+      <SecretField key={a.preset} c={c} label={a.preset === 'other' ? 'Mail credential' : 'App password'} />
+    </section>}
   </>
 }
 
 function ConnCard({ c, open, onToggle }: { c: Connection; open: boolean; onToggle: () => void }): JSX.Element {
   const [choosingPage, setChoosingPage] = useState(false)
+  const head = useRef<HTMLButtonElement>(null)
+  const signedIn = useBrowserGrant(c.kind === 'calendar' ? c.id : '')
+  const hasCredential = useFeeds(s => s.secrets.includes(c.id))
+  useEffect(() => {
+    if (open) head.current?.scrollIntoView({block:'nearest'})
+  }, [open])
   const insertInPage = (id: string): void => {
     const page = getData().pages[id]
     if (!page || page.deletedAt || page.locked) {
@@ -281,8 +361,10 @@ function ConnCard({ c, open, onToggle }: { c: Connection; open: boolean; onToggl
   const [repos, setRepos] = useState(c.repos.join(', '))
   const service = isService(c.kind) ? serviceInfo(c.kind) : undefined
   const info = CONN_INFO[c.kind]
-  const st = statusOf(c, result, busy, notionCount)
-  const title = c.name || (c.kind !== 'notion' && result?.ok ? result.title : '') || info.name
+  const needsSetup = !c.off && ((!hasCredential && (c.kind === 'mail' || c.kind === 'notion' || c.kind === 'todoist' ||
+    (service?.secret && !service.secret.includes('optional')) || (c.kind === 'calendar' && !c.url))) || (c.kind === 'rss' && !c.url))
+  const st = needsSetup ? { text: 'Finish setup', bad: false } : statusOf(c, result, busy, notionCount)
+  const title = c.name || (c.kind === 'mail' ? c.account?.user || mailPreset(c.account?.preset).name : c.kind !== 'notion' && result?.ok ? result.title : '') || info.name
   const saveUrl = (): void => {
     const v = url.trim()
     if (v === c.url) return
@@ -299,24 +381,23 @@ function ConnCard({ c, open, onToggle }: { c: Connection; open: boolean; onToggl
   return (
     <div className={`conn-card ${open ? 'open' : ''} ${c.off ? 'off' : ''}`}>
       <div className="conn-head">
-        <button className="conn-head-main" onClick={onToggle}>
-          <span className="conn-icon" style={{ color: c.color, background: `color-mix(in srgb, ${c.color} 14%, transparent)` }}><Icon name={info.icon} size={16} /></span>
+        <button ref={head} className="conn-head-main" aria-expanded={open} onClick={onToggle}>
+          <ServiceLogo name={c.kind === 'mail' ? c.account?.preset ?? 'gmail' : c.kind} />
           <span className="min0 grow">
             <span className="strong ellipsis d-block">{title}</span>
             <span className={`small ellipsis d-block ${st.bad ? 'danger' : 'muted'}`}>{st.text || info.name}</span>
           </span>
         </button>
-        {c.kind !== 'notion' && <button className={`icon-btn ${busy ? 'spin' : ''}`} title="Check now" disabled={busy || c.off} onClick={() => loadFeed(c, true)}><Icon name="refresh" size={14} /></button>}
+        {c.kind !== 'notion' && <button type="button" className={`icon-btn ${busy ? 'spin' : ''}`} title="Check now" disabled={busy || c.off || needsSetup} onClick={() => loadFeed(c, true)}><Icon name="refresh" size={14} /></button>}
         <button className="icon-btn" title={open ? 'Close' : 'Settings'} onClick={onToggle}><Icon name={open ? 'up' : 'down'} size={14} /></button>
       </div>
       {open && (
         <div className="conn-body">
-          <Field label="Pause automatic refresh through"><input className="input input-sm" type="date" value={c.pauseUntil || ''} onChange={e=>patchConnection(c.id,x=>{x.pauseUntil=e.target.value||undefined})}/></Field>
           {result && (result.ok || result.offlineAt) && <div className="field-note">Last successful refresh · {new Date(result.offlineAt || result.at).toLocaleString()}</div>}
           <Field label="Name"><input className="input input-sm w-220" value={c.name} placeholder={(c.kind !== 'notion' && result?.title) || info.name} onChange={(e) => patchConnection(c.id, (x) => { x.name = e.target.value }, 'conn-name-' + c.id)} /></Field>
-          {c.kind === 'calendar' && <CalendarAccount c={c} />}
-          {(c.kind === 'calendar' || c.kind === 'rss') && (
-            <Field label="Address" sub={ADDRESS_HINT[c.kind]}>
+          {c.kind === 'calendar' && <CalendarAccount c={c} connected={signedIn} />}
+          {((c.kind === 'calendar' && !signedIn) || c.kind === 'rss') && (
+            <Field label={c.kind === 'calendar' ? 'Calendar link (ICS)' : 'Feed address'} sub={ADDRESS_HINT[c.kind]}>
               <input className="input input-sm w-320" autoFocus={c.kind === 'rss' && !c.url} value={url} placeholder={c.kind === 'calendar' ? 'https://… .ics' : 'https://…'} onChange={(e) => setUrl(e.target.value)} onBlur={saveUrl} onKeyDown={(e) => { if (e.key === 'Enter') saveUrl() }} />
             </Field>
           )}
@@ -334,7 +415,8 @@ function ConnCard({ c, open, onToggle }: { c: Connection; open: boolean; onToggl
           {c.kind === 'todoist' && <SecretField c={c} label="API token" />}
           {c.kind === 'mail' && <MailFields c={c} />}
           {c.kind !== 'notion' && <Field label="Color"><ColorDots value={c.color} colors={CONN_COLORS} onChange={(v) => patchConnection(c.id, (x) => { x.color = v })} /></Field>}
-          <Field label="On" sub={c.off ? 'Paused: not checked and not shown' : undefined}><Toggle checked={!c.off} onChange={(v) => patchConnection(c.id, (x) => { if (v) delete x.off; else x.off = true })} /></Field>
+          <Field label="Pause refresh until"><input className="input input-sm" type="date" value={c.pauseUntil || ''} onChange={e=>patchConnection(c.id,x=>{x.pauseUntil=e.target.value||undefined})}/></Field>
+          <Field label="Automatic refresh" sub={c.off ? 'Paused: not checked and not shown' : undefined}><Toggle checked={!c.off} onChange={(v) => patchConnection(c.id, (x) => { if (v) delete x.off; else x.off = true })} /></Field>
           {c.kind === 'notion' ? <NotionPages c={c} /> : !c.off && <Preview c={c} />}
           <div className="row end mt-sm wrap">
             <Button small icon="plus" onClick={() => setChoosingPage(true)}>Add to a page</Button>
@@ -363,29 +445,41 @@ export function ConnectionsPage(): JSX.Element {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState<string | null>(null)
   const [adding,setAdding] = useState(conns.length===0)
+  const [category, setCategory] = useState('')
   const term=query.trim().toLowerCase()
-  const groups=[...connectionGroups,{title:'Other',kinds:otherKinds}].map(group=>({...group,kinds:group.kinds.filter(kind=>
+  const groups=[...connectionGroups,{title:'Other',kinds:otherKinds}].filter(group => !category || category === group.title).map(group=>({...group,kinds:group.kinds.filter(kind=>
     [CONN_INFO[kind].name,CONN_INFO[kind].desc,group.title].join(' ').toLowerCase().includes(term))})).filter(group=>group.kinds.length)
+  const browsing = adding || conns.length === 0
+  const showCatalog = ():void => { setQuery(''); setCategory(''); setAdding(!browsing) }
   return (
     <div className="page full page-connections">
       <div className="page-header row between">
         <h1 className="page-title static">Connections</h1>
-        <Button small kind="primary" icon={adding?'x':'plus'} expanded={adding} onClick={()=>setAdding(!adding)}>{adding?'Close catalog':'Add connection'}</Button>
+        {conns.length > 0 && <Button kind={browsing ? 'default' : 'primary'} icon={browsing?'left':'plus'} onClick={showCatalog}>{browsing?'My connections':'Add connection'}</Button>}
       </div>
-      {conns.length > 0 && (
+      {!browsing && (
         <div className="conn-list">
           {conns.map((c) => <ConnCard key={c.id} c={c} open={open === c.id} onToggle={() => setOpen(open === c.id ? null : c.id)} />)}
         </div>
       )}
-      {adding && <div className="connection-catalog">
-      <input className="input conn-search" type="search" aria-label="Find a connection" placeholder="Find a connection" value={query} onChange={e => setQuery(e.target.value)} />
+      {browsing && <div className="connection-catalog">
+      <div className="catalog-filter">
+      <label><Icon name="search" size={16}/>
+      <input className="input conn-search" type="search" aria-label="Find a connection" placeholder="Find a connection" value={query} onChange={e => setQuery(e.target.value)} /></label>
+      <select className="input" aria-label="Connection category" value={category} onChange={e => setCategory(e.target.value)}>
+        <option value="">All categories</option>
+        {connectionGroups.map(g => <option key={g.title}>{g.title}</option>)}
+        {!!otherKinds.length && <option>Other</option>}
+      </select>
+      </div>
       {!groups.length && <p className="muted">No connections match your search.</p>}
       {groups.map(group=><section className="connection-group" key={group.title}><h2>{group.title}</h2><div className="conn-add">
         {group.kinds.map(k => (
-          <button key={k} className="conn-tile" onClick={() => setOpen(addConnection(k))}>
-            <Icon name={CONN_INFO[k].icon} size={18} />
+          <button key={k} className="conn-tile" onClick={() => { setOpen(addConnection(k)); setAdding(false) }}>
+            <ServiceLogo name={k} />
             <span className="strong">{CONN_INFO[k].name}</span>
             <span className="muted small">{CONN_INFO[k].desc}</span>
+            <Icon name="plus" size={16} />
           </button>
         ))}
       </div></section>)}

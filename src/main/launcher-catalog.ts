@@ -130,6 +130,55 @@ export async function epicGames(directory: string): Promise<CatalogItem[]> {
   })
 }
 
+// EGL v2 appends snapshots to a journal. Only the last state of each installation counts.
+export async function epicPreviewGames(root: string): Promise<CatalogItem[]> {
+  if (!systemPath(root)) return []
+  const journal = await readText(path.join(root, 'installations.jsonl'))
+  if (!journal) return []
+  const latest = new Map<string, Record<string, unknown>>()
+  for (const line of journal.split('\n')) {
+    try {
+      const record = toRecord(JSON.parse(line))
+      const key = str(record.installationId)
+      if (gameId(key)) latest.set(key, record)
+    } catch { /* The launcher may be in the middle of writing the last line. */ }
+  }
+  let items: Record<string, unknown> = {}
+  try {
+    items = toRecord(JSON.parse(await readText(path.join(root, 'cache', 'prod', 'catalog-cache.json'))).items)
+  } catch { /* Offline installs can use the folder name. */ }
+  const games: CatalogItem[] = []
+  for (const meta of [...latest.values()].slice(-2000)) {
+    const id = str(meta.artifactId), namespace = str(meta.namespace), item = str(meta.itemId)
+    const dir = str(meta.dir)
+    if (meta.complete !== true || meta.deleted || meta.platform !== 'Windows' || !str(meta.launchExecutable) ||
+        ![id, namespace, item].every(gameId) || !systemPath(dir) || !await canRead(dir, true)) continue
+    const title = str(toRecord(toRecord(items[item]).item).title) || str(meta.displayName) || path.basename(dir)
+    const key = encodeURIComponent([namespace, item, id].join(':'))
+    games.push(entry('epic', id, title, 'uri', 'com.epicgames.launcher://apps/' + key + '?action=launch&silent=true'))
+  }
+  return games
+}
+
+export async function ubisoftGames(records: unknown[]): Promise<CatalogItem[]> {
+  const games: CatalogItem[] = []
+  for (const raw of records.slice(0, 1500)) {
+    const row = toRecord(raw)
+    const id = str(row.Id), dir = str(row.Path)
+    if (!/^\d{1,12}$/.test(id) || !systemPath(dir) || !await canRead(dir, true)) continue
+    const name = str(row.Name) || path.basename(dir)
+    if (name) games.push(entry('ubisoft', id, name, 'uri', 'uplay://launch/' + id))
+  }
+  return games
+}
+
+// Keep store clients reachable even when they expose no installed game manifest.
+export function gameClients(records: unknown[]): CatalogItem[] {
+  return startApps(records).filter(item =>
+    /^(?:Epic Games Launcher|Ubisoft Connect|Uplay|EA(?: app| Desktop)?|Battle\.net|Blizzard Battle\.net|Rockstar Games Launcher|Riot Client|GOG Galaxy|Xbox|Amazon Games|Heroic Games Launcher|Steam)$/i.test(item.name)
+  ).map(item => entry('clients', item.launch.value, item.name, 'start', item.launch.value))
+}
+
 export async function gogGames(records: unknown[]): Promise<CatalogItem[]> {
   const result: CatalogItem[] = []
   for (const raw of records.slice(0, 1500)) {

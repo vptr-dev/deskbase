@@ -8,7 +8,7 @@ import { Icon } from './Icon'
 type LauncherItem = { id: string; name: string; detail: string; icon: string; shortcut?: CustomShortcut }
 type Tab = 'library' | 'favorites' | 'recent' | 'hidden'
 
-const providers: Record<InstalledEntry['provider'], string> = { steam: 'gamepad-2', epic: 'gamepad-2', gog: 'gamepad-2', windows: 'app-window' }
+const providers: Record<InstalledEntry['provider'], string> = { steam: 'gamepad-2', epic: 'gamepad-2', gog: 'gamepad-2', ubisoft: 'gamepad-2', clients: 'app-window', windows: 'app-window' }
 const manualIcons: Record<CustomShortcut['kind'], string> = { exe: 'app-window', shortcut: 'link', folder: 'folder', web: 'globe' }
 
 export function DesktopLauncher({ kind, config, patchConfig, preview }: {

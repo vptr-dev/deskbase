@@ -14,11 +14,11 @@ import { SERVICES } from '../../../shared/services'
 
 export const CONN_INFO: Record<ConnectionKind, { name: string; icon: string; desc: string }> = {
   ...SERVICES,
-  calendar: { name: 'Calendar', icon: 'calendarSync', desc: 'Google, Outlook or Apple calendar through its ICS link' },
+  calendar: { name: 'Calendar', icon: 'calendarSync', desc: 'Google Calendar or an iCal link from any provider' },
   rss: { name: 'News feed', icon: 'rss', desc: 'Any RSS or Atom feed: blogs, news, YouTube channels' },
   github: { name: 'GitHub', icon: 'pr', desc: 'Open issues and pull requests' },
   notion: { name: 'Notion', icon: 'notion', desc: 'Pages and databases kept in sync, to-dos both ways' },
-  mail: { name: 'Mail', icon: 'mail', desc: 'Gmail, iCloud, Yahoo or any IMAP inbox with an app password' },
+  mail: { name: 'Mail', icon: 'mail', desc: 'Gmail, Outlook, iCloud, Yahoo and other IMAP inboxes' },
   todoist: { name: 'Todoist', icon: 'checkSquare', desc: 'Your Todoist tasks, checked off from here' }
 }
 

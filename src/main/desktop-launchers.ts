@@ -2,7 +2,7 @@ import { execFile, spawn } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { ipcMain, shell } from 'electron'
-import { epicGames, gogGames, startApps, steamGames, type CatalogItem } from './launcher-catalog'
+import { epicGames, epicPreviewGames, gameClients, ubisoftGames, gogGames, startApps, steamGames, type CatalogItem } from './launcher-catalog'
 import type { CustomShortcut, InstalledEntry, LauncherKind } from '../shared/desktop-launcher'
 
 const systemRoot = process.env.SystemRoot || 'C:\\Windows'
@@ -24,10 +24,13 @@ const readJson = (command: string): Promise<unknown> => new Promise(resolve => {
 
 const rows = (value: unknown): unknown[] => Array.isArray(value) ? value : value ? [value] : []
 
+const startMenu = (): Promise<unknown> =>
+  readJson('ConvertTo-Json -InputObject @(Get-StartApps -ErrorAction Stop | Select-Object Name,AppID) -Compress')
+
 async function scan(kind: LauncherKind): Promise<CatalogItem[]> {
   if (!windows) return []
   if (kind === 'apps') {
-    const apps = await readJson('ConvertTo-Json -InputObject @(Get-StartApps -ErrorAction Stop | Select-Object Name,AppID) -Compress')
+    const apps = await startMenu()
     if (apps === null) throw new Error('Could not read the Windows Start menu.')
     return startApps(rows(apps))
   }
@@ -45,12 +48,54 @@ async function scan(kind: LauncherKind): Promise<CatalogItem[]> {
   ].join(' '))
   const defaults = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.ProgramW6432].flatMap(root => root ? [path.join(root, 'Steam')] : [])
   const epicPath = process.env.ProgramData ? path.join(process.env.ProgramData, 'Epic', 'EpicGamesLauncher', 'Data', 'Manifests') : ''
-  const [steam, epic, gogList] = await Promise.all([
+  const ubisoft = readJson(String.raw`
+    $roots = @('HKLM:\SOFTWARE\WOW6432Node','HKLM:\SOFTWARE','HKCU:\SOFTWARE')
+    $found = foreach ($root in $roots) {
+      $uninstall = "$root\Microsoft\Windows\CurrentVersion\Uninstall"
+      $installs = "$root\Ubisoft\Launcher\Installs"
+      foreach ($k in Get-ChildItem -LiteralPath $installs -ErrorAction SilentlyContinue) {
+        $game = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
+        $info = Get-ItemProperty -LiteralPath "$uninstall\Uplay Install $($k.PSChildName)" -ErrorAction SilentlyContinue
+        [PSCustomObject]@{ Id=$k.PSChildName; Name=$info.DisplayName; Path=$game.InstallDir }
+      }
+      foreach ($k in Get-ChildItem -LiteralPath $uninstall -ErrorAction SilentlyContinue) {
+        if ($k.PSChildName -match '^Uplay Install (\d+)$') {
+          $game = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
+          [PSCustomObject]@{ Id=$Matches[1]; Name=$game.DisplayName; Path=$game.InstallLocation }
+        }
+      }
+    }
+    ConvertTo-Json -InputObject @($found) -Compress
+  `)
+  const [steam, epic, preview, ubi, clients, gogList] = await Promise.all([
     steamRoot.then(found => steamGames([...rows(found).filter((item): item is string => typeof item === 'string'), ...defaults])),
     epicGames(epicPath),
+    epicPreviewGames(process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'com.epicgames.eglv2') : ''),
+    ubisoft.then(found => ubisoftGames(rows(found))),
+    startMenu().then(found => gameClients(rows(found))),
     gog.then(found => gogGames(rows(found)))
   ])
-  return [...steam, ...epic, ...gogList]
+  // A launcher may register only its updater in the Start menu. Check standard
+  // install locations as a fallback, never run commands from a manifest.
+  const roots = [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter((dir): dir is string => !!dir)
+  const known = [
+    ['EA app', 'Electronic Arts/EA Desktop/EA Desktop/EADesktop.exe'],
+    ['Ubisoft Connect', 'Ubisoft/Ubisoft Game Launcher/UbisoftConnect.exe'],
+    ['Battle.net', 'Battle.net/Battle.net Launcher.exe'],
+    ['Rockstar Games Launcher', 'Rockstar Games/Launcher/LauncherPatcher.exe'],
+    ['GOG Galaxy', 'GOG Galaxy/GalaxyClient.exe']
+  ]
+  for (const [name, file] of known) {
+    if (clients.some(client => client.name === name || (name === 'EA app' && /^EA( Desktop)?$/i.test(client.name)))) continue
+    for (const dir of roots) {
+      const value = path.join(dir, file)
+      if (await fs.stat(value).then(stat => stat.isFile(), () => false)) {
+        clients.push({ name, id: 'clients:' + name.toLowerCase(), provider: 'clients', launch: { type:'exe', value } })
+        break
+      }
+    }
+  }
+  return [...steam, ...epic, ...preview, ...ubi, ...clients, ...gogList]
 }
 
 function catalog(kind: LauncherKind, refresh = false): Promise<CatalogItem[]> {

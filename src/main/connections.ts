@@ -304,23 +304,32 @@ export function registerConnections(): void {
     }finally{if(attempts.get(id)===attempt)attempts.delete(id)}
   })
   ipcMain.handle('conn:browserAvailability', () => ({
+    secure: safeStorage.isEncryptionAvailable(),
     gmail: safeStorage.isEncryptionAvailable() && !!browserClient('gmail'),
     outlook: safeStorage.isEncryptionAvailable() && !!browserClient('outlook'),
     calendar: safeStorage.isEncryptionAvailable() && !!browserClient('calendar')
   }))
-  ipcMain.handle('conn:authorizeAccount', async (_e, id: string, provider: MailProvider, email = '') => {
+  ipcMain.handle('conn:authorizeAccount', async (_e, id: string, provider: MailProvider, email = '', setup?: { client: string; desktopSecret?: string }) => {
     if (!['gmail', 'outlook', 'calendar'].includes(provider) || !/^[\w-]{1,128}$/.test(id) || !safeStorage.isEncryptionAvailable()) {
       throw Error('Secure browser sign-in is unavailable.')
     }
-    const client = browserClient(provider)
-    if (!client) throw Error('This build does not have browser sign-in configured for this provider.')
+    const existing = secret(id, grantsFile())
+    const previous: MailGrant | undefined = existing ? JSON.parse(existing) : undefined
+    const reconnect = previous?.provider === provider ? previous : undefined
+    const client = setup ? setup.client?.trim() : reconnect?.client || browserClient(provider)
+    const desktopSecret = setup ? setup.desktopSecret?.trim() ?? '' : reconnect?.clientSecret ?? ''
+    if (!client || client.length > 256 || (provider === 'outlook'
+      ? !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(client) || !!desktopSecret
+      : !/^[a-z0-9_-]+\.apps\.googleusercontent\.com$/i.test(client) || desktopSecret.length > 256)) {
+      throw Error(provider === 'outlook' ? 'Use a Microsoft application (client) ID.' : 'Use a Google Desktop app client ID.')
+    }
     managedAttempts.get(id)?.abort()
     const controller = new AbortController()
     managedAttempts.set(id, controller)
     const attempt = Symbol()
     attempts.set(id, attempt)
     try {
-      const grant = await authorizeMail(provider, provider === 'outlook' ? String(email).trim() : '', client, '', controller.signal)
+      const grant = await authorizeMail(provider, provider === 'outlook' ? String(email).trim() : '', client, desktopSecret, controller.signal)
       if (attempts.get(id) !== attempt) throw Error('Connection changed during sign-in.')
       writeSecrets({ ...readSecrets(grantsFile()), [id]: seal(JSON.stringify(grant)) }, grantsFile())
       const passwords = readSecrets()

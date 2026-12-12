@@ -109,7 +109,7 @@ export function LauncherLibrarySettings({ kind, config, set, patch, hideLayout }
   return <section className="launcher-library-settings" aria-label={games ? 'Game launcher settings' : 'App launcher settings'}>
     <div className="launcher-settings-modes">
       <label className="row between gap-sm">
-        {games ? 'Find installed games' : 'Include Windows Start menu apps'}
+        {games ? 'Find installed games and launchers' : 'Include Windows Start menu apps'}
         <Toggle checked={config.detect !== false} onChange={value => set('detect', value)} />
       </label>
       {!hideLayout && <div className="launcher-setting-field">
