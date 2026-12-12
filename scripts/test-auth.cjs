@@ -13,6 +13,8 @@ async function test() {
     const params = new URL(address).searchParams
     challenge = params.get('code_challenge')
     const callback = new URL(params.get('redirect_uri'))
+    if (params.get('scope')?.includes('IMAP.AccessAsUser.All')) assert.equal(callback.hostname, 'localhost')
+    if (params.get('scope')?.includes('calendar.events.readonly')) assert.equal(callback.hostname, '127.0.0.1')
     callback.searchParams.set('state', 'wrong-state')
     assert.equal((await fetch(callback)).status, 404)
     callback.searchParams.set('state', params.get('state'))
@@ -25,6 +27,7 @@ async function test() {
       return { ok: true, json: async () => ({ email: 'fixture@example.com', email_verified: true }) }
     }
     const fields = options.body.startsWith('{') ? JSON.parse(options.body) : Object.fromEntries(new URLSearchParams(options.body))
+    if (fields.client_id === 'calendar-client') assert.equal(fields.client_secret, 'desktop-only')
     const refreshing = fields.grant_type === 'refresh_token'
     if (refreshing) assert.equal(fields.refresh_token, 'refresh')
     else {
@@ -51,7 +54,7 @@ async function test() {
   }
   const gmail = await auth.authorizeMail('gmail', '', 'desktop-client', '')
   assert.equal(gmail.user, 'fixture@example.com')
-  const calendar = await auth.authorizeMail('calendar', '', 'desktop-client', '')
+  const calendar = await auth.authorizeMail('calendar', '', 'calendar-client', 'desktop-only')
   assert.equal(calendar.user, 'fixture@example.com')
   assert.equal((await auth.renewMail(calendar)).refresh, 'refresh')
   cancel = true

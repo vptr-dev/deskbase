@@ -34,6 +34,7 @@ async function test() {
       "export * from './src/shared/panel-families'",
       "export { panelMinimum } from './src/shared/panelBounds'",
       "export { panelDock, joinedPanelEdges } from './src/shared/panel-joins'",
+      "export { FeedResults } from './src/renderer/src/components/PanelResults'",
       "export { WidgetConfigFields } from './src/renderer/src/components/WidgetConfig'",
       "export { migrate } from './src/main/migrations'",
       "export { addSpace, switchAppWorkspace, switchSpace } from './src/renderer/src/lib/desktop'",
@@ -273,9 +274,20 @@ function testWorkspaces({ migrate, normalize, addSpace, switchAppWorkspace, swit
       { ...panel, id: 'pinned', config: { pinnedEverywhere: true } }
     ] } }
   const { data: migrated } = migrate(prior)
-  assert.equal(migrated.schema, 65)
+  assert.equal(migrated.schema, 67)
   assert.equal(migrated.desktop.workspaces[0].lastDesktop, 'second')
   const original = normalize(migrated)
+  assert.equal(original.settings.look.squareUI, false)
+  assert.equal(original.settings.look.panelMotion, 'slide')
+  const quiet = normalize({ ...original, settings:{ ...original.settings, look:{ panelMotion:'fade', drawerMotion:false, controlMotion:false } } })
+  assert.equal(quiet.settings.look.panelMotion, 'fade')
+  assert.equal(quiet.settings.look.drawerMotion, false)
+  assert.equal(quiet.settings.look.controlMotion, false)
+  assert.equal(normalize({ ...original, settings:{ ...original.settings, look:{ panelMotion:'unknown' } } }).settings.look.panelMotion, 'slide')
+  assert.equal(original.desktop.style.squareUI, false)
+  const squared = normalize({ ...original, settings: { ...original.settings, look: { squareUI: true } }, desktop: { ...original.desktop, style: { squareUI: true } } })
+  assert.equal(squared.settings.look.squareUI, true)
+  assert.equal(squared.desktop.style.squareUI, true)
   useApp.setState({ data: original })
   addSpace('Work', 'main', true)
   let desk = getData().desktop
@@ -374,7 +386,7 @@ function testDesktopGrid({ migrate, normalize, gridOrigin, snapGridPoint, gridIn
   console.log('Windows grid settings, migration, phase and negative-coordinate snapping passed.')
 }
 
-function testPageTools({ migrate, normalize, newPage, expenseCategories, baseExpense, renameTag, namedPagePanels, linkedPanel,
+function testPageTools({ FeedResults, migrate, normalize, newPage, expenseCategories, baseExpense, renameTag, namedPagePanels, linkedPanel,
   editLinkedPanel, projectTools, CatalogBrowser, MoneyPage, useApp, addCatalogTag, assignCatalogTag, cardTags,
   catalogTagNames, deleteCatalogTag, blockAlignment, blockWidth, pageCatalog, showPageHeaderPart, setPageHeaderPart }) {
   const ledger = newPage('money', 'Travel ledger')
@@ -441,6 +453,17 @@ function testPageTools({ migrate, normalize, newPage, expenseCategories, baseExp
   project.view.projectTools = ['tasks', 'tasks', 'unknown']
   assert.deepEqual(projectTools(project, true), ['tasks'])
   useApp.setState({ data })
+  const updates = Object.freeze([
+    {title:'Zebra',repo:'Team',date:40}, {title:'Alpha',repo:'Team',date:20}, {title:'Apple',repo:'Personal',date:60}
+  ])
+  const feed = cfg => renderToStaticMarkup(React.createElement(FeedResults, {
+    cfg, items:updates, fallback:2, extract:item=>item, render:item=>React.createElement('span',{key:item.title},item.title)
+  }))
+  assert.match(feed({mediaSort:'title',textFilter:'team',feedSearch:true}), /Search items.*Alpha.*Zebra/)
+  assert.doesNotMatch(feed({mediaSort:'newest',count:1}), /Alpha|Zebra/)
+  assert.match(feed({mediaSort:'newest',count:1}), /Apple.*Show 2 more/)
+  assert.match(feed({textFilter:'absent'}), /No items match/)
+  assert.equal(updates[0].title,'Zebra')
   const catalog = renderToStaticMarkup(React.createElement(CatalogBrowser, {
     groups: ['Connections'], items: [{ id: 'feed', group: 'Connections', icon: 'rss', label: source.name, tags: source.tags, choose() {} }],
     searchLabel: 'Search sources', empty: 'No sources match.', filterTags: true
