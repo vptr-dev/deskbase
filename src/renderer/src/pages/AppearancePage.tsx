@@ -11,7 +11,7 @@ import { api } from '../lib/api'
 import { pickImageData } from '../lib/image'
 import { Button, OptionalColor, PreferenceGroup, Segmented, SideIndex, Toggle, useSectionIndex } from '../components/ui'
 import { Icon } from '../components/Icon'
-import { Field, StyleFields } from '../components/WidgetConfig'
+import { DesktopFinishFields, Field, StyleFields } from '../components/WidgetConfig'
 import { fullStyle } from '../lib/widgetStyle'
 import type { WidgetStyle } from '../types'
 
@@ -149,6 +149,7 @@ function DesktopPlace(): JSX.Element {
         onChange={value => set({ material: { clear: 'blur', glass: 'acrylic', solid: 'tint', none: 'clear' }[value] as WidgetStyle['material'],
           opacity: value === 'solid' ? 100 : value === 'glass' ? 56 : value === 'clear' ? 25 : 0 })}
       />
+      <DesktopFinishFields style={st} set={set} />
       <PreferenceGroup label="Panel finish"><StyleFields desktop part="background" hideMaterial style={st} set={set} /></PreferenceGroup>
     </Section>
     <Section id="d-edges" title="Edges" icon="shapes">
@@ -368,8 +369,8 @@ export function AppearancePage(): JSX.Element {
             <Row label="Borders" sub="Edges of the app window and its cards"><Slider value={l.border} min={0} max={100} unit="%" onChange={(v) => setLook({ border: v }, 'border')} /></Row>
             <Row label="Border width"><Segmented small value={l.borderWidth} onChange={(v) => setLook({ borderWidth: v })} options={[{ value: 0, label: 'None' }, { value: 1, label: 'Thin' }, { value: 1.5, label: 'Medium' }, { value: 2, label: 'Thick' }]} /></Row>
             </PreferenceGroup>
+            {blurs && <Row label="Background transparency"><Slider value={100-s.glassStrength} min={0} max={90} unit="%" onChange={v => set(x=>{x.glassStrength=100-v}, 'glass')} /></Row>}
           <PreferenceGroup label="Glass effects">
-            <Row label="Opacity"><Slider value={s.glassStrength} min={10} max={100} unit="%" onChange={(v) => set((x) => { x.glassStrength = v }, 'glass')} /></Row>
             {blurs && <>
               <Row label="Blur"><Slider value={l.blur} min={0} max={80} unit="px" onChange={(v) => setLook({ blur: v }, 'blur')} /></Row>
               <Row label="Color through glass"><Slider value={l.saturation} min={100} max={220} unit="%" onChange={(v) => setLook({ saturation: v }, 'sat')} /></Row>

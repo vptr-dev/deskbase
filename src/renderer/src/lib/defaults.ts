@@ -3,6 +3,7 @@ import { migratePagePanels } from '../../../shared/page-panel-sources'
 import { listOptions, type ListValue } from './listFields'
 import { normalizeHousehold } from './household'
 import { wishlistCategories } from './wishlist'
+import { normalizeDesktopDetails } from './desktopPanelDetails'
 import type { AppData, AssistantChat, AssistantMessage, AssistantPreset, AssistantSettings, Block, Connection, DbSchema, Desktop, Look, Page, PageType, Settings, WidgetStyle } from '../types'
 import { emojiToIcon } from '../../../shared/emoji-icons'
 import { serviceIds } from '../../../shared/services'
@@ -24,7 +25,7 @@ import { normalizeSidebarSections } from './sidebarSections'
 import { blockAlignments, validBlockWidth } from './blockLayout'
 
 /** Matches CURRENT_SCHEMA in src/main/migrations.ts (saving stamps that value anyway). */
-export const SCHEMA = 67
+export const SCHEMA = 69
 
 export const PAGE_TYPES: { type: PageType; name: string; icon: string; desc: string }[] = [
   { type: 'doc', name: 'Page', icon: 'file-text', desc: 'Notes and documents' },
@@ -821,6 +822,11 @@ function normalizeSettings(raw: any): Settings {
   s.hiddenThemePresets = Array.isArray(s.hiddenThemePresets) ? [...new Set(s.hiddenThemePresets.filter(v => typeof v === 'string'))] : []
   s.themeDirty = s.themeDirty === true
   if (!s.savedThemes?.some(theme => theme.name === s.activeTheme)) delete s.activeTheme
+  const alerts = obj(raw?.alerts)
+  const validTime = (v:unknown) => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : ''
+  s.alerts = {tasks:alerts.tasks!==false, focus:alerts.focus!==false, reminders:alerts.reminders!==false,
+    habits:alerts.habits!==false, panels:alerts.panels!==false, weekdays:alerts.weekdays===true,
+    from:validTime(alerts.from),until:validTime(alerts.until)}
   s.look = normalizeLook(raw?.look)
   s.notionSync = s.notionSync !== false
   const pl = raw?.place
@@ -839,7 +845,22 @@ export function normalizeStyle(raw: any, partial = false): Partial<WidgetStyle> 
   const r = obj(raw)
   const d = DEFAULT_WIDGET_STYLE
   const out: Partial<WidgetStyle> = {}
+  const desktopDetails = normalizeDesktopDetails(r.desktopDetails)
+  if (desktopDetails) out.desktopDetails = desktopDetails
   const has = (k: string): boolean => !partial || r[k] !== undefined
+  if (['none','dots','grid','lines'].includes(r.texture)) out.texture = r.texture
+  if (r.textureStrength != null) out.textureStrength = num(r.textureStrength, 1, 30, 8)
+  if (r.textureSize != null) out.textureSize = num(r.textureSize, 6, 32, 14)
+  if (['none','left','top','right','bottom'].includes(r.accentEdge)) out.accentEdge = r.accentEdge
+  if (r.accentWidth != null) out.accentWidth = num(r.accentWidth, 1, 6, 3)
+  if (['none','top','side','spot'].includes(r.lighting)) out.lighting = r.lighting
+  if (r.lightStrength != null) out.lightStrength = num(r.lightStrength, 1, 45, 18)
+  if (has('titleSize') && r.titleSize!=null) out.titleSize=num(r.titleSize,10,32,13)
+  if (has('titleWeight') && r.titleWeight!=null) out.titleWeight=num(r.titleWeight,400,800,600)
+  if (has('contentWeight') && r.contentWeight!=null) out.contentWeight=num(r.contentWeight,300,800,400)
+  if (has('lineSpacing') && r.lineSpacing!=null) out.lineSpacing=num(r.lineSpacing,100,200,140)
+  if (has('titleDivider')) out.titleDivider=r.titleDivider===true
+  if (has('sheen') && r.sheen!=null) out.sheen=num(r.sheen,0,100,55)
   if (has('material')) out.material = MATERIALS.includes(r.material) ? r.material : d.material
   if (has('tint')) out.tint = color(r.tint, '')
   if (has('opacity')) out.opacity = num(r.opacity, 0, 100, d.opacity)
@@ -920,6 +941,11 @@ function normalizeDesktopConfig(raw: unknown, type: string): Record<string, any>
   if (!['left', 'center', 'right'].includes(config.titleAlign)) delete config.titleAlign
   if (!Number.isSafeInteger(config.stackOrder) || config.stackOrder < 1) delete config.stackOrder
   if (!['left', 'right', 'top', 'bottom'].includes(config.stackControls)) delete config.stackControls
+  if (!['dim','cover'].includes(config.pointerAway)) delete config.pointerAway
+  if (config.awayOpacity != null) config.awayOpacity = num(config.awayOpacity, 15, 95, 45)
+  if (![0,1,3,5].includes(config.awayDelay)) delete config.awayDelay
+  if (!['settings','page','app','edit'].includes(config.middleAction)) delete config.middleAction
+  if (typeof config.middlePage !== 'string') delete config.middlePage
   if (typeof config.stackWheel !== 'boolean') delete config.stackWheel
   if (isDesktopLauncher(type)) normalizeLauncher(config, type === 'game-launcher')
   for (const [mode,view] of Object.entries(config.panelModes ?? {})) {
@@ -1004,6 +1030,7 @@ function normalizeDesktop(raw: any): Desktop {
     showGrid: r.showGrid === true,
     screenGrid: gridMode(r.screenGrid),
     hiddenDisplays: Array.isArray(r.hiddenDisplays) ? [...new Set<number>(r.hiddenDisplays.filter(Number.isSafeInteger))] : undefined,
+    passThrough: r.passThrough === true,
     animatedWallpaper: r.animatedWallpaper === true,
     gridAppearance: gridAppearance(r.gridAppearance),
     gridOrigin: gridOrigin(r.gridOrigin),

@@ -424,6 +424,7 @@ function register(win: BrowserWindow, spec: DeskSpec): void {
 }
 
 export function closeAllWidgets(): void {
+  actionPopup?.win.close()
   desktopGrid.mode = 'off'
   for (const id of gridWindows.keys()) closeGridWindow(id)
   for (const e of wins.values()) if (!e.win.isDestroyed()) e.win.destroy()
@@ -431,16 +432,47 @@ export function closeAllWidgets(): void {
   pending.clear()
 }
 
+let actionPopup: { win:BrowserWindow; key:string; point:Electron.Point } | undefined
+
+export function sizePanelMenu(key:string, height:number): void {
+  if (!actionPopup || key !== actionPopup.key || !Number.isFinite(height)) return
+  const { win, point } = actionPopup
+  if (win.isDestroyed()) return
+  const area = screen.getDisplayNearestPoint(point).workArea
+  const w = Math.min(300, area.width)
+  const h = Math.min(Math.max(80, Math.ceil(height)), 540, area.height)
+  win.setBounds({ width:w, height:h,
+    x:Math.max(area.x,Math.min(point.x + 4,area.x + area.width - w)),
+    y:Math.max(area.y,Math.min(point.y,area.y + area.height - h)) })
+  if (!win.isVisible()) { win.show(); win.focus() }
+}
+
 /** Wire the main window: it opens widget windows with window.open('', 'pw-<id>'). */
 export function attachDesktopHost(main: BrowserWindow, openExternal: (url: string) => void): void {
   host = main.webContents
   main.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (url === 'about:blank' && frameName.startsWith('panel-menu-')) {
+      return {action:'allow', overrideBrowserWindowOptions:{
+        width:300, height:450, frame:false, transparent:true, show:false, skipTaskbar:true,
+        alwaysOnTop:true, resizable:false, minimizable:false, maximizable:false, fullscreenable:false,
+        webPreferences:{ nodeIntegration:false, contextIsolation:true, sandbox:true }
+      }}
+    }
     const spec = frameName.startsWith('pw-') ? pending.get(frameName.slice(3)) : undefined
     if (spec) return { action: 'allow', overrideBrowserWindowOptions: optionsFor(spec) }
     if (/^https?:\/\//i.test(url)) openExternal(url)
     return { action: 'deny' }
   })
   main.webContents.on('did-create-window', (win, details) => {
+    if (details.frameName.startsWith('panel-menu-')) {
+      actionPopup?.win.close()
+      actionPopup = {win,key:details.frameName,point:screen.getCursorScreenPoint()}
+      win.webContents.setWindowOpenHandler(() => ({action:'deny'}))
+      win.webContents.on('will-navigate', event => event.preventDefault())
+      win.once('blur', () => { if (!win.isDestroyed()) win.close() })
+      win.once('closed', () => { if (actionPopup?.win === win) actionPopup = undefined })
+      return
+    }
     const id = details.frameName.startsWith('pw-') ? details.frameName.slice(3) : ''
     const spec = pending.get(id)
     if (!spec) { win.destroy(); return }

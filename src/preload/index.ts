@@ -98,6 +98,7 @@ const api = {
     dragEnd: (id: string) => ipcRenderer.invoke('desk:dragEnd', id),
     bounds: (id: string) => ipcRenderer.invoke('desk:bounds', id),
     menu: (id: string, items: unknown) => ipcRenderer.invoke('desk:menu', id, items),
+    menuSize: (key:string,height:number) => ipcRenderer.invoke('desk:menu-size', key, height),
     focus: (id: string) => ipcRenderer.invoke('desk:focus', id),
     backdrop: (stamp?: string) => ipcRenderer.invoke('desk:backdrop', stamp),
     onClosed: (cb: (id: string) => void) => {
@@ -113,6 +114,11 @@ const api = {
   },
   setShell: (p: { closeToTray?: boolean; quickAddHotkey?: boolean; quickAddKey?:string }) => ipcRenderer.invoke('app:setShell', p),
   quickAddDone: (added: boolean) => ipcRenderer.invoke('app:quickAddDone', added),
+  onWindowContext: (cb: (x:number,y:number)=>void) => {
+    const listener = (_:unknown,x:number,y:number) => cb(x,y)
+    ipcRenderer.on('window:context', listener)
+    return () => ipcRenderer.removeListener('window:context', listener)
+  },
   onQuickAdd: (cb: () => void) => {
     const fn = (): void => cb()
     ipcRenderer.on('app:quickAdd', fn)

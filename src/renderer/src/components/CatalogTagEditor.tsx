@@ -3,7 +3,9 @@ import { cleanTag } from '../lib/tags'
 import { addCatalogTag, assignCatalogTag, cardTags, deleteCatalogTag } from '../lib/catalogTags'
 import { confirmAction } from '../lib/confirmation'
 import { act, useData } from '../store'
-import { Button, Modal } from './ui'
+import { isWorkflowType } from '../lib/workflowBlocks'
+import { catalogTagNames } from '../lib/catalogTags'
+import { Button, Modal, Segmented } from './ui'
 
 export interface CatalogTagCard { key: string; label: string; inherited?: string[]; fallbackKey?: string }
 
@@ -66,4 +68,37 @@ export function CatalogTagEditor({ names, card, close }: {
       <Button small onClick={close}>Done</Button>
     </div>}
   </Modal>
+}
+
+// Keep filtering separate from category order and share tag assignments between pickers.
+export function usePanelTags(items: readonly { type: string; name: string }[]) {
+  const settings = useData(d => d.settings.catalogTags)
+  const [card, setCard] = useState<CatalogTagCard>()
+  const [filter, setFilter] = useState('')
+  const [exclude, setExclude] = useState(false)
+  const inherited = (type: string) => isWorkflowType(type) ? ['Workflow'] : []
+  const tagsFor = (type: string) => cardTags(settings, 'panel-type:' + type, inherited(type))
+  const names = [...new Set(items.flatMap(item => tagsFor(item.type)))].sort()
+  const tag = names.includes(filter) || filter === '*' ? filter : ''
+  const matches = (type: string) => {
+    const tags = tagsFor(type)
+    return !tag || (tag === '*' ? tags.length > 0 : tags.includes(tag)) !== exclude
+  }
+  const tagProps = ({ type, name }: { type: string; name: string }) => ({
+    title: 'Right-click to edit tags',
+    onContextMenu: (event: React.MouseEvent) => {
+      event.preventDefault()
+      event.stopPropagation()
+      setCard({ key: 'panel-type:' + type, label: name, inherited: inherited(type) })
+    }
+  })
+  const controls = <>
+    <select className="input input-sm" aria-label="Filter by tag" value={tag} onChange={e => setFilter(e.target.value)}>
+      <option value="">All tags</option><option value="*">Any tag</option>
+      {names.map(name => <option key={name}>{name}</option>)}
+    </select>
+    {tag && <Segmented small value={exclude ? 'hide' : 'only'} options={[{ value: 'only', label: 'Only' }, { value: 'hide', label: 'Hide' }]} onChange={v => setExclude(v === 'hide')} />}
+    {card && <CatalogTagEditor names={catalogTagNames(settings, names)} card={card} close={() => setCard(undefined)} />}
+  </>
+  return { tagsFor, matches, tagProps, controls }
 }

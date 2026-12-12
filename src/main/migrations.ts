@@ -11,7 +11,7 @@ import { emojiToIcon, isEmoji } from '../shared/emoji-icons'
 import { migratePagePanels } from '../shared/page-panel-sources'
 import type { AppData } from '../renderer/src/types'
 
-export const CURRENT_SCHEMA = 67
+export const CURRENT_SCHEMA = 69
 
 type Raw = Record<string, any>
 
@@ -416,6 +416,11 @@ migrations[64] = d => d
 migrations[65] = d => d
 // Motion preferences use defaults when absent. Panel options are read on demand.
 migrations[66] = d => d
+// Optional panel appearance, interaction and notification settings.
+// Desktop finish and pointer actions are optional. Leave existing placements unchanged.
+migrations[67] = d => d
+// Panel-specific appearance settings are opt-in.
+migrations[68] = d => d
 
 export function migrate(input: Raw): { data: Raw; from: number; changed: boolean } {
   let data: Raw = input && typeof input === 'object' ? input : {}

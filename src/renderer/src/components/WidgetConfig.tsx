@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { desktopPointerKeys } from '../../../shared/page-panel-sources'
 import { PanelRange, SettingFinder } from './PanelControls'
 import { formatValue, valueNow } from '../lib/values'
 import { isDesktopLauncher } from '../../../shared/desktop-launcher'
@@ -302,7 +303,7 @@ function PanelConfigFields({ w, set, patch, selfPageId, section, desktop, fixedS
   const d = useData((x) => x)
   const c = w.config
   const isWorkflow = isWorkflowType(w.type)
-  const instanceKeys=['panelMode','panelModes','endsAt','left','startedAt','elapsed','laps','pinnedEverywhere','visibleInSpaces','displayId','clickThrough','footerButton','stackId','stackFront','stackOrder','stackControls','stackWheel','deskLink','panelLink','presentation','sourceView','toggleTargets','toggleExpanded', ...(fixedSource ? ['pageId','dbId','calendarSourceIds'] : [])]
+  const instanceKeys=[...desktopPointerKeys,'checkInTime','checkInWeekdays','checkInText','panelMode','panelModes','endsAt','left','startedAt','elapsed','laps','pinnedEverywhere','visibleInSpaces','displayId','clickThrough','footerButton','stackId','stackFront','stackOrder','stackControls','stackWheel','deskLink','panelLink','presentation','sourceView','toggleTargets','toggleExpanded', ...(fixedSource ? ['pageId','dbId','calendarSourceIds'] : [])]
   const applyLayout = (config: Record<string, any>): void => patch(panel => {
     if (isWorkflow) Object.assign(panel.config, workflowLayout(config))
     else panel.config = { ...structuredClone(config), ...Object.fromEntries(instanceKeys.map(key=>[key,panel.config[key]])) }
@@ -390,7 +391,7 @@ function PanelConfigFields({ w, set, patch, selfPageId, section, desktop, fixedS
           options={[{value:'auto',label:'Fit panel'},{value:'stacked',label:'Stacked'}]}/></Field>
         <Field layout label="Compact fields"><Toggle checked={!!c.compact} onChange={value=>set('compact',value)}/></Field>
       </>}
-      {section!=='layout' && !fixedSource && <NamedSourceFields key={w.id+w.type} w={w} patch={patch} />}
+      {section!=='layout' && !fixedSource && !(w.type==='quickadd' && lists.length) && <NamedSourceFields key={w.id+w.type} w={w} patch={patch} />}
       {w.type === 'button' && <>
         {section !== 'layout' && editButton(c, changes => patch(widget => { Object.assign(widget.config, changes) }))}
         <Field label="Button style" layout><Segmented small value={c.buttonKind ?? 'primary'}
@@ -412,6 +413,13 @@ function PanelConfigFields({ w, set, patch, selfPageId, section, desktop, fixedS
           onChange={value => set('toolShortcut', value)} />
       </Field>}
       {w.type === 'mood-board' && <>
+        {!fixedSource && <Field label="Linked board"><SourceSelect label="Linked board" value={c.blockId ?? ''}
+          options={panelSources(d,p=>p.title || 'Mood board').filter(s=>s.type==='mood-board' && s.source.block && s.source.page)
+            .map(s=>({value:s.source.id,label:s.name,detail:s.pageName}))}
+          onChange={id=>{
+            const item=panelSources(d,p=>p.title || 'Mood board').find(s=>s.source.block && s.source.id===id)
+            if (item) patch(x=>{x.config.pageId=item.source.page;x.config.blockId=id})
+          }}/></Field>}
         <Field label="Board layout" layout><Segmented small value={c.boardPanelLayout ?? 'source'}
           options={[{ value: 'source', label: 'Use source' }, { value: 'canvas', label: 'Canvas' }, { value: 'gallery', label: 'Gallery' }]}
           onChange={value => set('boardPanelLayout', value)} /></Field>
@@ -565,11 +573,18 @@ function PanelConfigFields({ w, set, patch, selfPageId, section, desktop, fixedS
         </Field>
       </>}
       {w.type === 'goals' && <>
+        <Field label="Order"><select className="input" value={c.goalSort ?? 'source'} onChange={e=>set('goalSort',e.target.value)}>
+          <option value="source">Original order</option><option value="deadline">Due first</option><option value="progress">Least progress</option>
+        </select></Field>
+        <Field label="Goal type"><Segmented small value={c.goalKind ?? 'all'} onChange={v=>set('goalKind',v)}
+          options={[{value:'all',label:'All'},{value:'measured',label:'Measured aims'},{value:'steps',label:'Other goals'}]}/></Field>
         <Field label="Include completed goals"><Toggle checked={!!c.goalCompleted} onChange={value => set('goalCompleted', value)} /></Field>
         <Field label="Progress display" layout><Segmented small value={c.goalDisplay ?? 'bar'}
           options={[{ value: 'bar', label: 'Bar' }, { value: 'ring', label: 'Ring' }, { value: 'percent', label: 'Percentage' }]}
           onChange={value => set('goalDisplay', value)} /></Field>
         <Field label="Show" layout>
+          <Chip label="Deadlines" on={c.goalDates!==false} onChange={v=>set('goalDates',v)}/>
+          <Chip label="Next milestone" on={!!c.goalNext} onChange={v=>set('goalNext',v)}/>
           <Chip label="Goal icons" on={c.goalIcons !== false} onChange={value => set('goalIcons', value)} />
           <Chip label="Quantity details" on={c.goalQuantity !== false} onChange={value => set('goalQuantity', value)} />
         </Field>
@@ -954,11 +969,11 @@ function PanelConfigFields({ w, set, patch, selfPageId, section, desktop, fixedS
         <Field label="Show session type" layout><Toggle checked={c.focusLabel !== false} onChange={value => set('focusLabel', value)} /></Field>
       </>}
       {w.type === 'quickadd' && <>
-        <Field label="Add to"><PagePicker value={c.pageId ?? ''} pages={lists} empty="First planner" label="Planner" onChange={(v) => set('pageId', v)} /></Field>
+        <Field label="Default planner"><PagePicker value={c.pageId ?? ''} pages={lists} empty="First planner" label="Planner" onChange={(v) => set('pageId', v)} /></Field>
         <Field label="Placeholder"><input className="input input-sm" aria-label="Quick add placeholder" value={c.quickPlaceholder ?? ''} onChange={e => set('quickPlaceholder', e.target.value)} /></Field>
         <Field label="Show" layout>
           <Chip label="Scheduling options" on={c.quickSchedule !== false} onChange={value => set('quickSchedule', value)} />
-          <Chip label="Add button" on={c.quickSubmit !== false} onChange={value => set('quickSubmit', value)} />
+          <Chip label="Start expanded" on={c.quickSubmit !== false} onChange={value => set('quickSubmit', value)} />
         </Field>
       </>}
       {w.type === 'note' && <>
@@ -1026,6 +1041,17 @@ function PanelConfigFields({ w, set, patch, selfPageId, section, desktop, fixedS
           options={[{ value: 'top', label: 'Top' }, { value: 'center', label: 'Centre' }, { value: 'bottom', label: 'Bottom' }]}
           onChange={value => set('photoPosition', value)} /></Field>
       </>}
+      {section!=='layout' && <PreferenceGroup label="Check-in reminder" description={c.checkInTime || 'Off'}>
+        <div className="form-grid panel-form">
+          <Field label="Remind me"><Toggle checked={!!c.checkInTime} onChange={v=>set('checkInTime',v?'09:00':undefined)}/></Field>
+          {c.checkInTime && <>
+            <Field label="Time"><input type="time" className="input" value={c.checkInTime} onChange={e=>set('checkInTime',e.target.value)}/></Field>
+            <Field label="Message"><input className="input" placeholder={w.title || widgetDef(w.type).name} value={c.checkInText ?? ''} onChange={e=>set('checkInText',e.target.value)}/></Field>
+            <Field label="Weekdays only"><Toggle checked={!!c.checkInWeekdays} onChange={v=>set('checkInWeekdays',v)}/></Field>
+            {(!d.settings.notifications || d.settings.alerts?.panels===false) && <p className="muted small">Panel reminders are disabled in Settings → Notifications.</p>}
+          </>}
+        </div>
+      </PreferenceGroup>}
       {section!=='layout' && <PreferenceGroup label="Advanced options">
         <div className="form-grid">
           <Field label="Reduce panel motion"><Toggle checked={!!w.config.reduceMotion} onChange={value=>set('reduceMotion',value)}/></Field>
@@ -1234,9 +1260,44 @@ export function DeskLookPicker({ style, onPick, compact }: { style: WidgetStyle;
 /** Look of a widget. `inherit` shows which values come from the shared default style. */
 export type StylePart = 'background' | 'edges' | 'text' | 'spacing'
 
+export function DesktopFinishFields({ style, set }: { style: WidgetStyle; set: (patch: Partial<WidgetStyle>) => void }): JSX.Element {
+  return <PreferenceGroup label="Surface details" description="Texture, lighting and accent stripe">
+    <div className="form-grid style-fields desktop-finish">
+      <Field label="Texture">
+        <div className="texture-options" role="group" aria-label="Texture">
+          {(['none','dots','grid','lines'] as const).map(texture =>
+            <button type="button" key={texture} aria-pressed={(style.texture ?? 'none') === texture} onClick={() => set({ texture })}>
+              <i className={'dw-texture-' + texture} aria-hidden="true" />
+              {{ none: 'Plain', dots: 'Dots', grid: 'Grid', lines: 'Lines' }[texture]}
+            </button>)}
+        </div>
+      </Field>
+      {style.texture && style.texture !== 'none' && <>
+        <Field label="Texture opacity"><PanelRange label="Texture opacity" min={1} max={30} value={style.textureStrength ?? 8} unit="%" change={textureStrength => set({ textureStrength })}/></Field>
+        <Field label="Pattern spacing"><PanelRange label="Pattern spacing" min={6} max={32} value={style.textureSize ?? 14} unit="px" change={textureSize => set({ textureSize })}/></Field>
+      </>}
+      <Field label="Lighting">
+        <select className="input input-sm" value={style.lighting ?? 'none'} onChange={e => set({ lighting: e.target.value as WidgetStyle['lighting'] })}>
+          <option value="none">Flat</option><option value="top">Top light</option><option value="side">Side light</option><option value="spot">Soft spotlight</option>
+        </select>
+      </Field>
+      {style.lighting && style.lighting !== 'none' &&
+        <Field label="Light intensity"><PanelRange label="Light intensity" min={1} max={45} value={style.lightStrength ?? 18} unit="%" change={lightStrength => set({ lightStrength })}/></Field>}
+      <Field label="Accent stripe" sub="Uses the panel accent color">
+        <select className="input input-sm" value={style.accentEdge ?? 'none'} onChange={e => set({ accentEdge: e.target.value as WidgetStyle['accentEdge'] })}>
+          <option value="none">Off</option><option value="left">Left</option><option value="top">Top</option><option value="right">Right</option><option value="bottom">Bottom</option>
+        </select>
+      </Field>
+      {style.accentEdge && style.accentEdge !== 'none' &&
+        <Field label="Stripe width"><PanelRange label="Stripe width" min={1} max={6} value={style.accentWidth ?? 3} unit="px" change={accentWidth => set({ accentWidth })}/></Field>}
+    </div>
+  </PreferenceGroup>
+}
+
 export function PanelAppearanceFields(props: { style: WidgetStyle; set: (patch: Partial<WidgetStyle>) => void; desktop?: boolean; inherit?: Partial<WidgetStyle> }): JSX.Element {
   return <section className="panel-appearance">
     <StyleFields {...props} part="background" showTint />
+    {props.desktop && <DesktopFinishFields style={props.style} set={props.set} />}
     <PreferenceGroup label="Borders and corners"><StyleFields {...props} part="edges" /></PreferenceGroup>
     <PreferenceGroup label="Text and theme"><StyleFields {...props} part="text" /></PreferenceGroup>
     <PreferenceGroup label="Spacing"><StyleFields {...props} part="spacing" /></PreferenceGroup>
@@ -1262,7 +1323,8 @@ export function StyleFields({ style, set, desktop, inherit, part, hideMaterial, 
       </Field>}
       {style.material !== 'clear' && <>
         {showTint && <Field label="Tint"><ColorField value={style.tint} onChange={(v) => set({ tint: v })} auto="Theme" /></Field>}
-        <Field label="Tint strength"><PanelRange label="Tint strength" min={0} max={100} value={style.opacity} unit="%" change={n => set({ opacity: n })}/></Field>
+        <Field label="Background opacity"><PanelRange label="Background opacity" min={0} max={100} value={style.opacity} unit="%" change={n => set({ opacity: n })}/></Field>
+        {(style.material==='acrylic' || style.material==='auto') && <Field label="Glass highlight"><PanelRange label="Glass highlight" min={0} max={100} value={style.sheen??55} unit="%" change={sheen=>set({sheen})}/></Field>}
       </>}
       {desktop && frost && <Field label="Blur amount"><PanelRange label="Blur amount" min={0} max={80} value={style.blur} unit="px" change={n => set({ blur: n })}/></Field>}
       </>}
@@ -1280,6 +1342,9 @@ export function StyleFields({ style, set, desktop, inherit, part, hideMaterial, 
       {show('spacing') && <Field label="Padding"><PanelRange label="Padding" min={0} max={40} value={style.padding} unit="px" change={n => set({ padding: n })}/></Field>}
       {show('text') && <>
       <Field label="Size"><PanelRange label="Size" min={60} max={200} step={5} value={style.scale} unit="%" change={n => set({ scale: n })}/></Field>
+      <Field label="Content weight"><Segmented small value={style.contentWeight??400} onChange={contentWeight=>set({contentWeight})}
+        options={[{value:400,label:'Regular'},{value:500,label:'Medium'},{value:650,label:'Bold'}]}/></Field>
+      <Field label="Line spacing"><PanelRange label="Line spacing" min={100} max={200} value={style.lineSpacing??140} step={5} unit="%" change={lineSpacing=>set({lineSpacing})}/></Field>
       <Field label="Text color"><ColorField value={style.text} onChange={(v) => set({ text: v })} auto="Theme" /></Field>
       <Field label="Accent"><ColorField value={style.accent} onChange={(v) => set({ accent: v })} auto="App accent" /></Field>
       <Field label="Font">
@@ -1292,6 +1357,13 @@ export function StyleFields({ style, set, desktop, inherit, part, hideMaterial, 
       <Field label="Theme"><Segmented small value={style.theme} onChange={(v) => set({ theme: v })} options={[{ value: 'auto', label: 'Auto' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }]} /></Field>
       <Field label="Title bar"><Toggle checked={style.header} onChange={(v) => set({ header: v })} /></Field>
       {style.header && <Field label="Title style"><Segmented small value={style.titleStyle} onChange={(v) => set({ titleStyle: v })} options={TITLE_STYLES} /></Field>}
+      {style.header && <>
+        <Field label="Title size"><PanelRange label="Title size" min={10} max={32} value={style.titleSize??13} unit="px" automatic={!style.titleSize}
+          reset={style.titleSize?()=>set({titleSize:undefined}):undefined} change={titleSize=>set({titleSize})}/></Field>
+        <Field label="Title weight"><Segmented small value={style.titleWeight??600} onChange={titleWeight=>set({titleWeight})}
+          options={[{value:400,label:'Regular'},{value:600,label:'Medium'},{value:750,label:'Bold'}]}/></Field>
+        <Field label="Title divider"><Toggle checked={!!style.titleDivider} onChange={titleDivider=>set({titleDivider})}/></Field>
+      </>}
       <Field label="Align"><Segmented small value={style.align} onChange={(v) => set({ align: v })} options={[{ value: 'start', label: 'Left' }, { value: 'center', label: 'Center' }]} /></Field>
       </>}
     </div>

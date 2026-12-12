@@ -4,6 +4,9 @@ import { isSystemPanel } from './system-controls'
 
 export interface WidgetSource { page: string | null; id: string; block?: boolean; pageView?: boolean; whole?: boolean }
 
+// These settings belong to the desktop placement, even when content moves to a page.
+export const desktopPointerKeys = ['pointerAway','awayOpacity','awayDelay','middleAction','middlePage'] as const
+
 const standalone = new Set<WidgetType>([
   'desktop-mode','clock','worldclock','timeleft','moon','weather','daylight','system','battery','brightness','network','media',
   'focus','timer','stopwatch','search','launcher','game-launcher','app-launcher','workspaces','text','panel-toggle','image','quote','countdown','volume','wifi','accessibility','button',
@@ -43,10 +46,15 @@ export function ensureDesktopPanelSource(data: Pick<AppData,'pages'|'rootOrder'>
   const base=panel.title?.trim() || name?.trim() || panel.type.split('-').map(word=>word[0].toUpperCase()+word.slice(1)).join(' ')
   let title=base
   for(let index=2;widgets.some(widget=>widget.title===title);index++)title=base+' '+index
-  const { pinnedEverywhere, visibleInSpaces, displayId, clickThrough, databaseDisplay, ...content }=panel.config ?? {}
+  const content = { ...panel.config }
+  const placement: Record<string, any> = {}
+  for (const key of ['pinnedEverywhere','visibleInSpaces','displayId','clickThrough','databaseDisplay',...desktopPointerKeys]) {
+    if (Object.hasOwn(content,key)) placement[key] = content[key]
+    delete content[key]
+  }
   const y=widgets.reduce((max,widget)=>Math.max(max,widget.y+widget.h),0)
   widgets.push({id,type:panel.type,config:content,title,x:0,y,w:5,h:4})
-  panel.config={pinnedEverywhere,visibleInSpaces,displayId,clickThrough,...(databaseDisplay ? { databaseDisplay } : {}),deskLink:{page:page.id,id}}
+  panel.config={...placement,deskLink:{page:page.id,id}}
 }
 
 const legacyGameFields = [

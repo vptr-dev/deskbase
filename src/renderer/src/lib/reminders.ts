@@ -47,6 +47,26 @@ export function allReminders(d: AppData): Reminder[] {
   const out: Reminder[] = []
   for (const p of Object.values(d.pages)) if (!p.deletedAt && !p.template) for (const r of remindersIn(p)) out.push({ ...r, pageId: p.id })
   const date=today()
+  function panel(id:string,pageId:string,title:string|undefined,config?:Record<string,any>):void {
+    if (!config?.checkInTime || !/^([01]\d|2[0-3]):[0-5]\d$/.test(config.checkInTime)) return
+    for (const day of [addDays(date,-1),date,addDays(date,1)]) {
+      const at = timeAt(day, config.checkInTime)
+      if (config.checkInWeekdays && [0,6].includes(new Date(at).getDay())) continue
+      out.push({key:'panel:'+id+':'+day,at,pageId,text:config.checkInText?.trim() || title || 'Check your panel'})
+    }
+  }
+  function scan(items:Block[],pageId:string):void {
+    for (const b of items) {
+      if (b.panelConfig) panel(b.id,pageId,b.text,b.panelConfig)
+      for (const col of b.cols ?? []) scan(col,pageId)
+    }
+  }
+  for (const p of Object.values(d.pages)) {
+    if (p.deletedAt || p.template) continue
+    for (const w of p.widgets ?? []) panel(w.id,p.id,w.title,w.config)
+    scan(p.blocks ?? [],p.id)
+  }
+  for (const w of d.desktop.widgets) panel(w.id,'',w.title,w.config)
   for (const counter of d.countdowns) {
     if (counter.mode !== 'since' || !counter.remindAfterDays) continue
     const at = timeAt(addDays(counter.date, counter.remindAfterDays), counter.time ?? '09:00')
@@ -75,10 +95,14 @@ function fired(): Set<string> {
 
 export function workspaceQuiet(d: AppData, at = new Date()): boolean {
   const workspace = d.desktop.spaces.find(s=>s.id===d.desktop.active)
+  const alerts = d.settings.alerts
+  if (alerts?.weekdays && [0,6].includes(at.getDay())) return true
+  const time = at.toTimeString().slice(0,5)
+  const from = alerts?.from, until = alerts?.until
+  if (from && until && from !== until && (from < until ? time >= from && time < until : time >= from || time < until)) return true
   const start = workspace?.quietFrom
   const end = workspace?.quietUntil
   if (!start || !end || start === end) return false
-  const time = at.toTimeString().slice(0,5)
   return start < end ? time >= start && time < end : time >= start || time < end
 }
 
@@ -90,7 +114,8 @@ export function fireReminders(d: AppData): void {
   const done = fired()
   let changed = false
   for (const r of due) {
-    if (done.has(r.key)) continue
+    const group = r.key.startsWith('panel:') ? 'panels' : r.key.startsWith('habit:') ? 'habits' : 'reminders'
+    if (d.settings.alerts?.[group] === false || done.has(r.key)) continue
     done.add(r.key)
     changed = true
     const page = d.pages[r.pageId]

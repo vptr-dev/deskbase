@@ -190,8 +190,8 @@ export const fireConfetti = (): void => {
 /** Views that aren't pages. */
 export const APP_VIEWS = {
   '@desktop': { title: 'Desktop', icon: 'monitor' },
-  '@habits': { title: 'Since', icon: 'repeat' },
-  '@since': { title: 'Since', icon: 'repeat' },
+  '@habits': { title: 'Progress', icon: 'repeat' },
+  '@since': { title: 'Progress', icon: 'repeat' },
   '@time': { title: 'Time', icon: 'clock' },
   '@appearance': { title: 'Appearance', icon: 'palette' },
   '@assistant': { title: 'Assistant', icon: 'sparkle' },

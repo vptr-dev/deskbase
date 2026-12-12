@@ -180,17 +180,21 @@ export function HabitsPage({ pageId }: { pageId?: string }): JSX.Element {
   const [overId, setOverId] = useState<string | null>(null)
   const [noteDraft, setNoteDraft] = useState<{ id: string; text: string } | null>(null)
   const [tracker,setTracker] = useState('')
-  const [overviewMode,setOverviewMode] = useState<'week'|'month'>('week')
+  const [query,search]=useState('')
+  const [scope,filter]=useState('all')
+  const [overviewMode,setOverviewMode] = useState<'today'|'week'|'month'>('today')
   const trackers=Object.values(pages).filter(page=>page.type==='habits' && !page.deletedAt && !page.template)
   const selectedTracker=pageId || (trackers.some(page=>page.id===tracker)?tracker:'')
-  const mode: 'week' | 'month' = pageId ? pages[pageId]?.view?.habitMode ?? 'week' : overviewMode
-  const habits = (selectedTracker ? pageItems(all,selectedTracker) : Object.values(all).sort((a,b)=>a.order-b.order))
+  const mode: 'today' | 'week' | 'month' = pageId ? pages[pageId]?.view?.habitMode ?? 'today' : overviewMode
+  const owned = (selectedTracker ? pageItems(all,selectedTracker) : Object.values(all).sort((a,b)=>a.order-b.order))
     .filter(h=>pages[h.pageId] && !pages[h.pageId].deletedAt && !!h.archived===showArchived)
   const t = today()
   const days = Array.from({ length: 7 }, (_, i) => addDays(t, i - 6))
-  const scheduledToday = habits.filter((h) => h.kind === 'good' && habitDueToday(h, t))
+  const habits = owned.filter(h=>h.name.toLowerCase().includes(query.trim().toLowerCase()) &&
+    (showArchived || scope==='all' || (scope==='due' ? habitDueToday(h,t) : habitDueToday(h,t) && h.kind==='good' && !habitDoneOn(h,t))))
+  const scheduledToday = owned.filter((h) => h.kind === 'good' && habitDueToday(h, t))
   const doneToday = scheduledToday.filter((h) => habitDoneOn(h, t)).length
-  const openNew = (): void => setEditing(newHabit(selectedTracker || trackers[0]?.id || '', habits.length))
+  const openNew = (): void => setEditing(newHabit(selectedTracker || trackers[0]?.id || '', owned.length))
   const reorder = (from: string, to: string): void => {
     if (from === to) return
     act((d) => {
@@ -223,12 +227,37 @@ export function HabitsPage({ pageId }: { pageId?: string }): JSX.Element {
         <Segmented small value={mode} onChange={(v) => {
           if (pageId) updatePage(pageId,p=>{p.view={...p.view,habitMode:v}})
           else setOverviewMode(v)
-        }} options={[{ value: 'week', label: 'Week' }, { value: 'month', label: 'Month' }]} />
+        }} options={[{value:'today',label:'Today'},{ value: 'week', label: 'Week' }, { value: 'month', label: 'Month' }]} />
         <Button kind="ghost" small icon={showArchived ? 'eye' : 'eyeOff'} onClick={() => setShowArchived(!showArchived)}>{showArchived ? 'Active' : 'Archived'}</Button>
         <Button kind="primary" small icon="plus" onClick={openNew}>New habit</Button>
       </div>
 
-      {habits.length === 0 ? <div className="habit-empty muted"><Icon name="repeat" size={20}/><span>{showArchived?'No archived habits.':'No habits yet.'}</span></div> : mode === 'month' ? <MonthChains habits={habits} onEdit={setEditing} /> : (
+      {!!owned.length && <div className="tracking-filters">
+        <input className="input" type="search" aria-label="Search habits" placeholder="Search habits" value={query} onChange={e=>search(e.target.value)}/>
+        {!showArchived && <Segmented value={scope} onChange={filter} options={[{value:'all',label:'All habits'},{value:'due',label:'Due today'},{value:'open',label:'Still to do'}]}/>}
+      </div>}
+      {owned.length && !habits.length ? <p className="muted pad">No habits match these filters.</p> : habits.length === 0 ? <div className="habit-empty muted"><Icon name="repeat" size={20}/><span>{showArchived?'No archived habits.':'No habits yet.'}</span></div> : mode === 'today' ? <div className="habit-today-list">
+        {habits.map(h=>{
+          const count=h.log[t] ?? 0, target=habitDayTarget(h), quitting=h.kind==='bad'
+          const done=!quitting && habitDoneOn(h,t)
+          return <article key={h.id} className="habit-today-item glass">
+            <button className="habit-info" onClick={()=>setEditing(h)} title="Edit habit">
+              <Glyph value={h.icon} fallback="circle-check" color={h.color} size={19}/>
+              <span><strong>{h.name}</strong><small>{[habitDueToday(h,t)?'Today':'Not due today',h.reminderTime,
+                isWeekly(h)?habitWeekCount(h,t)+'/'+h.target+' this week':null,habitStreak(h)+' day streak'].filter(Boolean).join(' · ')}</small></span>
+            </button>
+            <div className="row gap-sm">
+              <span className="tabular small">{quitting?count+' slips':count+' / '+target}</span>
+              {!showArchived && <>
+                <Button small icon="minus" title={'Undo one for '+h.name} disabled={!count} onClick={()=>logHabit(h.id,t,-1)}/>
+                <Button small kind={done?'ghost':'primary'} icon={done?'check':'plus'} disabled={done} onClick={()=>logHabit(h.id,t,1)}>{quitting?'Log slip':done?'Done':'Log'}</Button>
+              </>}
+              <Button small kind="ghost" icon="edit" title={'Edit '+h.name} onClick={()=>setEditing(h)}/>
+            </div>
+            {!quitting && <progress value={count} max={target} style={{accentColor:h.color}} aria-label={h.name}/>}
+          </article>
+        })}
+      </div> : mode === 'month' ? <MonthChains habits={habits} onEdit={setEditing} /> : (
         <div className="habit-table glass">
           <div className="habit-head">
             <div />

@@ -1,3 +1,6 @@
+import { habitDoneOn, habitDayTarget } from '../lib/habits'
+import { logHabit } from './HabitsPage'
+import { PanelRange } from '../components/PanelControls'
 import { parseQuickAdd } from '../lib/quickAdd'
 import { useState } from 'react'
 import { act, emit, pageItems, removeItem, unemit, useData, patch, fireConfetti } from '../store'
@@ -7,7 +10,7 @@ import { availablePageTitle } from '../lib/pageNames'
 import { goalQuantityError, goalQuantityStats, newGoalQuantity } from '../lib/goalQuantity'
 import { diffDays, friendlyDay, today, uid } from '../lib/util'
 import { addTask, setTaskDone } from '../store'
-import { Button, ColorDots, Empty, IconPickerButton, Modal, Ring, Segmented } from '../components/ui'
+import { Button, ColorDots, Empty, IconPickerButton, Modal, Ring, Segmented, PreferenceGroup } from '../components/ui'
 import { Glyph, Icon } from '../components/Icon'
 import { GoalQuantityFields, GoalQuantityPanel } from '../components/GoalQuantityPanel'
 
@@ -38,13 +41,14 @@ export function setGoalDone(id: string, done: boolean): void {
 
 function GoalEditor({ goal, onClose, measuredOnly }: { goal: Goal; onClose: () => void; measuredOnly?: boolean }): JSX.Element {
   const [g, setG] = useState(goal)
+  const habits = useData(d=>Object.values(d.habits).filter(h=>!h.archived && d.pages[h.pageId] && !d.pages[h.pageId].deletedAt && !d.pages[h.pageId].template))
   const set = (p: Partial<Goal>): void => setG(current => ({ ...current, ...p }))
   const quantity = g.progressMode === 'quantity' ? g.quantity ?? newGoalQuantity() : undefined
   const canSave = Boolean(g.title.trim()) && (!quantity || !goalQuantityError(quantity, g.deadline))
   const save = (): void => {
     if (!canSave) return
     const { title, why, category, deadline, progressMode, icon, color } = g
-    const fields = { title: title.trim(), why, category, deadline, progressMode, icon, color }
+    const fields = { habitIds:g.habitIds, title: title.trim(), why, category, deadline, progressMode, icon, color }
     if (goal.title) {
       patch('goals', goal.id, current => {
         Object.assign(current, fields)
@@ -67,24 +71,32 @@ function GoalEditor({ goal, onClose, measuredOnly }: { goal: Goal; onClose: () =
     onClose()
   }
   return (
-    <Modal onClose={onClose} width={500}>
+    <Modal onClose={onClose} width={600}>
       <div className="modal-head"><h3>{goal.title ? 'Edit' : 'New'} {measuredOnly ? 'aim' : 'goal'}</h3></div>
       <div className="modal-body form">
         <div className="row gap-sm">
           <IconPickerButton value={g.icon} placeholder="target" color={g.color} onChange={(icon) => set({ icon: icon || 'target' })} />
           <input id="goal-title" autoFocus className="input grow" placeholder="What do you want to achieve?" value={g.title} onChange={(e) => set({ title: e.target.value })} />
         </div>
-        <label>Why it matters</label>
+        <PreferenceGroup label="Purpose and category" description={g.category}>
+        <label htmlFor="goal-why">Why it matters</label>
         <textarea id="goal-why" className="input" rows={2} value={g.why} onChange={(e) => set({ why: e.target.value })} />
         <label>Category</label>
-        <input id="goal-cat" className="input" placeholder="Health, Career, Skills…" value={g.category} onChange={(e) => set({ category: e.target.value })} />
-        <label>Deadline</label>
+        <input id="goal-cat" aria-label="Category" className="input" placeholder="Health, Career, Skills…" value={g.category} onChange={(e) => set({ category: e.target.value })} />
+        </PreferenceGroup>
+        <label htmlFor="goal-deadline">Deadline</label>
         <input id="goal-deadline" type="date" className="input" value={g.deadline ?? ''} onChange={(e) => set({ deadline: e.target.value || null })} />
         {!measuredOnly && <><label>Progress</label>
         <Segmented small value={g.progressMode} onChange={progressMode => {
           set({ progressMode, quantity: g.quantity ?? (progressMode === 'quantity' ? newGoalQuantity() : undefined) })
         }} options={[{ value: 'milestones', label: 'Milestones' }, { value: 'tasks', label: 'Linked tasks' }, { value: 'manual', label: 'Manual %' }, { value: 'quantity', label: 'Measured amount' }]} /></>}
         {quantity && <GoalQuantityFields quantity={quantity} deadline={g.deadline} onChange={next => set({ quantity: next })} />}
+        {!!habits.length && <PreferenceGroup label="Supporting habits" description={g.habitIds?.length ? String(g.habitIds.length) : 'Optional'}>
+          {habits.map(h=><label key={h.id} className="support-habit">
+            <input type="checkbox" checked={g.habitIds?.includes(h.id) ?? false} onChange={e=>set({habitIds:e.target.checked ? [...g.habitIds??[],h.id] : g.habitIds?.filter(id=>id!==h.id)})}/>
+            {h.name}
+          </label>)}
+        </PreferenceGroup>}
         <label>Color</label>
         <ColorDots value={g.color} colors={COLORS} onChange={(color) => set({ color })} />
       </div>
@@ -100,6 +112,8 @@ function GoalEditor({ goal, onClose, measuredOnly }: { goal: Goal; onClose: () =
 function GoalCard({ g, onEdit }: { g: Goal; onEdit: () => void }): JSX.Element {
   const weekStart = useData(d => d.settings.weekStart)
   const listPage = useData((d) => Object.values(d.pages).find((p) => p.type === 'tasks' && !p.deletedAt)?.id)
+  const [showAll, expand] = useState(false)
+  const supporting = useData(d=>(g.habitIds??[]).map(id=>d.habits[id]).filter(h=>h && !h.archived && d.pages[h.pageId] && !d.pages[h.pageId].deletedAt))
   const [ms, setMs] = useState('')
   const tasks = useData((d) => d.tasks)
   const linked = goalTasks(g, tasks).sort((a, b) => Number(a.done) - Number(b.done) || (a.due ?? '9').localeCompare(b.due ?? '9'))
@@ -120,20 +134,31 @@ function GoalCard({ g, onEdit }: { g: Goal; onEdit: () => void }): JSX.Element {
         </div>
         <Button small kind="ghost" icon="edit" title="Edit" onClick={onEdit} />
       </div>
+      {supporting.length>0 && <div className="support-list"><span className="section-label">Today’s habits</span>
+        {supporting.map(h=>{
+          const day=today(), count=h.log[day]??0, done=h.kind==='good' && habitDoneOn(h,day)
+          return <div key={h.id} className="support-habit">
+            <span className="grow">{h.name}</span>
+            <span className="muted small">{h.kind==='good'?count+'/'+habitDayTarget(h):count+' slips'}</span>
+            <Button small disabled={!count} icon="minus" title={'Undo one for '+h.name} onClick={()=>logHabit(h.id,day,-1)}/>
+            <Button small disabled={done} icon={done?'check':'plus'} title={'Log '+h.name} onClick={()=>logHabit(h.id,day,1)}/>
+          </div>
+        })}
+      </div>}
       {g.why && <p className="goal-why">{g.why}</p>}
       {g.progressMode === 'quantity' ? (
         g.quantity && <GoalQuantityPanel goal={g} quantity={g.quantity} />
       ) : g.progressMode === 'tasks' ? (
         <div className="milestones">
           {linked.length === 0 && <div className="muted small">No linked tasks</div>}
-          {linked.slice(0, 8).map((t) => (
+          {(showAll ? linked : linked.slice(0, 5)).map((t) => (
             <label key={t.id} className={`milestone ${t.done ? 'done' : ''}`}>
               <input type="checkbox" checked={t.done} style={{ accentColor: g.color }} onChange={(e) => setTaskDone(t.id, e.target.checked)} />
               <span className="grow ellipsis">{t.title}</span>
               {t.due && <span className="muted small">{friendlyDay(t.due)}</span>}
             </label>
           ))}
-          {linked.length > 8 && <div className="muted small">+{linked.length - 8} more</div>}
+          {linked.length > 5 && <button className="panel-more" onClick={()=>expand(!showAll)}>{showAll?'Show fewer':'Show '+(linked.length-5)+' more'}</button>}
           {listPage && <input id={`gt-${g.id}`} className="input input-sm" placeholder="Add a task for this goal" value={ms} onChange={(e) => setMs(e.target.value)} onKeyDown={(e) => {
             if (e.key === 'Enter' && ms.trim()) {
               const q = parseQuickAdd(ms.trim(), weekStart)
@@ -143,7 +168,7 @@ function GoalCard({ g, onEdit }: { g: Goal; onEdit: () => void }): JSX.Element {
           }} />}
         </div>
       ) : g.progressMode === 'manual' ? (
-        <input id={`gm-${g.id}`} type="range" min={0} max={100} value={g.manual} onChange={(e) => patch('goals', g.id, (x) => { x.manual = Number(e.target.value) }, 'gm:' + g.id)} style={{ accentColor: g.color }} />
+        <PanelRange label="Progress" min={0} max={100} value={g.manual} unit="%" change={n=>patch('goals',g.id,x=>{x.manual=n},'gm:'+g.id)}/>
       ) : (
         <div className="milestones">
           {g.milestones.map((m, i) => (
@@ -179,7 +204,18 @@ export function GoalsPage({ pageId, measuredOnly }: { pageId?: string; measuredO
   const [tab, setTab] = useState<'active' | 'done'>('active')
   const goals = (pageId ? pageItems(all, pageId) : Object.values(all).filter(goal => !pages[goal.pageId]?.deletedAt && pages[goal.pageId] && !pages[goal.pageId].template))
     .filter(goal => !measuredOnly || goal.progressMode === 'quantity')
-  const list = goals.filter((g) => (tab === 'done' ? g.done : !g.done))
+  const tasks = useData(d=>d.tasks)
+  const [query, search] = useState('')
+  const [group, filter] = useState('')
+  const [order, sort] = useState('deadline')
+  const [layout, arrange] = useState<'cards'|'list'>('cards')
+  const categories = [...new Set(goals.map(g=>g.category).filter(Boolean))]
+  const list = goals.filter(g=>g.done===(tab==='done') && (!categories.includes(group) || g.category===group) &&
+    [g.title,g.why,g.category,...g.milestones.map(m=>m.title)].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+  if (order==='deadline') list.sort((a,b)=>(a.deadline||'9999').localeCompare(b.deadline||'9999'))
+  if (order==='progress') list.sort((a,b)=>goalProgress(a,tasks)-goalProgress(b,tasks))
+  if (order==='name') list.sort((a,b)=>a.title.localeCompare(b.title))
+  const late=goals.filter(g=>!g.done && g.deadline && g.deadline<today()).length
   const blank = (): Goal => ({ id: uid(), pageId:pageId ?? '', title: '', why: '', icon: 'target', deadline: null, milestones: [], progressMode: measuredOnly ? 'quantity' : 'milestones', quantity:measuredOnly ? newGoalQuantity() : undefined, manual: 0, color: COLORS[goals.length % COLORS.length], done: false, createdAt: Date.now(), category: '', difficulty: 'hard', order: goals.length })
   return (
     <div className="goals-page">
@@ -188,8 +224,25 @@ export function GoalsPage({ pageId, measuredOnly }: { pageId?: string; measuredO
         <div className="spacer" />
         <Button kind="primary" small icon="plus" onClick={() => setEditing(blank())}>{measuredOnly ? 'New aim' : 'New goal'}</Button>
       </div>
+      {!!goals.length && <div className="tracking-filters">
+        <input type="search" aria-label="Search goals" placeholder="Search goals and milestones" className="input" value={query} onChange={e=>search(e.target.value)}/>
+        {!!categories.length && <select aria-label="Filter category" className="input" value={group} onChange={e=>filter(e.target.value)}>
+          <option value="">All categories</option>{categories.map(c=><option key={c}>{c}</option>)}
+        </select>}
+        <select aria-label="Goal order" className="input" value={order} onChange={e=>sort(e.target.value)}>
+          <option value="deadline">Due first</option><option value="progress">Least progress</option><option value="name">Name</option><option value="manual">Original order</option>
+        </select>
+        <Segmented value={layout} onChange={arrange} options={[{value:'cards',label:'Cards'},{value:'list',label:'List'}]}/>
+        {!!late && tab==='active' && <span className="danger small">{late} overdue</span>}
+      </div>}
       {list.length === 0 ? <Empty icon="target" title={`No ${tab === 'done' ? 'completed' : 'active'} ${measuredOnly ? 'aims' : 'goals'}`} /> : (
-        <div className="card-grid">{list.map((g) => <GoalCard key={g.id} g={g} onEdit={() => setEditing(g)} />)}</div>
+        <div className={layout==='cards'?'card-grid':'goal-list'}>{list.map(g=>layout==='cards'
+          ? <GoalCard key={g.id} g={g} onEdit={()=>setEditing(g)}/>
+          : <details key={g.id}><summary>
+            <Glyph value={g.icon} color={g.color} size={17}/>
+            <strong>{g.title}</strong><small>{g.deadline && friendlyDay(g.deadline)}</small>
+            <span>{Math.round(goalProgress(g,tasks)*100)}%</span><Icon name="down" size={14}/>
+          </summary><GoalCard g={g} onEdit={()=>setEditing(g)}/></details>)}</div>
       )}
       {editing && <GoalEditor goal={editing} measuredOnly={measuredOnly} onClose={() => setEditing(null)} />}
     </div>

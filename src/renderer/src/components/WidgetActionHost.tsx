@@ -1,3 +1,6 @@
+import { createPortal } from 'react-dom'
+import { DocContext } from './ui'
+import { stylePanelMenu } from '../lib/desktop'
 import { activePanelMode, editPanelMode, panelFamily, panelModeConfig } from '../../../shared/panel-families'
 import { PanelViewPicker } from './PanelViewPicker'
 import { taskQuickAddDefaults } from '../lib/quickAdd'
@@ -83,7 +86,8 @@ export function WidgetActionHost({ widget, source, namedSource, name, globalActi
       open.focus({preventScroll:true})
     }else if(restore && prior?.isConnected)prior.focus({preventScroll:true})
   }
-  const focus = (): Promise<unknown> => desktopId ? api.desk.focus(desktopId).catch(() => {}) : Promise.resolve()
+  const popup = useRef<{win:Window;key:string}|null>(null)
+  const focus = (): Promise<unknown> => desktopId && !popup.current ? api.desk.focus(desktopId).catch(() => {}) : Promise.resolve()
   const openTask = (title = '', notes = ''): void => {
     setDestination(w.config.pageId || w.config.sourcePageId || ''); setTask({ title, notes })
   }
@@ -209,6 +213,14 @@ export function WidgetActionHost({ widget, source, namedSource, name, globalActi
     }
     setTask(null); setInsert(null);setChoosingView(false)
     window.dispatchEvent(new Event('desk:widget-menu-opening'))
+    if (desktop && !popup.current) {
+      const key = 'panel-menu-' + uid()
+      const win = window.open('about:blank',key,'popup')
+      if (win) {
+        win.document.title = 'Panel actions'
+        popup.current = {win,key}
+      }
+    }
     setMenu({ anchor: { x: e.clientX, y: e.clientY }, title: title || itemTitle, item: rows, widget: actions })
   }
   useEffect(() => {
@@ -224,6 +236,26 @@ export function WidgetActionHost({ widget, source, namedSource, name, globalActi
     window.addEventListener('desk:widget-menu-opening', dismiss)
     return () => { live = false; window.removeEventListener('desk:widget-menu-opening', dismiss) }
   }, [menu, task, insert, choosingView, desktopId, doc])
+  useEffect(() => {
+    const active = popup.current
+    if (!menu || !active || !body.current) return
+    const {win,key} = active
+    const element = body.current
+    const dismiss = () => { if (popup.current === active) close(false) }
+    win.addEventListener('pagehide', dismiss)
+    const observer = new ResizeObserver(() => {
+      if (popup.current === active && !win.closed) void api.desk.menuSize(key,element.scrollHeight + 14)
+    })
+    void stylePanelMenu(win.document).then(() => {
+      if (popup.current === active && !win.closed) observer.observe(element)
+    })
+    return () => {
+      observer.disconnect()
+      win.removeEventListener('pagehide',dismiss)
+      if (popup.current === active) popup.current = null
+      if (!win.closed) win.close()
+    }
+  },[!!menu])
   const hidden=menu?.widget.filter(a=>prefs?.hidden.includes(a.label)) || []
   const pinned=(prefs?.pinned || []).flatMap(label=>menu?.widget.filter(a=>label===a.label) || [])
   const standard=menu?.widget.filter(a=>![...pinned,...hidden].includes(a)) || []
@@ -234,23 +266,9 @@ export function WidgetActionHost({ widget, source, namedSource, name, globalActi
   const className=mode===widget.type ? host.className : [
     ...(host.className ?? '').split(/\s+/).filter(name=>name && name!=='wt-'+widget.type),'wt-'+mode
   ].join(' ')
-  return <div {...host} className={className} ref={root} data-widget-host="" data-panel-id={host['data-panel-id'] ?? w.id} data-panel-quiet={w.config.reduceMotion?'true':undefined} onMouseDownCapture={e => {
-    // Let contextmenu toggle the current action menu before the outside-click handler clears it.
-    if (menu && e.button === 2 && root.current?.contains(e.target as Node)) e.stopPropagation()
-  }} onContextMenu={e => show(e)} onKeyDown={e=>{
-    host.onKeyDown?.(e)
-    if(e.defaultPrevented || !(e.key==='ContextMenu' || e.shiftKey && e.key==='F10'))return
-    const target=e.target as HTMLElement
-    if(target.closest('[data-widget-host]')!==root.current)return
-    e.preventDefault()
-    const box=target.getBoundingClientRect()
-    target.dispatchEvent(new doc.defaultView!.MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:box.left,clientY:box.bottom}))
-  }}>
-    <WidgetItemMenu.Provider value={show}>{children}</WidgetItemMenu.Provider>
-    {menu && <Popover anchor={menu.anchor} width={task || insert ? 260 : 216} side="right" className="widget-action-popover"
-      dismissOnBlur={!desktop} theme={root.current?.dataset.theme || doc.documentElement.dataset.theme}
-      style={desktop ? undefined : Object.fromEntries(Object.entries(host.style ?? {}).filter(([k]) => k.startsWith('--')))} onClose={reason=>close(reason!=='outside')}>
+  const content = menu && (
       <div ref={body} className="widget-action-content" onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()} onContextMenu={e => {e.preventDefault();e.stopPropagation();close()}} onKeyDown={e => {
+        if (e.key === "Escape") { e.stopPropagation(); close(); return }
         if (task || insert || choosingView || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return
         const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=menuitem]:not(:disabled)'))
         if (!buttons.length) return
@@ -280,6 +298,28 @@ export function WidgetActionHost({ widget, source, namedSource, name, globalActi
         <form className="row gap-xs" onSubmit={e => { e.preventDefault(); saveTo() }}><input className="input input-sm" aria-label="New page name" placeholder="New page name" value={newName} onChange={e => setNewName(e.target.value)} /><button className="btn btn-sm" disabled={!newName.trim()}>Create</button></form></div> :
       <div role="menu" aria-label={name + ' actions'}>{[[menu.title,menu.item],[name,visibleActions],[desktopId ? 'Desktop' : 'Dashboard',globalActions]].map(([title,actions],i) =>
         <Section key={i} label={String(title)} actions={actions as Action[]} close={close} />)}</div>}
-      </div></Popover>}
+      </div>)
+  const floating = popup.current?.win
+  return <div {...host} className={className} ref={root} data-widget-host="" data-panel-id={host['data-panel-id'] ?? w.id} data-panel-quiet={w.config.reduceMotion?'true':undefined} onMouseDownCapture={e => {
+    host.onMouseDownCapture?.(e)
+    // Let contextmenu toggle the current action menu before the outside-click handler clears it.
+    if (menu && e.button === 2 && root.current?.contains(e.target as Node)) e.stopPropagation()
+  }} onContextMenu={e => show(e)} onKeyDown={e=>{
+    host.onKeyDown?.(e)
+    if(e.defaultPrevented || !(e.key==='ContextMenu' || e.shiftKey && e.key==='F10'))return
+    const target=e.target as HTMLElement
+    if(target.closest('[data-widget-host]')!==root.current)return
+    e.preventDefault()
+    const box=target.getBoundingClientRect()
+    target.dispatchEvent(new doc.defaultView!.MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:box.left,clientY:box.bottom}))
+  }}>
+    <WidgetItemMenu.Provider value={show}>{children}</WidgetItemMenu.Provider>
+    {menu && (floating && !floating.closed ? createPortal(
+      <DocContext.Provider value={floating.document}>
+        <div className="popover widget-action-popover standalone-actions" data-theme={root.current?.dataset.theme || doc.documentElement.dataset.theme}>{content}</div>
+      </DocContext.Provider>,floating.document.body) : <Popover anchor={menu.anchor} width={task || insert ? 260 : 216} side="right" className="widget-action-popover"
+      dismissOnBlur={!desktop} theme={root.current?.dataset.theme || doc.documentElement.dataset.theme}
+      style={desktop ? undefined : Object.fromEntries(Object.entries(host.style ?? {}).filter(([k]) => k.startsWith('--')))} onClose={reason=>close(reason!=='outside')}>
+{content}</Popover>)}
   </div>
 }

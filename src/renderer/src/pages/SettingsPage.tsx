@@ -124,6 +124,7 @@ export function SettingsPage(): JSX.Element {
   const target = useApp((st) => st.settingsTarget)
   const SECTIONS = [
     { id: 'general', label: 'General', icon: 'settings' },
+    { id: 'notifications', label: 'Notifications', icon: 'bell' },
     { id: 'performance', label: 'Performance', icon: 'gauge' },
     { id: 'assistant', label: 'Assistant', icon: 'sparkles' },
     { id: 'data', label: 'Data & backups', icon: 'database' },
@@ -204,8 +205,6 @@ export function SettingsPage(): JSX.Element {
             <Row label="Show completed tasks"><Toggle checked={s.showCompleted} onChange={(v) => set((x) => { x.showCompleted = v })} /></Row>
             <Row label="Spellcheck"><Toggle checked={s.spellcheck} onChange={(v) => set((x) => { x.spellcheck = v })} /></Row>
             </PreferenceGroup>
-            <Row label="Notifications" sub="Reminders and focus timer"><Toggle checked={s.notifications} onChange={(v) => set((x) => { x.notifications = v })} /></Row>
-            <Row label="Sounds"><Toggle checked={s.sounds} onChange={(v) => set((x) => { x.sounds = v })} /></Row>
             <PreferenceGroup label="Window and shortcuts">
             {isDesktop && <StartWithWindows />}
             {isDesktop && <Row label="Close to tray" sub="Closing the window keeps it running in the tray"><Toggle checked={s.closeToTray} onChange={(v) => set((x) => { x.closeToTray = v })} /></Row>}
@@ -213,6 +212,23 @@ export function SettingsPage(): JSX.Element {
             <Row label="Keyboard shortcuts"><Button small icon="keyboard" onClick={() => openView('@keybinds')}>Open keybinds</Button></Row>
             {isDesktop && <Row label="Quick add hotkey" sub="Add a task from anywhere"><Toggle checked={s.quickAddHotkey} onChange={(v) => set((x) => { x.quickAddHotkey = v })} /></Row>}
             </PreferenceGroup>
+          </section>
+          <section className="set-section glass" data-section="notifications">
+            <h3>Notifications</h3>
+            <Row label="Desktop notifications"><Toggle checked={s.notifications} onChange={v=>set(x=>{x.notifications=v})}/></Row>
+            {s.notifications && <>
+              {([['tasks','Task reminders'],['habits','Habit reminders'],['focus','Focus and break timers'],['reminders','Page dates, fasting and countdowns'],['panels','Panel check-ins and button timers']] as const).map(([key,label])=>
+                <Row key={key} label={label}><Toggle checked={s.alerts?.[key]!==false} onChange={v=>set(x=>{(x.alerts??={})[key]=v})}/></Row>)}
+              <Row label="Weekdays only"><Toggle checked={!!s.alerts?.weekdays} onChange={v=>set(x=>{(x.alerts??={}).weekdays=v})}/></Row>
+              <Row label="Quiet hours" sub="Applies across workspaces. Leave blank to disable.">
+                <div className="row gap-sm wrap">
+                  <input type="time" className="input" aria-label="Quiet from" value={s.alerts?.from ?? ''} onChange={e=>set(x=>{(x.alerts??={}).from=e.target.value})}/>
+                  <span>to</span>
+                  <input type="time" className="input" aria-label="Quiet until" value={s.alerts?.until ?? ''} onChange={e=>set(x=>{(x.alerts??={}).until=e.target.value})}/>
+                </div>
+              </Row>
+            </>}
+            <Row label="Sounds"><Toggle checked={s.sounds} onChange={v=>set(x=>{x.sounds=v})}/></Row>
           </section>
           <section className="set-section glass" data-section="performance">
             <h3>Performance</h3>

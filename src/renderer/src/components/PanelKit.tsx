@@ -38,6 +38,7 @@ export function RingClock({ cfg }: { cfg: Cfg }): JSX.Element {
   return (
     <div className="pk pk-ringclock">
       <svg className="pk-ring" viewBox="0 0 100 100" aria-hidden>
+        <circle className="desktop-dial-face" cx="50" cy="50" r="49" />
         {Array.from({ length: 60 }, (_, i) => {
           const a = (i * 6 * Math.PI) / 180
           const r1 = i % 5 ? 43.5 : 41
@@ -381,6 +382,7 @@ export function TimerWidget({ cfg, setConfig }: { cfg: Cfg; setConfig: SetConfig
   return (
     <button className={`pk pk-timer ${state}`} data-widget-action={tip + ' timer'} onClick={click} title={tip}>
       <svg className="pk-timer-dial" viewBox="0 0 100 100" aria-hidden>
+        <circle className="desktop-dial-face" cx="50" cy="50" r="48" />
         {Array.from({ length: 60 }, (_, i) => {
           if (cfg.timerMarks === 'none' || cfg.timerMarks === 'five' && i % 5 !== 0) return null
           const a = (i * 6 * Math.PI) / 180

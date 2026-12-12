@@ -21,7 +21,7 @@ import { readBrightness, resetSoftwareBrightness, setBrightness, stopBrightness 
 import { openSystemSetting, readOrSetAudio, readWifi } from './system-controls'
 import { backdrop, stopBackdrop } from './wallpaper'
 import { listVersions, saveVersion } from './history'
-import { attachDesktopHost, closeAllWidgets, deskBounds, deskClose, deskDrag, deskDragEnd, deskEdit, deskFocus, deskGrid, deskMenu, deskPrepare, deskReassign, deskShow, deskUpdate, listDisplays, type DeskSpec } from './desktop'
+import { attachDesktopHost, sizePanelMenu, closeAllWidgets, deskBounds, deskClose, deskDrag, deskDragEnd, deskEdit, deskFocus, deskGrid, deskMenu, deskPrepare, deskReassign, deskShow, deskUpdate, listDisplays, type DeskSpec } from './desktop'
 import type { DesktopGrid, PanelDragMode } from '../shared/desktop-grid'
 
 type Material = 'mica' | 'acrylic' | 'none'
@@ -217,6 +217,14 @@ function createWindow(): void {
   const notifyWindowState = (): void => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('win:state', windowState())
   }
+  mainWindow.on('system-context-menu', (event, point) => {
+    if (!mainWindow || process.platform !== 'win32') return
+    event.preventDefault()
+    const { x, y } = screen.screenToDipPoint(point)
+    const bounds = mainWindow.getContentBounds()
+    const zoom = mainWindow.webContents.getZoomFactor()
+    mainWindow.webContents.send('window:context', (x - bounds.x) / zoom, (y - bounds.y) / zoom)
+  })
   mainWindow.on('maximize', notifyWindowState)
   mainWindow.on('unmaximize', notifyWindowState)
   mainWindow.on('enter-full-screen', notifyWindowState)
@@ -436,6 +444,7 @@ function registerIpc(): void {
   ipcMain.handle('desk:dragEnd', (_e, id: string) => deskDragEnd(id))
   ipcMain.handle('desk:bounds', (_e, id: string) => deskBounds(id))
   ipcMain.handle('desk:menu', (_e, id: string, items) => deskMenu(id, items))
+  ipcMain.handle('desk:menu-size', (_e, key, height) => sizePanelMenu(key, height))
   ipcMain.handle('desk:focus', (_e, id: string) => deskFocus(id))
   ipcMain.handle('desk:backdrop', (_e, stamp?: string) => backdrop(stamp))
   ipcMain.handle('app:alwaysOnTop', (_e, on: boolean) => { mainWindow?.setAlwaysOnTop(on); return on })

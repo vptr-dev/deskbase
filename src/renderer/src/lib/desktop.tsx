@@ -1,7 +1,7 @@
 import { PanelResizeEdges } from '../components/PanelResizeEdges'
 import { LayoutViewContext } from '../components/ModeSwitch'
 import { canonicalPanelSource, desktopPanelConfig, editLinkedPanel, linkedPanel, openPanelSource, type WidgetSource } from './widgetSources'
-import { ensureDesktopPanelSource, pagePanel } from '../../../shared/page-panel-sources'
+import { desktopPointerKeys, ensureDesktopPanelSource, pagePanel } from '../../../shared/page-panel-sources'
 import { scheduledSwitch } from './workspaceSchedule'
 import { confirmAction } from './confirmation'
 import { rememberWorkspaceNavigation, showWorkspaceNavigation } from './tabs'
@@ -12,7 +12,7 @@ import { PanelBody } from '../components/PanelBody'
 import { createRoot, type Root } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { create } from 'zustand'
-import { act, getData, openView, toast, useApp, useData } from '../store'
+import { act, getData, openPage, openView, toast, useApp, useData } from '../store'
 import type { AppData, DeskWidget, WidgetStyle, WidgetType } from '../types'
 import { api, type DeskSpec, type Backdrop, type DisplayInfo, isDesktop } from './api'
 import { MIN_PANEL_WIDTH, MIN_PANEL_HEIGHT, panelMinimum } from '../../../shared/panelBounds'
@@ -23,6 +23,7 @@ import { isWorkflowType as usesWorkflowBounds } from './workflowBlocks'
 import { useEffect, useRef, useState } from 'react'
 import { uid } from './util'
 import { refreshFromNotion } from './importer'
+import { desktopDetailTokens } from './desktopPanelDetails'
 import { fullStyle, surfaceMaterial, widgetClass, widgetVars } from './widgetStyle'
 import { WidgetBody, widgetDef, widgetTitle } from '../components/Widgets'
 import { DocContext } from '../components/ui'
@@ -497,7 +498,7 @@ const SIZE: Partial<Record<WidgetType, [number, number]>> = {
   'desktop-mode': [192, 72], 'game-launcher': [420, 340], 'app-launcher': [360, 320],
   brightness: [310, 188],
   volume: [265, 164], wifi: [310, 155], accessibility: [360, 215], 'mood-board': [480, 335],
-  clock: [260, 260], countdown: [220, 170], stat: [220, 170], progress: [220, 220], value: [300, 190], quickadd: [380, 76], page: [260, 80],
+  clock: [260, 260], countdown: [220, 170], stat: [220, 170], progress: [220, 220], value: [300, 190], quickadd: [360, 178], page: [260, 80],
   focus: [300, 170], text: [420, 150], 'panel-toggle': [200, 64], image: [320, 320], week: [560, 150], calendar: [560, 270], chart: [380, 260],
   weather: [560, 270], daylight: [260, 260], system: [260, 260], timer: [128, 128], sections: [320, 420], table: [440, 260], tasks: [320, 300],
   worldclock: [300, 240], stopwatch: [260, 220], timeleft: [300, 230], moon: [300, 150], launcher: [360, 130], search: [420, 64], quote: [420, 140], battery: [180, 180],
@@ -534,7 +535,10 @@ export function desktopPanelCopy(panel: DeskWidget): PanelCopy {
   const owner = link?.page && data.pages[link.page]
   const source = link && owner && owner.view?.desktopPanelSources && link.id===`panel-${panel.id}` ? linkedPanel(data,link) : undefined
   const config = source ? desktopPanelConfig(source,panel) : panel.config
-  if (source) delete config.deskLink
+  if (source) {
+    delete config.deskLink
+    for (const key of desktopPointerKeys) if (Object.hasOwn(panel.config,key)) config[key] = panel.config[key]
+  }
   return {type:source?.type ?? panel.type,title:panel.title ?? source?.title,config,style:desktopPanelStyle(panel,data),w:panel.w,h:panel.h,desktop:true}
 }
 
@@ -747,6 +751,11 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
   const origin = link && canonicalPanelSource(data,link)
   const source = link ? linkedPanel(data, link) : undefined
   const widget = source ? { ...w, ...source, id: w.id, config: desktopPanelConfig(source, w) } : w
+  const pointerEnabled = !editing && !data.desktop.passThrough && !w.config.clickThrough
+  const away = pointerEnabled && w.config.pointerAway
+  const middle = pointerEnabled && w.config.middleAction
+  const takesMiddleClick = (e: React.MouseEvent<HTMLDivElement>) => middle && e.button === 1 &&
+    e.currentTarget.contains(e.target as Node) && !(e.target as Element).closest('input,textarea,select,[contenteditable="true"]')
   const heading = desktopTitleLayout(widget.config.panelLayout, w.config)
   const stack = stackMembers(w, activePanels(data.desktop).filter(panel => !panel.hidden))
   const stackIndex = stack.findIndex(member => member.id === w.id)
@@ -831,6 +840,7 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
           ] : []),
           { label: editing ? 'Switch to desktop View' : 'Switch to desktop Edit', icon: editing ? 'eye' : 'edit', onClick: () => setDeskEditing(!editing) },
           { label: 'Panel settings', icon: 'settings', onClick: () => { runCommand(id, 'edit'); void api.showMain() } },
+          { label: w.config.clickThrough ? 'Make clickable' : 'Pass clicks through', icon:'mouse-pointer', onClick:()=>runCommand(id,'click') },
           { label: 'Copy panel', icon:'copy', onClick:()=>runCommand(id,'copy') },
           { label: 'Remove panel', icon: 'trash', onClick: () => runCommand(id, 'remove') },
           ...(editing ? [
@@ -845,7 +855,30 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
         data-theme={st.theme === 'auto' ? undefined : st.theme}
         data-joined={joined || undefined}
         tabIndex={editing ? 0 : undefined}
-        style={{...widgetVars(st),...joinStyle}}
+        data-desktop-details={desktopDetailTokens(activePanelMode(widget.type,widget.config,true), st.desktopDetails)}
+        data-away={away || undefined}
+        style={{...widgetVars(st),...joinStyle,...(away ? {
+          '--away-opacity': (w.config.awayOpacity ?? 45) / 100,
+          '--away-delay': (w.config.awayDelay ?? 1) + 's'
+        } : {})}}
+        onMouseDownCapture={e => {
+          if (!takesMiddleClick(e)) return
+          e.preventDefault()
+          e.stopPropagation()
+        }}
+        onAuxClickCapture={e => {
+          if (!takesMiddleClick(e)) return
+          e.preventDefault()
+          e.stopPropagation()
+          if (middle === 'edit') { setDeskEditing(true); useDesk.setState({ selected: id }); return }
+          if (middle === 'settings') runCommand(id, 'edit')
+          if (middle === 'page') {
+            const page = data.pages[w.config.middlePage]
+            if (page && !page.deletedAt) openPage(page.id)
+            else { runCommand(id, 'edit'); toast('Choose a destination in Layout > Pointer actions.') }
+          }
+          void api.showMain()
+        }}
         onWheel={stack.length > 1 && w.config.stackWheel !== false ? e => {
           if (e.defaultPrevented || e.ctrlKey || e.metaKey || !e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return
           const target = e.target as Element
@@ -918,7 +951,7 @@ function specOf(w: DeskWidget, data: AppData): DeskSpec {
   return {
     id: w.id, x: w.x, y: w.y, w: w.w, h: w.h, minWidth: MIN_PANEL_WIDTH, minHeight: MIN_PANEL_HEIGHT, displayId: w.config.displayId ?? null,
     // With the wallpaper at hand, the panel draws its own blur (see Frost) instead of Windows'.
-    material: st.material === 'auto' || frosted(st.material) ? 'glass' : st.material, layer: 'desktop', radius: joined ? 0 : st.radius, clickThrough: !!w.config.clickThrough,
+    material: st.material === 'auto' || frosted(st.material) ? 'glass' : st.material, layer: 'desktop', radius: joined ? 0 : st.radius, clickThrough: !!data.desktop.passThrough || !!w.config.clickThrough,
     title: desktopPanelName(w), group: w.group ?? null
   }
 }
@@ -929,6 +962,11 @@ const hostCssNodes = (): Element[] => Array.from(document.head.querySelectorAll(
 const cssSignature = (): string => hostCssNodes().map((n) => (n instanceof HTMLLinkElement ? 'L' + n.href : 'S' + (n.textContent ?? ''))).join('')
 
 /** Mirrors the stylesheets into a widget window; resolves once linked sheets have loaded. */
+export function stylePanelMenu(doc:Document): Promise<void> {
+  syncRoot(doc, panelRootStyle())
+  return syncStyles(doc)
+}
+
 function syncStyles(doc: Document): Promise<void> {
   const sig = cssSignature()
   if (doc.head.dataset.cssSig === sig) return Promise.resolve()

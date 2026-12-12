@@ -1,3 +1,4 @@
+import { isWorkflowType } from '../lib/workflowBlocks'
 import { useState } from 'react'
 import { create } from 'zustand'
 import { act, getData, openPage, toast, useData } from '../store'
@@ -80,7 +81,7 @@ function PanelLinks({ source, close }: { source:WidgetSource; close:()=>void }):
   return <Modal title={`Link ${title}`} width={560} onClose={close}>
     <div className="modal-body panel-link-dialog">
       <p className="muted small">Linked panels share content. Each placement has its own size, layout and appearance.</p>
-      <Segmented value={kind} options={[{value:'page',label:'Page block'},{value:'dashboard',label:'Dashboard card'},{value:'desktop',label:'Desktop panel'}]}
+      <Segmented value={kind} options={[{value:'page',label:'Page block'},{value:'dashboard',label:'Dashboard card'},...(panel && isWorkflowType(panel.type)?[]:[{value:'desktop' as const,label:'Desktop panel'}])]}
         onChange={value=>{setKind(value);setDestination('')}}/>
       <SourceSelect label="Destination" value={chosen} onChange={setDestination}
         options={[{value:'',label:'Choose a destination'},...targets]} />

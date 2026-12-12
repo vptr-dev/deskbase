@@ -4,6 +4,7 @@ import { Button, Modal } from './ui'
 import { addDesktopWidget } from '../lib/desktop'
 import { desktopSpaceName } from '../lib/workspaces'
 import { previewRoutine, routineCondition, useRoutineSelection } from '../lib/routines'
+import { workspaceQuiet } from '../lib/reminders'
 import { act, batchButtonEdits, addTask, getData, toast, updatePage, useApp, useData } from '../store'
 import type { Block, ButtonAction } from '../types'
 import { setRowProp } from '../lib/db'
@@ -195,7 +196,8 @@ export function useTimerRoutines(ready:boolean):void {
       for(const {config} of due){
         playChime()
         const label=config.label || (Number(config.minutes) || 5)+' min timer'
-        void api.notify(label,'Time is up.').catch(()=>{})
+        const current = getData()
+        if (current.settings.notifications && current.settings.alerts?.panels !== false && !workspaceQuiet(current)) void api.notify(label,'Time is up.').catch(()=>{})
         if(config.onFinish)runButtonAction(config.onFinish,undefined,undefined,label)
       }
     }

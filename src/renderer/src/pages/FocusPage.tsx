@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { workspaceQuiet } from '../lib/reminders'
 import { act, emit, getData, setSettings, toast, useData } from '../store'
 import { api } from '../lib/api'
 import { DAYS_SHORT, addDays, dayKey, formatMinutes, parseDay, today, uid } from '../lib/util'
@@ -52,7 +53,7 @@ export const focusActions = {
     }
     if (!early) {
       if (st.sounds) playChime()
-      if (st.notifications) api.notify(s.mode === 'focus' ? 'Focus session complete' : 'Break is over', s.mode === 'focus' ? 'Time for a break.' : 'Ready to focus again?')
+      if (st.notifications && st.alerts?.focus !== false && !workspaceQuiet(getData())) api.notify(s.mode === 'focus' ? 'Focus session complete' : 'Break is over', s.mode === 'focus' ? 'Time for a break.' : 'Ready to focus again?')
     }
     const cycle = s.mode === 'focus' ? s.cycle + 1 : s.cycle
     const next: Mode = s.mode === 'focus' ? (cycle % Math.max(1, st.longBreakEvery) === 0 ? 'long' : 'break') : 'focus'

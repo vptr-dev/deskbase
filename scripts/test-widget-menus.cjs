@@ -71,10 +71,12 @@ if (!process.versions.electron) {
     })()`)
   }
   const desktopGrids = () => BrowserWindow.getAllWindows().filter(w => w.getTitle() === 'Desktop grid' && w.isVisible())
+  const actionWindow = () => BrowserWindow.getAllWindows().find(w=>!w.isDestroyed() && w.isVisible() && w.webContents.getTitle()==='Panel actions')
   async function rightClick(win, selector) {
+    const desktop = await evaluate(win,'!!document.querySelector(".dw")')
     const code = 'document.querySelector(' + JSON.stringify(selector) + ').dispatchEvent(new MouseEvent("contextmenu", {bubbles:true,cancelable:true,clientX:24,clientY:22}))'
     await evaluate(win, code)
-    await waitFor('styled menu for ' + selector, () => evaluate(win, '!!document.querySelector(".widget-action-popover")'))
+    await waitFor('styled menu for ' + selector, () => desktop ? actionWindow() : evaluate(win, '!!document.querySelector(".widget-action-popover")'))
   }
   async function wheel(win, selector, deltaY) {
     const point = await evaluate(win, `(() => {
@@ -98,8 +100,15 @@ if (!process.versions.electron) {
     } finally { debuggerApi.detach() }
   }
   async function choose(win, label) {
+    win = actionWindow() || win
     const code = '[...document.querySelectorAll(".widget-action-popover button")].find(b => b.innerText.trim() === ' + JSON.stringify(label) + ').click()'
-    try {await evaluate(win,code)} catch(error) {
+    try {
+      if (win === actionWindow()) {
+        // Closing a separate BrowserWindow destroys its JS context before executeJavaScript can resolve.
+        await evaluate(win, 'setTimeout(()=>{'+code+'},0); true')
+        await pause(100)
+      } else await evaluate(win,code)
+    } catch(error) {
       console.error('Available actions:',await evaluate(win,'[...document.querySelectorAll(".widget-action-popover button")].map(b=>b.textContent)'));throw error
     }
   }
@@ -118,12 +127,18 @@ if (!process.versions.electron) {
     return { id, win }
   }
   async function auditPanelLayouts(main) {
-    const desktop = await createPanel(main,'text',{text:'Compact desktop panel'})
+    const desktop = await createPanel(main,'text',{text:'Compact desktop panel',pointerAway:'dim',awayOpacity:40,awayDelay:0,middleAction:'edit'})
+    await waitFor('desktop pointer options applied', () => evaluate(desktop.win, `document.querySelector('.dw[data-away="dim"]')?.style.getPropertyValue('--away-opacity') === '0.4'`))
+    await evaluate(desktop.win,`document.querySelector('.dw-body').dispatchEvent(new MouseEvent('auxclick',{button:1,bubbles:true,cancelable:true}))`)
+    await waitFor('middle click enters Edit and suspends dimming', () => evaluate(desktop.win, `!!document.querySelector('.dw.editing.selected:not([data-away])')`))
+    await rightClick(desktop.win,'.dw')
+    await choose(desktop.win,'Switch to desktop View')
+    await waitFor('leaving Edit restores dimming', () => evaluate(desktop.win, `!!document.querySelector('.dw[data-away="dim"]')`))
     const catalog = await evaluate(main,'__desk.panelCatalog()')
     await evaluate(main,`__desk.act(d=>{
       d.pages['qa-layout']={id:'qa-layout',title:'Panel layouts',type:'dashboard',parentId:null,children:[],blocks:[],createdAt:1,updatedAt:1,widgets:[]}
       d.rootOrder.push('qa-layout')
-      d.desktop.style={...d.desktop.style,cornerShape:'squircle',material:'tint'}
+      d.desktop.style={...d.desktop.style,cornerShape:'squircle',material:'tint',texture:'grid',textureSize:16,lighting:'spot',accentEdge:'left',accentWidth:3}
     }); __desk.openPage('qa-layout')`)
     const measurement = selector => `(() => {
       const card=document.querySelector(${JSON.stringify(selector)}), body=card?.querySelector('.fit-panel')
@@ -132,18 +147,27 @@ if (!process.versions.electron) {
       const edge=body.getBoundingClientRect().left+body.clientWidth*Number(getComputedStyle(body).zoom)
       const clipped=overflow>3 ? [...body.querySelectorAll('*')].filter(element=>element.getBoundingClientRect().right>edge+4)
         .slice(0,4).map(element=>element.getAttribute('class') || element.localName) : []
+      const finish=getComputedStyle(card,'::before')
       return {w:card.clientWidth,h:card.clientHeight,overflow,clipped,
+        texture:finish.backgroundImage.includes('linear-gradient'), lighting:finish.backgroundImage.includes('radial-gradient'),
+        stripe:getComputedStyle(card,'::after').borderLeftWidth,
         squircle:getComputedStyle(card).getPropertyValue('corner-shape'), children:body.childElementCount}
     })()`
     const output = process.env.DESKBASE_LAYOUT_SHOTS
     const report = []
+    const custom = {
+      clock: {config:{ style:'ring' }, details:{clockDigits:'heavy',dialFace:'tinted'}, selector:'.pk-ringclock-time', check:'fontWeight', expected:'800'},
+      calendar: {config:{list:false}, details:{calendarToday:'outline',calendarCells:'ruled'}, selector:'.pk-month-day.today', check:'outlineStyle', expected:'solid'},
+      text: {config:{text:'A desk of your own',size:19}, details:{textCase:'upper'}, selector:'.w-text > span', check:'textTransform', expected:'uppercase'},
+      button: {config:{label:'Start here'}, details:{buttonShape:'pill'}, selector:'.panel-button', check:'borderRadius', expected:'999px'}
+    }
     for (const {type,name,config = {}} of catalog) {
       for (const size of ['compact','wide']) {
         const compact=size==='compact'
         await evaluate(main,`__desk.act(d=>{
           const panel=d.desktop.widgets.find(w=>w.id===${JSON.stringify(desktop.id)})
           d.pages['qa-layout'].widgets=[{id:'qa-'+${JSON.stringify(type)},type:${JSON.stringify(type)},title:${JSON.stringify(name)},x:0,y:0,w:${compact?3:8},h:${compact?2:4},config:${JSON.stringify(config)}}]
-          Object.assign(panel,{type:${JSON.stringify(type)},config:${JSON.stringify(config)},title:${JSON.stringify(name)},w:${compact?180:420},h:${compact?132:252}})
+          Object.assign(panel,{type:${JSON.stringify(type)},config:${JSON.stringify(custom[type]?.config ?? config)},style:{desktopDetails:${JSON.stringify(custom[type]?.details)}},title:${JSON.stringify(name)},w:${compact?180:420},h:${compact?132:252}})
         },{history:false})`)
         const selector='.wt-'+type
         const appPanel = await waitFor(name+' app '+size,()=>evaluate(main,measurement('.dash-grid > '+selector)))
@@ -155,6 +179,18 @@ if (!process.versions.electron) {
           assert.ok(result.children>0,`${name} has no content in ${surface} ${size}`)
           if (result.overflow>3) report.push({type,surface,size,pixels:result.overflow,clipped:result.clipped})
         }
+        if (custom[type]) {
+          const {selector, check, expected} = custom[type]
+          const measured = await evaluate(desktop.win, `getComputedStyle(document.querySelector(${JSON.stringify(selector)}))[${JSON.stringify(check)}]`)
+          assert.equal(measured,expected,name+' custom '+size+' style')
+          if (type==='clock') assert.ok(await evaluate(desktop.win,`(() => {
+            const face = document.querySelector('.desktop-dial-face')
+            const rect = face.getBoundingClientRect()
+            return rect.width > 0 && Math.abs(rect.width - rect.height) < 1
+          })()`),'Clock dial remains circular')
+          if (output) await capture(desktop.win, type+'-desktop-detail-'+size)
+        }
+        assert.ok(deskPanel.texture && deskPanel.lighting && deskPanel.stripe==='3px', name+' desktop finish '+size)
         assert.ok(deskPanel.squircle.includes('squircle') || deskPanel.squircle.includes('superellipse'), 'Desktop squircle CSS is active')
         if (output && ['text','weather','agenda','app-launcher'].includes(type)) for (const [surface,win] of [['app',main],['desktop',desktop.win]]) {
           const shot=await win.webContents.capturePage()
@@ -476,13 +512,28 @@ if (!process.versions.electron) {
     assert.equal((await list('browse'))[0].name, 'Documents')
     assert.deepEqual((await list('recent', ['Private'])).map(file=>file.name), ['Project.url'])
 
+    // The standalone capture panel must never replace the planner's own Add task control.
+    await evaluate(main, `__desk.act(d => {
+      const id = 'qa-task-planner'
+      d.pages[id] = { id, type:'tasks', title:'QA planner', icon:'', parentId:null, children:[], blocks:[], createdAt:Date.now(), updatedAt:Date.now() }
+      d.rootOrder.push(id)
+    }); __desk.openPage('qa-task-planner')`)
+    await waitFor('visible Add task under planner filters', () => evaluate(main, `(() => {
+      const button = [...document.querySelectorAll('.tasks-page button')].find(el => el.innerText.trim() === 'Add task')
+      if (!button?.getClientRects().length) return false
+      button.click()
+      return true
+    })()`))
+    await waitFor('planner inline task editor', () => evaluate(main, '!!document.querySelector(".tasks-page .quickadd-input")'))
+    assert.equal(await evaluate(main, '!!document.querySelector(".tasks-page .quick-capture")'), false)
+    await evaluate(main, "__desk.openView('@desktop')")
     const tasks = await createPanel(main, 'tasks', { filter: 'all', quickAdd: false })
     const priorAppTheme = await evaluate(main, '__desk.getData().settings.theme')
     const priorDesktopTheme = await evaluate(main, '__desk.getData().desktop.style.theme')
     await evaluate(main, `__desk.act(d => { d.settings.theme = 'light'; d.desktop.style.theme = 'dark' })`)
     await waitFor('desktop uses own theme', () => evaluate(tasks.win, `!!document.querySelector('.dw[data-theme="dark"]')`))
     await rightClick(tasks.win, '.dw')
-    assert.equal(await evaluate(tasks.win, `(() => {
+    assert.equal(await evaluate(actionWindow(), `(() => {
       const menu = document.querySelector('.widget-action-popover[data-theme="dark"]')
       if (!menu) return false
       const style = getComputedStyle(menu)
@@ -497,22 +548,27 @@ if (!process.versions.electron) {
     await rightClick(tasks.win, '.dw')
     await choose(tasks.win, 'Switch to desktop View')
     await waitFor('desktop View mode', () => evaluate(tasks.win, '!!document.querySelector(".dw:not(.editing)")'))
+    // Allow Windows to finish moving Edit windows behind other apps before opening the next popup.
+    await waitFor('edit menu closed', () => !actionWindow())
+    await pause(350)
 
     await rightClick(tasks.win, '.dw')
     await choose(tasks.win, 'Add a task')
-    await waitFor('editable task title', () => evaluate(tasks.win, 'document.activeElement?.classList.contains("quickadd-input")'))
-    await tasks.win.webContents.insertText('Water plants weekly')
-    tasks.win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' })
-    tasks.win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' })
+    const taskMenu = actionWindow()
+    await waitFor('editable task title', () => evaluate(taskMenu, 'document.activeElement?.classList.contains("quickadd-input")'))
+    await setInput(taskMenu, '.quickadd-input', 'Water plants weekly')
+    await waitFor('task title before Enter', () => evaluate(taskMenu, 'document.activeElement?.value === "Water plants weekly"'))
+    await evaluate(taskMenu, `setTimeout(() => document.querySelector('.quickadd-input')?.dispatchEvent(
+      new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true})), 0); true`)
     await waitFor('recurring task', () => evaluate(main, 'Object.values(__desk.getData().tasks).some(t => t.title === "Water plants" && t.repeat === "weekly")'))
     await rightClick(tasks.win, '.task-title')
-    assert.deepEqual(await evaluate(tasks.win, '[...document.querySelectorAll(".widget-menu-heading")].map(el => el.innerText)'), ['Water plants', 'Tasks', 'Desktop'])
+    assert.deepEqual(await evaluate(actionWindow(), '[...document.querySelectorAll(".widget-menu-heading")].map(el => el.innerText)'), ['Water plants', 'Tasks', 'Desktop'])
     tasks.win.setSize(200, 155)
-    await waitFor('scrollable compact menu', () => evaluate(tasks.win, `(() => {
+    await waitFor('independent desktop menu', () => evaluate(actionWindow(), `(() => {
       const m = document.querySelector('.widget-action-popover')
       m.scrollTop = m.scrollHeight
       const bounds = m.getBoundingClientRect()
-      return m.scrollTop > 0 && bounds.bottom <= innerHeight + 1 && bounds.right <= innerWidth + 1
+      return bounds.width >= 275 && (m.scrollHeight <= m.clientHeight || m.scrollTop > 0) && bounds.bottom <= innerHeight + 1 && bounds.right <= innerWidth + 1
     })()`))
     await choose(tasks.win, 'Complete')
     await waitFor('completed task', () => evaluate(main, 'Object.values(__desk.getData().tasks).some(t => t.done)'))
@@ -673,15 +729,16 @@ if (!process.versions.electron) {
     const textStart = await waitFor('formatted text ready to select', () => evaluate(main, `(() => {
       const text = document.querySelector('[data-block="selection-probe"] .rich strong')
       if (!text) return
-      text.scrollIntoView({block:'center'})
+      text.scrollIntoView({block:'center',behavior:'instant'})
       const r = text.getBoundingClientRect()
+      if (!text.contains(document.elementFromPoint(r.left+1,r.top+r.height/2))) return
       return {x:r.left+1,y:r.top+r.height/2}
     })()`))
     await mouseDrag(main, textStart, {x:textStart.x+68,y:textStart.y})
     assert.match(await evaluate(main, 'getSelection().toString()'), /Select/)
     const corner = await evaluate(main, `(() => {
       const handle = document.querySelector('[data-block="sizing-probe"] .inline-panel-resize')
-      handle.scrollIntoView({block:'center'})
+      handle.scrollIntoView({block:'center',behavior:'instant'})
       const r = handle.getBoundingClientRect()
       return {x:r.left+r.width/2,y:r.top+r.height/2}
     })()`)
@@ -775,11 +832,11 @@ if (!process.versions.electron) {
     for (const choice of ['stopwatch','timer']) {
       await rightClick(timer.win,'.dw')
       await choose(timer.win,'Panel view')
-      await evaluate(timer.win,`(() => {
+      await evaluate(actionWindow(),`setTimeout(() => {
         const view = document.querySelector('select[aria-label="Panel view"]')
         view.value = ${JSON.stringify(choice)}
         view.dispatchEvent(new Event('change', { bubbles: true }))
-      })()`)
+      },0);true`)
       await waitFor('panel view ' + choice,()=>evaluate(timer.win,'!!document.querySelector(".dw.wt-' + choice + '")'))
     }
     assert.equal(await evaluate(main,'__desk.getData().desktop.widgets.find(w => w.id === ' + JSON.stringify(timer.id) + ').config.endsAt'),null)
@@ -913,9 +970,12 @@ if (!process.versions.electron) {
     await waitFor('desktop panel setup',()=>evaluate(main,`!!document.querySelector('.add-panel .panel-settings-tabs')`))
     await evaluate(main, `[...document.querySelectorAll('.add-panel .panel-settings-tabs button')].find(b=>b.textContent==='Layout').click()`)
     const desktopWidth = '.add-panel-dimensions label:has(>input):first-of-type input'
-    await evaluate(main, `document.querySelector(${JSON.stringify(desktopWidth)}).focus()`)
-    await setInput(main,desktopWidth,'257')
-    await evaluate(main, `document.querySelector(${JSON.stringify(desktopWidth)}).blur()`)
+    await evaluate(main, `(() => {
+      const field = document.querySelector(${JSON.stringify(desktopWidth)})
+      field.value = '257'
+      // React listens to focusout. Sending it directly works with the hidden test window.
+      field.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })()`)
     await waitFor('custom desktop width in preview',()=>evaluate(main,`document.querySelector('.add-panel-preview-title').textContent.includes('257 ×')`))
     await capture(main,'desktop-panel-size-setup')
     const beforeAdd = await evaluate(main, '__desk.getData().desktop.widgets.map(w=>w.id)')
@@ -1172,7 +1232,8 @@ if (!process.versions.electron) {
     const padding = '.panel-settings input[aria-label="Inner padding value"]'
     await evaluate(main, `document.querySelector(${JSON.stringify(padding)}).focus()`)
     await setInput(main, padding, '88')
-    await evaluate(main, `document.querySelector(${JSON.stringify(padding)}).blur()`)
+    await waitFor('numeric padding draft', () => evaluate(main, `document.querySelector(${JSON.stringify(padding)}).parentElement.querySelector('span')?.textContent === 'px'`))
+    await evaluate(main, `document.querySelector(${JSON.stringify(padding)}).dispatchEvent(new FocusEvent('focusout',{bubbles:true}))`)
     await waitFor('numeric padding clamps to slider maximum', () => evaluate(main, `document.querySelector('.panel-settings input[aria-label="Inner padding"]').value === '36'`))
     await evaluate(main, `document.querySelector('.panel-settings [aria-label="Reset inner padding"]').click()`)
     await waitFor('reset returns padding to automatic', () => evaluate(main, `document.querySelector(${JSON.stringify(padding)}).value === ''`))
@@ -1203,6 +1264,21 @@ if (!process.versions.electron) {
     await waitFor('desktop override preserves the original panel layout', async () =>
       await evaluate(main, `__desk.getData().pages[${JSON.stringify(pageId)}].widgets[0].config.panelLayout.caption === 'Shared caption'`) &&
       await evaluate(linkedWindow, `document.querySelector('.panel-caption')?.innerText === 'Desktop-only caption'`))
+    await evaluate(main, `document.querySelector('.desktop-pointer').closest('details').open=true`)
+    await setSelect(main, inspector + ' .desktop-pointer select:has(option[value="cover"])', 'cover')
+    await setSelect(main, inspector + ' .desktop-pointer select:has(option[value="settings"])', 'settings')
+    await selectTab(inspector,'Appearance')
+    await evaluate(main, `document.querySelector('.desktop-panel-details').closest('details').open=true`)
+    await setSelect(main, inspector + ' .desktop-panel-details select', 'ruled')
+    await waitFor('note writing surface is local to desktop', () => evaluate(linkedWindow, `getComputedStyle(document.querySelector('.w-note')).backgroundImage.includes('linear-gradient')`))
+    await evaluate(main, `document.querySelector('.desktop-finish').closest('details').open=true
+      document.querySelector('.desktop-finish .dw-texture-dots').closest('button').click()`)
+    await setSelect(main, inspector + ' .desktop-finish select:has(option[value="spot"])','side')
+    await setSelect(main, inspector + ' .desktop-finish select:has(option[value="bottom"])','bottom')
+    await waitFor('desktop-only finish', () => evaluate(linkedWindow,`!!document.querySelector('.dw-texture-dots.dw-stripe-bottom.dw-light-side')`))
+    assert.equal(await evaluate(main,`__desk.getData().pages[${JSON.stringify(pageId)}].widgets[0].config.pointerAway`),undefined)
+    await evaluate(main, `document.querySelector('.desktop-finish').scrollIntoView({block:'center',behavior:'instant'})`)
+    await capture(main,'desktop-finish-settings')
     console.log('Panel settings width, hex colors, linked content and local layout overrides passed.')
 
     const catalogChecks = await evaluate(main, `(async () => {
@@ -1227,9 +1303,14 @@ if (!process.versions.electron) {
         tab('.desk-inspector-fields', 'Layout').click()
         await frame()
         requireElement('.desk-inspector-fields .panel-content-layout', item.name + ' desktop layout')
+        requireElement('.desk-inspector-fields .desktop-pointer option[value="dim"]', item.name + ' pointer leave')
+        requireElement('.desk-inspector-fields .desktop-pointer option[value="settings"]', item.name + ' middle click')
         tab('.desk-inspector-fields', 'Appearance').click()
         await frame()
         requireElement('.desk-inspector-fields .panel-appearance', item.name + ' desktop appearance')
+        requireElement('.desk-inspector-fields .texture-options .dw-texture-grid', item.name + ' texture')
+        requireElement('.desk-inspector-fields .desktop-finish option[value="spot"]', item.name + ' light')
+        requireElement('.desk-inspector-fields .desktop-finish option[value="bottom"]', item.name + ' stripe')
       }
       __desk.openPage(pageId)
       await frame()

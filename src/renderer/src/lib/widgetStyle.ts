@@ -15,6 +15,17 @@ export function widgetVars(st: WidgetStyle): CSSProperties {
     '--w-alpha': String(st.opacity / 100),
     '--w-zoom': String(st.scale / 100)
   }
+  if (st.texture && st.texture !== 'none') {
+    v['--texture-strength'] = (st.textureStrength ?? 8) + '%'
+    v['--texture-size'] = (st.textureSize ?? 14) + 'px'
+  }
+  if (st.accentEdge && st.accentEdge !== 'none') v['--stripe-width'] = (st.accentWidth ?? 3) + 'px'
+  if (st.lighting && st.lighting !== 'none') v['--light-strength'] = (st.lightStrength ?? 18) + '%'
+  if (st.titleSize) v['--panel-heading-size']=st.titleSize+'px'
+  if (st.titleWeight) v['--panel-heading-weight']=String(st.titleWeight)
+  if (st.contentWeight) v['--panel-copy-weight']=String(st.contentWeight)
+  if (st.lineSpacing) v['--panel-leading']=String(st.lineSpacing/100)
+  if (st.sheen!=null) v['--panel-sheen']=String(st.sheen/100)
   if (st.tint) v['--w-tint'] = st.tint
   if (st.borderColor) v['--w-bc'] = st.borderColor
   if (st.accent) {
@@ -50,5 +61,13 @@ export function fullStyle(base: Partial<WidgetStyle> | undefined, own: Partial<W
   return st
 }
 
+function desktopFinish(st: WidgetStyle): string {
+  return [
+    st.texture && st.texture !== 'none' && 'dw-texture-' + st.texture,
+    st.accentEdge && st.accentEdge !== 'none' && 'dw-stripe-' + st.accentEdge,
+    st.lighting && st.lighting !== 'none' && 'dw-light-' + st.lighting
+  ].filter(Boolean).join(' ')
+}
+
 /** Class names for a widget's look. */
-export const widgetClass = (st: WidgetStyle): string => `mat-${st.material} ${st.shadow ? 'w-shadow' : ''} ${st.align === 'center' ? 'w-center' : ''} ${st.header ? '' : 'w-nohead'} w-title-${st.titleStyle}${st.cornerShape === 'squircle' ? ' panel-squircle' : ''}`
+export const widgetClass = (st: WidgetStyle): string => `mat-${st.material} ${desktopFinish(st)} ${st.titleDivider?'panel-divider':''} ${st.titleSize?'panel-heading-sized':''} ${st.titleWeight?'panel-heading-weighted':''} ${st.shadow ? 'w-shadow' : ''} ${st.align === 'center' ? 'w-center' : ''} ${st.header ? '' : 'w-nohead'} w-title-${st.titleStyle}${st.cornerShape === 'squircle' ? ' panel-squircle' : ''}`

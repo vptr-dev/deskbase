@@ -25,6 +25,9 @@ export function panelCategory(type: WidgetType, group: string): PanelCategory {
   return panelUsesNamedSource(type) ? 'Page data' : 'Utilities'
 }
 export function insertPanelCategory(panel: { type: WidgetType; group: string }): string {
+  if (['mood-board','image'].includes(panel.type)) return 'Creativity'
+  if (['goals','habits'].includes(panel.type)) return 'Goals and habits'
+  if (['button','note','text'].includes(panel.type)) return 'Utilities'
   if (panelCategory(panel.type, panel.group) === 'Connections') return 'Connections'
   if (isSystemPanel(panel.type) || ['network','system','battery','screen-time'].includes(panel.type)) return 'System and devices'
   if (['game-launcher','app-launcher','launcher','search'].includes(panel.type)) return 'Launchers and search'
@@ -34,7 +37,7 @@ export function insertPanelCategory(panel: { type: WidgetType; group: string }):
   if (['value', 'database', 'dbchart', 'chart', 'table', 'stat'].includes(panel.type)) return 'Data and sources'
   if (['moon','daylight','weather'].includes(panel.type)) return 'Weather and sky'
   if (['word-definition','image','quote','media'].includes(panel.type)) return 'Media and reference'
-  if (isWorkflowType(panel.type)) return 'Workflows'
+  if (isWorkflowType(panel.type)) return 'Workflow presets'
   if (panel.group === 'Track') return 'Tracking'
   if (panel.group === 'Plan') return 'Planning'
   if (panel.group === 'Work' || panel.group === 'Blocks') return 'Workspace tools'

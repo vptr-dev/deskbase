@@ -53,6 +53,7 @@ export function CatalogBrowser({ items, groups, searchLabel, empty, filterTags, 
   const [category, setCategory] = useState('')
   const [query, setQuery] = useState('')
   const [tag, setTag] = useState('')
+  const [exclude,setExclude] = useState(false)
   const [previewId,setPreviewId] = useState('')
   const [tagEditor, setTagEditor] = useState<{ card?: CatalogTagCard } | null>(null)
   const tagSettings = useData(data => filterTags ? data.settings.catalogTags : undefined)
@@ -68,7 +69,7 @@ export function CatalogBrowser({ items, groups, searchLabel, empty, filterTags, 
   const visible = choices.filter(({ item, tags }) => {
     const text = [item.label, item.description, item.group, item.keywords, ...tags].join(' ').toLowerCase()
     const matchesTag = !selectedTag || (selectedTag === 'untagged' ? !tags.length : tags.some(name => tagValue(name) === selectedTag))
-    return (!currentCategory || item.group === currentCategory) && matchesTag &&
+    return (!currentCategory || item.group === currentCategory) && (!selectedTag || matchesTag !== exclude) &&
       (item.matchesQuery ? item.matchesQuery(query) : terms.every(term => text.includes(term)))
   })
   const secondaryGroups = secondarySection ? groups.slice(groups.indexOf(secondarySection.after) + 1) : []
@@ -99,6 +100,9 @@ export function CatalogBrowser({ items, groups, searchLabel, empty, filterTags, 
             <option value="untagged">Untagged</option>
             {tags.map(name => <option key={name} value={tagValue(name)}>{name}</option>)}
           </select>
+          {selectedTag && <select aria-label="Tag visibility" className="input input-sm" value={exclude?'hide':'only'} onChange={e=>setExclude(e.target.value==='hide')}>
+            <option value="only">Only matching</option><option value="hide">Hide matching</option>
+          </select>}
           <Button small kind="ghost" icon="tag" onClick={() => setTagEditor({})}>Manage tags</Button>
         </>}
       </div>

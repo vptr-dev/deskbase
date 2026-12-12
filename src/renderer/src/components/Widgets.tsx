@@ -70,15 +70,15 @@ export const WIDGETS: { type: WidgetType; name: string; icon: string; desc: stri
   { type: 'button', name: 'Custom button', icon: 'mouse-pointer-click', desc: 'Run an action on a page, task or value', w: 3, h: 1, group: 'Work' },
   { type: 'tasks', name: 'Tasks', icon: 'square-check-big', desc: 'Show scheduled tasks from your planners, with quick add', w: 4, h: 4, group: 'Work', config: { filter: 'today', quickAdd: true } },
   { type: 'checklist', name: 'Checklist', icon: 'list-todo', desc: 'Show to-do checkboxes from a document or section', w: 3, h: 4, group: 'Work', config: { hideChecked: true, subpages: false } },
-  { type: 'pageview', name: 'Page', icon: 'file-text', desc: 'Keep a page open on screen and work in it', w: 4, h: 5, group: 'Work', config: { hideChecked: false } },
+  { type: 'pageview', name: 'Page', icon: 'file-text', desc: 'Read or edit a linked page', w: 4, h: 5, group: 'Work', config: { hideChecked: false } },
   { type: 'note', name: 'Scratchpad', icon: 'notebook-pen', desc: 'Jot things down; saved as you type', w: 3, h: 3, group: 'Work', config: { text: '' } },
-  { type: 'quickadd', name: 'Quick add', icon: 'plus', desc: 'Capture a task without opening the app', w: 4, h: 1, group: 'Work', config: {} },
+  { type: 'quickadd', name: 'Quick add', icon: 'plus', desc: 'Choose a planner and add a task', w: 4, h: 3, group: 'Work', config: {} },
   { type: 'focus', name: 'Focus timer', icon: 'timer', desc: 'Start a focus session from the desktop', w: 3, h: 2, group: 'Work', config: {} },
   { type: 'database', name: 'Database', icon: 'database', desc: 'A table, board or gallery you can edit', w: 6, h: 5, group: 'Work', config: {} },
-  { type: 'timer', name: 'Timer', icon: 'timer', desc: 'Click to start; put a few side by side', w: 2, h: 2, group: 'Work', config: { minutes: 5 } },
+  { type: 'timer', name: 'Timer', icon: 'timer', desc: 'Start, pause or restart a countdown', w: 2, h: 2, group: 'Work', config: { minutes: 5 } },
   { type: 'stopwatch', name: 'Stopwatch', icon: 'stopwatch', desc: 'Start, pause, laps', w: 3, h: 3, group: 'Work', config: {} },
-  { type: 'game-launcher', name: 'Game launcher', icon: 'gamepad-2', desc: 'Find installed games, star favourites and launch your library', w: 5, h: 4, group: 'More', config: { launcherView: 'grid' } },
-  { type: 'app-launcher', name: 'App launcher', icon: 'app-window', desc: 'Open Windows apps and custom shortcuts from one panel', w: 5, h: 4, group: 'More', config: { launcherView: 'list' } },
+  { type: 'game-launcher', name: 'Game launcher', icon: 'gamepad-2', desc: 'Launch favourites and installed games', w: 5, h: 4, group: 'More', config: { launcherView: 'grid' } },
+  { type: 'app-launcher', name: 'App launcher', icon: 'app-window', desc: 'Windows apps and shortcuts', w: 5, h: 4, group: 'More', config: { launcherView: 'list' } },
   { type: 'desktop-mode', name: 'Desktop mode switch', icon: 'toggle-left', desc: 'Switch the desktop between View and Edit', w: 3, h: 1, group: 'More', config: { pinnedEverywhere: true } },
   { type: 'brightness', name: 'Brightness', icon: 'sun', desc: 'Adjust one or several monitors', w: 4, h: 2, group: 'More', config: { look: 'slider', shape: 'rounded', mode: 'separate' } },
   { type: 'volume', name: 'Volume', icon: 'volume-2', desc: 'Adjust and mute default speakers or microphone', w: 4, h: 2, group: 'More' },
@@ -89,7 +89,7 @@ export const WIDGETS: { type: WidgetType; name: string; icon: string; desc: stri
   { type: 'launcher', name: 'Launcher', icon: 'rocket', desc: 'Open websites, apps, files and folders with one click', w: 4, h: 2, group: 'Work', config: { items: [], look: 'grid' } },
   { type: 'search', name: 'Web search', icon: 'search', desc: 'Search the web from the desktop', w: 4, h: 1, group: 'Work', config: { engine: 'google' } },
   { type: 'agenda', name: 'Agenda', icon: 'calendar-days', desc: 'The next days with tasks and times', w: 3, h: 4, group: 'Plan', config: { days: 5 } },
-  { type: 'week', name: 'Week', icon: 'columns-3', desc: 'Seven days: what is due and what got done', w: 6, h: 2, group: 'Plan', config: {} },
+  { type: 'week', name: 'Week', icon: 'columns-3', desc: 'This week’s tasks and progress', w: 6, h: 2, group: 'Plan', config: {} },
   { type: 'calendar', name: 'Calendar', icon: 'calendar', desc: 'Browse dates, tasks and events across calendars', w: 5, h: 3, group: 'Plan', config: { list: true } },
   { type: 'goals', name: 'Goals', icon: 'target', desc: 'Active goals and how far along they are', w: 3, h: 3, group: 'Plan', config: {} },
   { type: 'habits', name: 'Habits', icon: 'repeat', desc: "Today's habits to check off", w: 3, h: 3, group: 'Plan', config: {} },
@@ -119,12 +119,12 @@ export const WIDGETS: { type: WidgetType; name: string; icon: string; desc: stri
   { type: 'worldclock', name: 'World clock', icon: 'globe', desc: 'The time in several cities', w: 3, h: 3, group: 'More', config: { style: 'list' } },
   { type: 'moon', name: 'Moon', icon: 'moonStar', desc: "Tonight's moon phase and the next full moon", w: 3, h: 2, group: 'More', config: {} },
   { type: 'quote', name: 'Quotes', icon: 'quote', desc: 'Rotate through built-in quotes or your own collection', w: 4, h: 2, group: 'More', config: { every: 'day', look: 'plain' } },
-  { type: 'word-definition', name: 'Words & definitions', icon: 'book-open', desc: 'Learn a new word with an offline definition or use your own word list', w: 4, h: 2, group: 'More', config: { wordEvery: 'day' } },
-  { type: 'screen-time', name: 'Screen time', icon: 'clock', desc: 'Time spent in active Windows apps today or over the last seven days', w: 4, h: 3, group: 'More', config: { screenPeriod: 'day', screenAuto: false } },
+  { type: 'word-definition', name: 'Words & definitions', icon: 'book-open', desc: 'Daily definitions or a custom word list', w: 4, h: 2, group: 'More', config: { wordEvery: 'day' } },
+  { type: 'screen-time', name: 'Screen time', icon: 'clock', desc: 'App usage today or this week', w: 4, h: 3, group: 'More', config: { screenPeriod: 'day', screenAuto: false } },
   { type: 'weather', name: 'Weather', icon: 'cloudSun', desc: 'Now and the next days where you are', w: 5, h: 3, group: 'More', config: { days: 4 } },
   { type: 'daylight', name: 'Daylight', icon: 'sunrise', desc: "The sun's path today, with sunrise and sunset", w: 3, h: 2, group: 'More', config: {} },
   { type: 'recent', name: 'Recent pages', icon: 'history', desc: 'Favorites and the pages you opened last', w: 3, h: 3, group: 'Work', config: { count: 8, favorites: true } },
-  { type: 'text', name: 'Text', icon: 'type', desc: 'Display a label, reminder or paragraph with your own typography', w: 4, h: 2, group: 'More', config: { text: '', size: 24, weight: 450, glass: false } },
+  { type: 'text', name: 'Text', icon: 'type', desc: 'A custom label or paragraph', w: 4, h: 2, group: 'More', config: { text: '', size: 24, weight: 450, glass: false } },
   { type: 'panel-toggle', name: 'Panel group', icon: 'layers', desc: 'Show or hide a group of desktop panels with one control', w: 3, h: 2, group: 'More' },
   { type: 'image', name: 'Photos', icon: 'image', desc: 'One picture or a shuffled slideshow from your photo folders', w: 3, h: 3, group: 'More', config: { src: null, fit: 'cover' } },
   ...Object.entries(WORKFLOW_BLOCKS).map(([type, block]) => ({
@@ -508,18 +508,29 @@ function FocusWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
 
 function QuickAddWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const pages = useData((d) => d.pages)
-  const id = cfg.pageId && pages[cfg.pageId] && !pages[cfg.pageId].deletedAt ? cfg.pageId : Object.values(pages).find((p) => !p.deletedAt && p.type === 'tasks')?.id
-  return <QuickAdd schedulePicker={cfg.quickSchedule !== false} submitButton={cfg.quickSubmit !== false}
-    pageId={id ?? ''} resolvePage={() => ensureTaskPlanner(id)}
-    placeholder={cfg.quickPlaceholder || (id ? 'Add to ' + (pages[id].title || 'list') : 'Add a task')} />
-
+  const planners = Object.values(pages).filter(p => !p.deletedAt && !p.template && !p.rowOf && ['tasks','board','project'].includes(p.type))
+  const [choice, choose] = useState('')
+  const id = planners.find(p=>p.id===choice)?.id ?? planners.find(p=>p.id===cfg.pageId)?.id ?? planners[0]?.id
+  if (!id) return <Missing text="Create a task planner to use Quick Add."/>
+  return <div className="quick-capture w-scroll">
+    <label><span className="field-label">Add to</span>
+      <select className="input" aria-label="Destination planner" value={id} onChange={e=>choose(e.target.value)}>
+        {planners.map(page=><option key={page.id} value={page.id}>{page.title || 'Untitled planner'}</option>)}
+      </select>
+    </label>
+    <QuickAdd schedulePicker={cfg.quickSchedule !== false} submitButton={cfg.quickSubmit !== false}
+      pageId={id} placeholder={cfg.quickPlaceholder || 'Add a task'} />
+  </div>
 }
 
 function GoalsWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const goals = useData((d) => d.goals)
   const tasks = useData((d) => d.tasks)
   const pages = useData((d) => d.pages)
-  const list = Object.values(goals).filter(g => (!cfg.pageId || g.pageId === cfg.pageId) && (cfg.goalCompleted || !g.done) && pages[g.pageId] && !pages[g.pageId].deletedAt)
+  const list = Object.values(goals).filter(g => (!cfg.pageId || g.pageId === cfg.pageId) && (cfg.goalCompleted || !g.done) && pages[g.pageId] && !pages[g.pageId].deletedAt && !pages[g.pageId].template &&
+    (cfg.goalKind==='measured' ? g.progressMode==='quantity' : cfg.goalKind==='steps' ? g.progressMode!=='quantity' : true))
+  if (cfg.goalSort==='deadline') list.sort((a,b)=>(a.deadline||'9999').localeCompare(b.deadline||'9999'))
+  if (cfg.goalSort==='progress') list.sort((a,b)=>goalProgress(a,tasks)-goalProgress(b,tasks))
   if (!list.length) return <Missing text="No active goals." />
   return (
     <div className="w-scroll">
@@ -527,7 +538,10 @@ function GoalsWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
         const progress = goalProgress(g, tasks)
         return (
         <button key={g.id} className="today-goal" onClick={() => openPage(g.pageId)}>
-          {cfg.goalIcons !== false && <Glyph value={g.icon} fallback="target" size={15} color={g.color} />}<span className="grow ellipsis">{g.title}</span>
+          {cfg.goalIcons !== false && <Glyph value={g.icon} fallback="target" size={15} color={g.color} />}<span className="grow min0 text-left"><span className="ellipsis d-block">{g.title}</span>
+            {cfg.goalDates!==false && g.deadline && !g.done && <small className={g.deadline<today()?'danger':'muted'}>{friendlyDay(g.deadline)}</small>}
+            {cfg.goalNext && g.progressMode==='milestones' && <small className="d-block ellipsis muted">{g.milestones.find(m=>!m.done)?.title}</small>}
+          </span>
           {cfg.goalQuantity !== false && g.progressMode === 'quantity' && g.quantity && <span className="goal-quantity-summary muted small">{goalQuantitySummary(g.quantity)}</span>}
           {cfg.goalDisplay === 'ring' ? <Ring value={progress} color={g.color} size={26} stroke={3} />
             : cfg.goalDisplay === 'percent' ? <span className="tabular small">{Math.round(progress * 100)}%</span>

@@ -34,6 +34,8 @@ async function test() {
       "export * from './src/shared/panel-families'",
       "export { panelMinimum } from './src/shared/panelBounds'",
       "export { panelDock, joinedPanelEdges } from './src/shared/panel-joins'",
+      "export { desktopAvailability } from './src/renderer/src/lib/panelAvailability'",
+      "export { workspaceQuiet, allReminders } from './src/renderer/src/lib/reminders'",
       "export { FeedResults } from './src/renderer/src/components/PanelResults'",
       "export { WidgetConfigFields } from './src/renderer/src/components/WidgetConfig'",
       "export { migrate } from './src/main/migrations'",
@@ -260,7 +262,7 @@ async function test() {
   console.log('System controls and named mood-board mirrors passed.')
 }
 
-function testWorkspaces({ migrate, normalize, addSpace, switchAppWorkspace, switchSpace, currentAppWorkspace, deleteWorkspace, desktopSpaces, getData, useApp, act, undo, redo }) {
+function testWorkspaces({ desktopAvailability, workspaceQuiet, allReminders, migrate, normalize, addSpace, switchAppWorkspace, switchSpace, currentAppWorkspace, deleteWorkspace, desktopSpaces, getData, useApp, act, undo, redo }) {
   global.cancelAnimationFrame = () => {}
   const link = { page: 'page', id: 'clock-source', block: true }
   const panel = { type: 'clock', x: 20, y: 40, w: 200, h: 100, group: 'joined', space: 'main' }
@@ -274,10 +276,45 @@ function testWorkspaces({ migrate, normalize, addSpace, switchAppWorkspace, swit
       { ...panel, id: 'pinned', config: { pinnedEverywhere: true } }
     ] } }
   const { data: migrated } = migrate(prior)
-  assert.equal(migrated.schema, 67)
+  assert.equal(migrated.schema, 69)
   assert.equal(migrated.desktop.workspaces[0].lastDesktop, 'second')
   const original = normalize(migrated)
   assert.equal(original.settings.look.squareUI, false)
+  const savedFinish = { desktopDetails:{clockDigits:'mono',dialFace:'outlined'}, texture:'dots', textureSize:12, textureStrength:7, accentEdge:'right', accentWidth:5, lighting:'spot', lightStrength:28 }
+  const pointer = { pointerAway:'dim', awayDelay:3, awayOpacity:40, middleAction:'page', middlePage:'page' }
+  const customized = normalize({...original,desktop:{...original.desktop,widgets:[
+    {...panel,id:'custom',style:savedFinish,config:pointer},
+    {...panel,id:'invalid',style:{desktopDetails:{clockDigits:'invalid',unlisted:'yes'},texture:'invalid',accentWidth:900},config:{awayOpacity:-10,middleAction:'invalid'}}
+  ]}}).desktop.widgets
+  assert.deepEqual(customized[0].style,savedFinish)
+  for(const [key,value] of Object.entries(pointer)) assert.equal(customized[0].config[key],value)
+  assert.equal(customized[1].style.desktopDetails,undefined)
+  assert.equal(customized[1].style.texture,undefined)
+  assert.equal(customized[1].style.accentWidth,6)
+  assert.equal(customized[1].config.awayOpacity,15)
+  assert.equal(customized[1].config.middleAction,undefined)
+  const eligible=desktopAvailability(original)
+  assert.equal(eligible('quickadd'),false)
+  assert.equal(eligible('agenda'),false)
+  assert.equal(eligible('clock'),true)
+  assert.equal(eligible('custom-tracker'),false)
+  const withPlanner=desktopAvailability({...original,pages:{...original.pages,list:{id:'list',type:'tasks',blocks:[]}}})
+  assert.equal(withPlanner('quickadd'),true)
+  assert.equal(withPlanner('agenda'),true)
+  const calendar=desktopAvailability({...original,connections:[{kind:'calendar'}]})
+  assert.equal(calendar('agenda'),true)
+  assert.equal(calendar('quickadd'),false)
+  const muted=normalize({...original,settings:{...original.settings,alerts:{from:'22:00',until:'07:00',focus:false}},
+    desktop:{...original.desktop,passThrough:true,style:{titleSize:20,sheen:42}}})
+  assert.equal(muted.settings.alerts.focus,false)
+  assert.equal(muted.desktop.passThrough,true)
+  assert.equal(muted.desktop.style.titleSize,20)
+  assert.equal(muted.desktop.style.sheen,42)
+  assert.equal(workspaceQuiet(muted,new Date(2026,11,12,23)),true)
+  assert.equal(workspaceQuiet(muted,new Date(2026,11,13,6)),true)
+  assert.equal(workspaceQuiet(muted,new Date(2026,11,13,7)),false)
+  muted.pages.page.blocks=[{id:'probe',type:'panel',text:'Weekly plan',panelConfig:{checkInTime:'08:30'}}]
+  assert.ok(allReminders(muted).some(r=>r.text==='Weekly plan' && new Date(r.at).getHours()===8))
   assert.equal(original.settings.look.panelMotion, 'slide')
   const quiet = normalize({ ...original, settings:{ ...original.settings, look:{ panelMotion:'fade', drawerMotion:false, controlMotion:false } } })
   assert.equal(quiet.settings.look.panelMotion, 'fade')

@@ -109,12 +109,12 @@ const PANEL_BLOCKS: SlashItem[] = [
   { type: 'tool', tool: 'database', label: 'Database', icon: 'database', hint: 'Create a database with custom fields', category: 'Data and sources', tagKey: 'page-type:database' },
   ...pageCatalog.flatMap<SlashItem>(item => {
     if (item.creative) return [{ type: item.name === 'Mood board' ? 'mood-board' : 'studio', creative: item.name,
-      label: item.name, icon: item.icon, hint: item.desc, category: item.group, keywords: item.keywords, tagKey: item.tagKey }]
+      label: item.name, icon: item.icon, hint: item.desc, category: item.group==='Creative'?'Creativity':item.group, keywords: item.keywords, tagKey: item.tagKey }]
     if (item.type === 'doc') return []
     return [{ type: 'tool', tool: item.type, label: item.type === 'calendar' ? 'Calendar planner' : item.name,
       icon: item.icon, hint: item.desc, category: item.group, keywords: item.keywords, tagKey: item.tagKey }]
   }),
-  { type: 'panel', panel: 'custom-tracker', label: 'Custom tracker', icon: 'activity', hint: 'Build a workflow from your own fields', category: 'Workflows', keywords: 'workflow', tagKey: 'panel-type:custom-tracker' },
+  { type: 'panel', panel: 'custom-tracker', label: 'Custom tracker', icon: 'activity', hint: 'Build a workflow from your own fields', category: 'Workflow presets', keywords: 'workflow', tagKey: 'panel-type:custom-tracker' },
   { type: 'database', label: 'Existing database', icon: 'database', hint: 'Show a database you already use', category: 'Data and sources' },
   { type: 'widget', label: 'Linked panel', icon: 'layout', hint: 'Show a named panel from another page', category: 'Data and sources', keywords: 'source embed widget' },
   { type: 'tool', label: 'Existing tool', icon: 'pageLink', hint: 'Use a live copy of a planner, list or other tool', category: 'Data and sources', keywords: 'embed link source' },
@@ -122,7 +122,7 @@ const PANEL_BLOCKS: SlashItem[] = [
     type: 'tool', tool: 'database', databaseStarter: preset.id, label: preset.name, icon: preset.icon,
     hint: preset.description, category: 'Database presets', tagKey: 'page-preset:database-' + preset.id
   })),
-  { type: 'panel', label: 'Workflow templates', icon: 'workflow', hint: 'Ready-made forms with editable fields', category: 'Workflows',
+  { type: 'panel', label: 'Workflow templates', icon: 'workflow', hint: 'Ready-made forms with editable fields', category: 'Workflow presets',
     choices: Object.entries(WORKFLOW_BLOCKS).filter(([type]) => type !== 'custom-tracker').map(([type, block]) => ({
       type: 'panel', panel: type as WorkflowType, label: block.name, icon: block.icon,
       hint: block.description, category: block.group, keywords: block.description.toLowerCase(), tagKey: 'panel-type:' + type
@@ -166,6 +166,7 @@ function BlockLibrary({ catalog, panelsOnly, close, choose, templates }: {
     const key = [item.type, item.initial && item.label, item.tool, item.panel, item.creative, item.cols, item.databaseStarter, item.sectionStart].filter(Boolean).join(':')
     const id = item.choices ? `family:${key}` : key
     return {
+      tags: item.databaseStarter || (item.panel && isWorkflowType(item.panel)) || item.label==='Workflow templates' ? ['Workflow'] : undefined,
       id, label: item.label, icon: item.icon, group, description: item.hint || undefined, tagKey: panelsOnly ? item.tagKey : undefined,
       matchesQuery: query => blockMatches(item, query),
       choose: query => {

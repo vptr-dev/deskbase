@@ -288,6 +288,12 @@ function useAppearance(): void {
   }, [])
   useEffect(() => { api.setTheme(s.theme) }, [s.theme])
   useEffect(() => { api.setShell({ closeToTray: s.closeToTray, quickAddHotkey: s.quickAddHotkey, quickAddKey:s.quickAddKey }).catch(() => {}) }, [s.closeToTray, s.quickAddHotkey,s.quickAddKey])
+  useEffect(() => api.onWindowContext((x,y) => {
+    const target = document.elementFromPoint(x,y)
+    if (target?.closest('#workspace-sidebar')) target.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles:true, cancelable:true, button:2, clientX:x, clientY:y
+    }))
+  }), [])
   useEffect(() => api.onQuickAdd(() => setOverlay('quickAdd')), [])
   const windowMaterial = s.look.surface === 'solid' ? 'mica' : s.look.surface === 'clear' || s.backdrop === 'mica' ? 'acrylic' : s.material
   useEffect(() => {
@@ -498,6 +504,7 @@ function useTicker(): void {
       }
       if (!d.settings.notifications || workspaceQuiet(d)) return
       if (refresh) fireReminders(d)
+      if (d.settings.alerts?.tasks === false) return
       const now = Date.now()
       const due = Object.values(d.tasks).filter(t => {
         if (t.done) return false

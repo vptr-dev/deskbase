@@ -54,6 +54,7 @@ export interface Bridge {
   loginItem(on?: boolean): Promise<boolean>
   setShell(p: { closeToTray?: boolean; quickAddHotkey?: boolean; quickAddKey?:string }): Promise<{ closeToTray: boolean; hotkey: boolean }>
   quickAddDone(added: boolean): Promise<void>
+  onWindowContext(cb:(x:number,y:number)=>void): () => void
   onQuickAdd(cb: () => void): () => void
   openExternal(url: string): Promise<void>
   displays(): Promise<DisplayInfo[]>
@@ -111,6 +112,7 @@ export interface Bridge {
     dragEnd(id: string): Promise<(Rect & { id: string })[]>
     bounds(id: string): Promise<Rect | null>
     menu(id: string, items: DeskMenuItem[]): Promise<string | null>
+    menuSize(key:string,height:number): Promise<void>
     focus(id: string): Promise<void>
     backdrop(stamp?: string): Promise<Backdrop | { same: true } | null>
     onClosed(cb: (id: string) => void): () => void
@@ -345,6 +347,7 @@ const browserBridge: Bridge = {
   loginItem: async () => false,
   setShell: async () => ({ closeToTray: false, hotkey: false }),
   quickAddDone: async () => {},
+  onWindowContext: () => () => {},
   onQuickAdd: () => () => {},
   openExternal: async (url) => { window.open(url, '_blank') },
   displays: async () => {
@@ -393,6 +396,7 @@ const browserBridge: Bridge = {
     dragEnd: async () => [],
     bounds: async () => null,
     menu: async () => null,
+    menuSize: async () => {},
     focus: async () => {},
     backdrop: async () => null,
     onClosed: () => () => {},

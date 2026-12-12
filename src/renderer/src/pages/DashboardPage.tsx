@@ -4,7 +4,10 @@ import { BulkPanelAppearance, PanelBulkTools } from '../components/PanelBulkTool
 import { copiedPanelConfig, copyPanels, usePanelClipboard, type PanelCopy } from '../lib/panelClipboard'
 import { requiresWindowsPanel } from '../../../shared/page-panel-sources'
 import { panelLayout } from '../../../shared/panel-layout'
-import { groupPanelChoices, panelFamily } from '../../../shared/panel-families'
+import { categoryRank } from '../lib/panelAvailability'
+import { isWorkflowType, workflowFields } from '../lib/workflowBlocks'
+import { CatalogTagLabels, usePanelTags } from '../components/CatalogTagEditor'
+import { panelFamily } from '../../../shared/panel-families'
 import { confirmAction } from '../lib/confirmation'
 import { insertPanelCategory } from '../components/NamedSources'
 import { WidgetActionHost } from '../components/WidgetActionHost'
@@ -12,7 +15,8 @@ import { PanelBody } from '../components/PanelBody'
 import { useEffect, useRef, useState } from 'react'
 import { act, toast, updatePage, useData } from '../store'
 import type { Widget, WidgetStyle, WidgetType } from '../types'
-import { type AnyWidget, WIDGETS, WidgetBody, widgetDef, widgetTitle } from '../components/Widgets'
+import { groupsOf } from '../components/PanelKit'
+import { type AnyWidget, flatBlocks, WIDGETS, WidgetBody, widgetDef, widgetTitle } from '../components/Widgets'
 import { Field, PanelAppearanceFields, PanelSettingsTabs, TitleField, WidgetConfigFields } from '../components/WidgetConfig'
 import { Button, Modal, Segmented, useDoc } from '../components/ui'
 import { Icon } from '../components/Icon'
@@ -82,50 +86,37 @@ function closeDashboardGaps(pageId: string): void {
 function WidgetGallery({ onPick, selectedType }: { onPick: (type: WidgetType) => void; selectedType?: WidgetType }): JSX.Element {
   const [query, setQuery] = useState('')
   const [scope, setScope] = useState('All')
-  const [family, setFamily] = useState('')
+  const { tagsFor, matches, tagProps, controls } = usePanelTags(WIDGETS)
   const term = query.trim().toLowerCase()
-  const catalog = WIDGETS
-  const categories = [...new Set(catalog.map(insertPanelCategory))].sort()
-  const available = catalog.filter(widget => (scope === 'All' || scope === insertPanelCategory(widget)) &&
-    (widget.type + ' ' + widget.name + ' ' + widget.desc + ' ' + (panelFamily(widget.type,false)?.name ?? '')).toLowerCase().includes(term))
-  // A search should take you straight to a matching panel, even when it belongs to a family.
-  const grouped = term ? available.map(item => ({key:item.type, name:item.name, desc:item.desc, items:[item]}))
-    : groupPanelChoices(available,false)
-  const selected=grouped.find(group=>group.key===family)
-  const groups = [...new Set(grouped.map(group=>insertPanelCategory(group.items[0])))]
-  return (
-    <div className="widget-gallery-groups">
-      <div className="row gap-sm widget-gallery-search">
-        <input className="input input-sm grow" type="search" aria-label="Find a panel" placeholder="Find a panel" value={query} onChange={event => {setQuery(event.target.value);setFamily('')}} />
-      </div>
-      <label className="widget-category-filter">Category<select className="input input-sm" value={scope}
-        onChange={event => { setScope(event.target.value); setFamily('') }}>
-        <option value="All">All categories</option>
-        {categories.map(name => <option key={name}>{name}</option>)}
-      </select></label>
-      {!groups.length && <p>No matching panels.</p>}
-      {selected ? <div className="panel-family-level">
-        <header className="panel-family-header"><Button small kind="ghost" icon="left" title="Back to all panels" onClick={()=>setFamily('')}/><h3>{selected.name}</h3></header>
-        <div className="widget-gallery">{selected.items.map(item=><button key={item.type} className="widget-pick glass" aria-pressed={selectedType===item.type} onClick={()=>onPick(item.type)}>
-          <span className="widget-pick-icon"><Icon name={item.icon} size={18}/></span>
-          <span className="strong">{item.name}</span><span className="muted small">{item.desc}{requiresWindowsPanel(item.type) ? ' · Windows' : ''}</span>
-        </button>)}</div>
-      </div> : groups.map((g) => (
-        <div key={g}>
-          <div className="section-label">{g}</div>
-          <div className="widget-gallery">
-            {grouped.filter(group=>insertPanelCategory(group.items[0])===g).map(group=>(
-              <button key={group.key} className="widget-pick glass" aria-pressed={group.items.some(item=>item.type===selectedType)} onClick={()=>group.items.length===1?onPick(group.items[0].type):setFamily(group.key)}>
-                <span className="widget-pick-icon"><Icon name={group.items[0].icon} size={18} /></span>
-                <span className="strong">{group.items.length===1?group.items[0].name:group.name}</span>
-                <span className="muted small">{group.items.length===1?group.items[0].desc:group.desc}{group.items.every(item=>requiresWindowsPanel(item.type)) ? ' · Windows' : ''}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      ))}
+  const categories=[...new Set(WIDGETS.map(insertPanelCategory))].sort((a,b)=>categoryRank(a)-categoryRank(b))
+  const available=WIDGETS.filter(w=>{
+    const text=[w.type,w.name,w.desc,insertPanelCategory(w),panelFamily(w.type,false)?.name,...tagsFor(w.type)].join(' ').toLowerCase()
+    return (scope==='All'||scope===insertPanelCategory(w)) && matches(w.type) &&
+      term.split(/\s+/).every(word=>text.includes(word))
+  }).sort((a,b)=>a.name.localeCompare(b.name))
+  return <div className="widget-gallery-groups">
+    <div className="row gap-sm widget-gallery-search">
+      <input className="input grow" type="search" aria-label="Find a panel" placeholder="Find a panel" value={query} onChange={e=>setQuery(e.target.value)}/>
     </div>
-  )
+    <div className="row gap-sm wrap gallery-scope">
+      <select className="input input-sm" aria-label="Category" value={scope} onChange={e=>setScope(e.target.value)}>
+        <option value="All">All categories</option>{categories.map(name=><option key={name}>{name}</option>)}
+      </select>
+      {controls}
+    </div>
+    {!available.length && <p className="muted">No matching panels.</p>}
+    {categories.map(name=>{
+      const group=available.filter(w=>insertPanelCategory(w)===name)
+      return group.length>0 && <section className="picker-section" key={name}>
+        <h3 className="section-label">{name}</h3>
+        <div className="widget-gallery">{group.map(w=><button key={w.type} {...tagProps(w)} className="widget-pick glass" aria-pressed={selectedType===w.type} onClick={()=>onPick(w.type)}>
+          <span className="widget-pick-icon"><Icon name={w.icon} size={17}/></span>
+          <span className="strong">{w.name}</span><span className="muted small">{w.desc}{requiresWindowsPanel(w.type)?' · Windows':''}</span>
+          {!!tagsFor(w.type).length && <CatalogTagLabels tags={tagsFor(w.type)} />}
+        </button>)}</div>
+      </section>
+    })}
+  </div>
 }
 
 /** Sensible first settings for a new widget of a type. */
@@ -133,7 +124,15 @@ export function initialConfig(type: WidgetType, d: import('../types').AppData, e
   const def = widgetDef(type)
   const config: Record<string, any> = { ...(def.config ?? {}) }
   const live = Object.values(d.pages).filter((x) => !x.deletedAt && !x.rowOf && !x.template && x.id !== exclude)
-  if (type === 'tasks' || type === 'quickadd') config.pageId = live.find(p => p.type === 'tasks')?.id
+  if (isWorkflowType(type)) config.fields = workflowFields(type)
+  if (type === 'tasks' || type === 'quickadd') config.pageId = (live.find(p => p.type === 'tasks') ?? live.find(p=>['board','project'].includes(p.type)))?.id
+  if (type==='mood-board') {
+    const board=panelSources(d,()=> '').find(item=>item.type===type && item.source.block)
+    if (board) { config.pageId=board.source.page; config.blockId=board.source.id }
+  }
+  if (type==='page') config.pageId=live[0]?.id
+  if (type==='sections') config.pageId=live.find(p=>p.type==='doc' && groupsOf(flatBlocks(p.blocks)).length)?.id
+  if (type==='table') config.pageId=live.find(p=>p.type==='doc' && flatBlocks(p.blocks).some(b=>b.type==='table' && b.rows?.length))?.id
   if (type === 'tasks') config.filter = 'all'
   if (type === 'reading' || type === 'workout' || type === 'wishlist' || type === 'study' || type === 'list') config.pageId = live.find(p => p.type === type)?.id
   if (type === 'tracker') config.metricId = Object.values(d.metrics).find(m => live.some(p => p.id === m.pageId))?.id
@@ -314,7 +313,7 @@ function WidgetSettings({ pageId, w, onClose }: { pageId: string; w: Widget; onC
         }}/>}
       <div className="modal-foot">
         <Button kind="ghost" icon="trash" onClick={() => removeDashboardPanel(pageId, w.id, onClose)}>Remove</Button>
-        {isDesktop && !link && <Button kind="ghost" icon="monitor" onClick={() => { void addDesktopWidget(w.type, { config: { deskLink: { page: pageId, id: w.id } } }); onClose() }}>Link to desktop</Button>}
+        {isDesktop && !link && !isWorkflowType(w.type) && <Button kind="ghost" icon="monitor" onClick={() => { void addDesktopWidget(w.type, { config: { deskLink: { page: pageId, id: w.id } } }); onClose() }}>Link to desktop</Button>}
         {tab === 'style' && Object.keys(w.style ?? {}).length > 0 && <Button kind="ghost" onClick={() => patch((x) => { x.style = {} })}>Reset style</Button>}
         <div className="spacer" />
         <Button kind="primary" onClick={onClose}>Done</Button>

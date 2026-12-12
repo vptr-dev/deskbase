@@ -412,6 +412,20 @@ export type DeskMaterial = 'auto' | 'glass' | 'blur' | 'acrylic' | 'tint' | 'cle
 /** The look of every window, card and panel: clear glass, blurred glass, heavily frosted glass or solid. */
 export type Surface = 'clear' | 'glass' | 'solid'
 export interface WidgetStyle {
+  desktopDetails?: Record<string, string>
+  texture?: 'none' | 'dots' | 'grid' | 'lines'
+  textureStrength?: number
+  textureSize?: number
+  accentEdge?: 'none' | 'left' | 'top' | 'right' | 'bottom'
+  accentWidth?: number
+  lighting?: 'none' | 'top' | 'side' | 'spot'
+  lightStrength?: number
+  titleSize?: number
+  titleWeight?: number
+  titleDivider?: boolean
+  contentWeight?: number
+  lineSpacing?: number
+  sheen?: number
   cornerShape?: 'round' | 'squircle'
   material: DeskMaterial
   /** card color; '' follows the theme */
@@ -487,6 +501,7 @@ export interface DeskSpace {
   icon: string
 }
 export interface Desktop {
+  passThrough?: boolean
   hiddenDisplays?: number[]
   animatedWallpaper?: boolean
   workspaces: AppWorkspace[]
@@ -724,6 +739,7 @@ export interface GoalQuantity {
 }
 
 export interface Goal {
+  habitIds?: string[]
   id: string
   pageId: string
   title: string
@@ -811,6 +827,7 @@ export interface Settings {
   autoUpdate: boolean
   sounds: boolean
   notifications: boolean
+  alerts?: { tasks?:boolean; focus?:boolean; habits?:boolean; reminders?:boolean; panels?:boolean; from?:string; until?:string; weekdays?:boolean }
   showCompleted: boolean
   confirmDelete: boolean
   reduceMotion: boolean
