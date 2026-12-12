@@ -111,7 +111,7 @@ function ScreenMap({ widgets, displays, selected, bulkSelected, onSelect, readOn
   }
 
   const drag = (e: React.PointerEvent, w: DeskWidget, mode: PanelDragMode): void => {
-    if (readOnly || e.button !== 0) return
+    if (readOnly || e.button !== 0 || !e.isPrimary) return
     if (!canArrange) { onSelect(w.id); return }
     e.preventDefault()
     e.stopPropagation()
@@ -160,6 +160,8 @@ function ScreenMap({ widgets, displays, selected, bulkSelected, onSelect, readOn
       }, 'deskmap:' + w.id)
     }
     const up = (event: PointerEvent): void => {
+      if (event.pointerId !== e.pointerId) return
+      if (event.type === 'pointerup') move(event)
       el.removeEventListener('pointermove', move)
       el.removeEventListener('pointerup', up)
       el.removeEventListener('pointercancel', up)
@@ -1039,7 +1041,7 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
         <div className="add-panel-setup">
           {!showDraft ? <p className="muted small">Choose a panel to preview it.</p> : <>
           <div className="add-panel-preview-title"><strong>{selectedSource?.name || widgetDef(draft.type).name}</strong><span className="muted small">{draft.w} × {draft.h} px</span></div>
-          <div className="panel-picker-preview" ref={node=>{if(node)node.inert=true}}><Preview w={draft} st={desktopPanelStyle(draft,data)} patch={patch} displays={displays} max={320} /></div>
+          <div key={draft.type} className="panel-picker-preview" ref={node=>{if(node)node.inert=true}}><Preview w={draft} st={desktopPanelStyle(draft,data)} patch={patch} displays={displays} max={320} /></div>
           <PanelSettingsTabs value={tab} onChange={setTab} />
           <div className="add-panel-fields">
             {tab==='layout' && <div className="form-grid panel-form add-panel-dimensions">

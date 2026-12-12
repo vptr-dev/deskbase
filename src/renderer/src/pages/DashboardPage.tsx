@@ -206,7 +206,7 @@ function AddWidgetDialog({ pageId, onClose }: { pageId: string; onClose: () => v
           {draft ? <>
             <strong>{widgetDef(draft.type).name}</strong>
             <Segmented small value={previewSize} onChange={setPreviewSize} options={[{value:'compact',label:'Compact preview'},{value:'wide',label:'Wide preview'}]}/>
-            <div className="panel-picker-preview" data-preview-size={previewSize} ref={node=>{if(node)node.inert=true}}>
+            <div key={draft.type + previewSize} className="panel-picker-preview" data-preview-size={previewSize} ref={node=>{if(node)node.inert=true}}>
               <div className={`widget wt-${draft.type} ${widgetClass(previewStyle)}`} data-theme={previewStyle.theme === 'auto' ? undefined : previewStyle.theme} style={widgetVars(previewStyle)}>
                 {previewTitle && previewStyle.header && previewLayout.title !== 'hidden' && <div className="widget-head" data-position={previewLayout.title} data-align={previewLayout.titleAlign}><span className="widget-title ellipsis">{previewTitle}</span></div>}
                 <PanelBody config={draft.config}><WidgetBody w={draft} preview setConfig={()=>{}}/></PanelBody>

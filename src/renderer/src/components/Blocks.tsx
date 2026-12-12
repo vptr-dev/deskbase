@@ -463,25 +463,37 @@ export function ButtonBlock({ block, locked, set, addTodos }: { block: Block; lo
 export function PagePicker({ onPick, exclude, only, toolsOnly }: { onPick: (id: string) => void; exclude?: string; only?: Page['type']; toolsOnly?: boolean }): JSX.Element {
   const [q, setQ] = useState('')
   const [limit, setLimit] = useState(12)
+  const [kind, setKind] = useState('')
   const search = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const pages = useData((d) => d.pages)
   const recent = useData((d) => d.recent)
   const terms = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const kinds = new Set<Page['type']>()
   const matches = [...new Set([...recent, ...Object.keys(pages)])].flatMap(id => {
     const p = pages[id]
     if (!p || p.deletedAt || p.id === exclude || p.rowOf || (toolsOnly && (p.type === 'doc' || p.template))
       || (only && p.type !== only) || (p.inlineTool && !toolsOnly && !only)) return []
+    if (toolsOnly) {
+      kinds.add(p.type)
+      if (kind && kind !== p.type) return []
+    }
     const parent = p.parentId ? pages[p.parentId]?.title : undefined
     const type = typeInfo(p.type).name
     const text = [p.title || 'Untitled', type, parent, ...p.tags ?? []].join(' ').toLowerCase()
     return terms.every(term => text.includes(term)) ? [{ page: p, detail: [parent, type].filter(Boolean).join(' · ') }] : []
   })
   return (
-    <div className="page-picker">
-      <input ref={search} className="input input-sm" autoFocus aria-label="Find a page" placeholder="Find a page" value={q} onChange={e => { setQ(e.target.value); setLimit(12) }}
+    <div className={toolsOnly ? 'page-picker tool-results' : 'page-picker'}>
+      {toolsOnly && !only && (kinds.size > 1 || !!kind) && <select className="input" aria-label="Filter by tool type" value={kind}
+        onChange={e => { setKind(e.target.value); setLimit(12) }}>
+        <option value="">All tool types</option>
+        {[...kinds].sort((a,b) => typeInfo(a).name.localeCompare(typeInfo(b).name)).map(type => <option key={type} value={type}>{typeInfo(type).name}</option>)}
+      </select>}
+      <input ref={search} type="search" className="input input-sm" autoFocus aria-label={toolsOnly ? 'Find a tool' : 'Find a page'} placeholder={toolsOnly ? 'Search tools by name, page or tag' : 'Find a page'} value={q} onChange={e => { setQ(e.target.value); setLimit(12) }}
         onKeyDown={e => {
-          if (!matches.length) return
+          if (toolsOnly && ['ArrowDown','ArrowUp','Enter'].includes(e.key)) e.stopPropagation()
+          if (!matches.length || e.nativeEvent.isComposing) return
           if (e.key === 'Enter') { e.preventDefault(); onPick(matches[0].page.id) }
           if (e.key === 'ArrowDown') { e.preventDefault(); listRef.current?.querySelector('button')?.focus() }
         }} />
@@ -495,13 +507,14 @@ export function PagePicker({ onPick, exclude, only, toolsOnly }: { onPick: (id: 
       }}>
         {matches.slice(0, limit).map(({ page: p, detail }) => (
           <button type="button" key={p.id} className="menu-item" onClick={() => onPick(p.id)}>
-            <Glyph value={p.icon || typeInfo(p.type).icon} size={15} color={p.iconColor || undefined} />
+            <Glyph value={p.icon || typeInfo(p.type).icon} size={toolsOnly ? 18 : 15} color={p.iconColor || undefined} />
             <span className="page-picker-name"><strong>{p.title || 'Untitled'}</strong><small className="muted">{detail}</small></span>
+            {toolsOnly && <Icon name="right" size={15}/>}
           </button>
         ))}
-        {!matches.length && <div className="muted small pad">{terms.length ? 'No matching pages' : 'No pages to choose'}</div>}
+        {!matches.length && <div className="muted small pad">{toolsOnly ? (terms.length || kind ? 'No matching tools' : 'Add a planner, list or another tool first.') : terms.length ? 'No matching pages' : 'No pages to choose'}</div>}
       </div>
-      {matches.length > limit && <Button small kind="ghost" onClick={() => setLimit(limit + 40)}>Show more pages</Button>}
+      {matches.length > limit && <Button small kind="ghost" onClick={() => setLimit(limit + 40)}>{toolsOnly ? 'Show more tools' : 'Show more pages'}</Button>}
     </div>
   )
 }

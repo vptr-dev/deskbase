@@ -725,6 +725,7 @@ export function desktopPanelStyle(w: DeskWidget, data: AppData): WidgetStyle {
   const link = w.config.deskLink as WidgetSource | undefined
   const shared = link ? linkedPanel(data, link)?.style : undefined
   const style = fullStyle(shared ? { ...data.desktop.style, ...shared } : data.desktop.style, w.style, surfaceMaterial(data.settings.look, true))
+  if (data.desktop.style.squareUI) { style.radius = 0; style.cornerShape = 'round' }
   if (data.settings.efficientPanels && frosted(style.material)) style.material = 'tint'
   return style
 }
@@ -764,8 +765,9 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
     const pid = e.pointerId
     const el = e.currentTarget as HTMLElement
     const win = doc.defaultView ?? window
+    // Capture on press so a quick move off a thin resize edge still reaches us.
+    try { el.setPointerCapture(pid) } catch { return }
     const begin = (alt: boolean): void => {
-      try { el.setPointerCapture(pid) } catch { /* pointer already gone */ }
       api.desk.drag(id, 'start', sx, sy, mode, alt || !snap, grid)
       doc.documentElement.classList.add('dw-dragging')
     }
@@ -801,7 +803,11 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
         })
       }
     }
-    const finish = (ev: PointerEvent): void => { if (ev.pointerId === pid) void up() }
+    const finish = (ev: PointerEvent): void => {
+      if (ev.pointerId !== pid) return
+      if (ev.type === 'pointerup') move(ev)
+      void up()
+    }
     const interrupted = (): void => { void up() }
     endDrag.current = interrupted
     win.addEventListener('pointermove', move)

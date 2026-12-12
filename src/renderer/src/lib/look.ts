@@ -78,11 +78,15 @@ const quote = (f: string): string => (/^[\w-]+$/.test(f) ? f : `"${f.replace(/"/
 export function applyLook(root: HTMLElement, s: Settings, dark: boolean, windowsAccent: string | null = null): void {
   const l: Look = { ...DEFAULT_LOOK, ...(s.look ?? {}) }
   const set = (k: string, v: string): void => { if(root.style.getPropertyValue(k)!==v)root.style.setProperty(k,v) }
+  root.dataset.appSquare = String(!!l.squareUI)
   root.dataset.theme = dark ? 'dark' : 'light'
   root.dataset.density = s.density
   root.dataset.font = s.font
   root.dataset.backdrop = s.backdrop || 'sky'
   root.dataset.motion = s.reduceMotion ? 'off' : l.motion
+  root.dataset.controlMotion = String(l.controlMotion)
+  root.dataset.drawerMotion = String(l.drawerMotion)
+  root.dataset.panelMotion = s.efficientPanels ? 'none' : l.panelMotion
   root.dataset.transition = l.pageTransition
   root.dataset.controls = l.controlStyle ?? 'simple'
   root.classList.toggle('reduce-motion', s.reduceMotion || l.motion === 'off')

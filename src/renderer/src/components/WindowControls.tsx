@@ -6,13 +6,21 @@ import { api, isDesktop } from '../lib/api'
  * Sits at the top-right corner of the window; the top bars leave room for it (.caption-space).
  */
 export function WindowControls(): JSX.Element | null {
-  const [max, setMax] = useState(false)
+  const [{maximized: max, fullscreen}, setState] = useState({maximized:false, fullscreen:false})
   useEffect(() => {
     if (!isDesktop) return
-    api.win.isMax().then(setMax).catch(() => {})
-    return api.win.onMax(setMax)
+    let received = false
+    const off = api.win.onState(state => { received = true; setState(state) })
+    void api.win.state().then(state => { if (!received) setState(state) }).catch(() => {})
+    return () => { received = true; off() }
   }, [])
+  useEffect(() => {
+    document.documentElement.dataset.windowMode = fullscreen ? 'fullscreen' : max ? 'maximized' : 'normal'
+  }, [fullscreen, max])
   if (!isDesktop) return null
+  if (fullscreen) return <div className="wc">
+    <button className="btn btn-sm" onClick={() => api.win.control('fullscreen')}>Exit full screen</button>
+  </div>
   return (
     <div className="wc" role="group" aria-label="Window">
       <button className="wc-btn" title="Minimize" aria-label="Minimize" onClick={() => api.win.control('min')}>

@@ -32,6 +32,10 @@ const winBuild = isWin ? Number(os.release().split('.')[2] ?? 0) : 0
 const micaSupported = isWin && winBuild >= 22621
 
 let mainWindow: BrowserWindow | null = null
+const windowState = () => ({
+  maximized: !!mainWindow?.isMaximized(),
+  fullscreen: !!mainWindow?.isFullScreen()
+})
 let tray: Tray | null = null
 /** Workspaces, as last reported by the window (for the tray menu). */
 let deskSpaces: { id: string; name: string }[] = []
@@ -210,9 +214,13 @@ function createWindow(): void {
     }
   })
 
-  const sendMax = (): void => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('win:max', mainWindow.isMaximized()) }
-  mainWindow.on('maximize', sendMax)
-  mainWindow.on('unmaximize', sendMax)
+  const notifyWindowState = (): void => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('win:state', windowState())
+  }
+  mainWindow.on('maximize', notifyWindowState)
+  mainWindow.on('unmaximize', notifyWindowState)
+  mainWindow.on('enter-full-screen', notifyWindowState)
+  mainWindow.on('leave-full-screen', notifyWindowState)
 
   loadRenderer(mainWindow)
   if (testBuild) {
@@ -399,10 +407,12 @@ function registerIpc(): void {
   })
   ipcMain.handle('app:displays', () => listDisplays())
   ipcMain.handle('app:showMain', () => showWindow())
-  ipcMain.handle('win:isMax', () => !!mainWindow?.isMaximized())
+  ipcMain.handle('win:state', windowState)
   ipcMain.handle('win:control', (_e, action: string) => {
     if (!mainWindow) return
-    if (action === 'min') mainWindow.minimize()
+    if (action === 'fullscreen') mainWindow.setFullScreen(!mainWindow.isFullScreen())
+    else if (mainWindow.isFullScreen() && action !== 'close') return
+    else if (action === 'min') mainWindow.minimize()
     else if (action === 'max') { if (mainWindow.isMaximized()) mainWindow.unmaximize(); else mainWindow.maximize() }
     else if (action === 'close') mainWindow.close()
   })

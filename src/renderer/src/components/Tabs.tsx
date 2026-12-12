@@ -165,7 +165,7 @@ export function TabStrip({ captionSpace }: { captionSpace: boolean }): JSX.Eleme
       >
         <button className="icon-btn tab-new" title="New tab (Ctrl+T)" onClick={() => newTab()}><Icon name="plus" size={14} stroke={2} /></button>
       </div>
-      <div className={`spacer tab-detach no-drag ${drag ? 'dragging-tab' : ''}`} data-over={over || undefined}
+      <div className={`spacer tab-detach ${drag ? 'dragging-tab' : ''}`} data-over={over || undefined}
         onDragOver={e => { if (drag) { e.preventDefault(); setOver(true) } }}
         onDragLeave={() => setOver(false)}
         onDrop={e => {
@@ -177,7 +177,6 @@ export function TabStrip({ captionSpace }: { captionSpace: boolean }): JSX.Eleme
           endTabDrag()
           setOver(false)
         }}>{drag && (splitIds.includes(drag) ? 'Drop to separate tab' : 'Move to end')}</div>
-      <span className="window-drag-handle drag" aria-hidden title="Drag window"><Icon name="grip-vertical" size={15}/></span>
       {captionSpace && <div className="caption-space" />}
       {menu && (
         <Popover anchor={menu} onClose={() => setMenu(null)}>

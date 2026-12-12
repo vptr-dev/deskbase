@@ -520,17 +520,19 @@ export function deskDrag(id: string, phase: 'start' | 'move', sx: number, sy: nu
   if (!editing) return
   const e = wins.get(id)
   if (!e || e.win.isDestroyed()) return
-  // The OS cursor, not the event's screen coordinates: those lag behind while the window itself moves.
-  const c = screen.getCursorScreenPoint()
-  void sx; void sy
-  if (phase === 'start' || !e.drag) {
+  // Retain the original press position even when the threshold is crossed in a single move.
+  if (phase === 'start') {
+    if (!Number.isFinite(sx) || !Number.isFinite(sy)) return
     const mates = mode === 'move' && e.spec.group
       ? [...wins.values()].filter((o) => o !== e && o.spec.group === e.spec.group && !o.win.isDestroyed()).map((o) => ({ e: o, start: o.win.getBounds() }))
       : []
-    e.drag = { mode, sx: c.x, sy: c.y, start: e.win.getBounds(), mates }
+    e.drag = { mode, sx, sy, start: e.win.getBounds(), mates }
     return
   }
   const d = e.drag
+  if (!d) return
+  // Later pointer events can lag behind a moving native window.
+  const c = screen.getCursorScreenPoint()
   const dx = Math.round(c.x - d.sx)
   const dy = Math.round(c.y - d.sy)
   let r: Electron.Rectangle = d.mode === 'move'

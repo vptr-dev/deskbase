@@ -53,7 +53,7 @@ function applyPreset(p: ThemePreset): void {
     s.backdrop = p.backdrop
     s.glassStrength = p.glassStrength
     s.font = p.font
-    s.look = { ...DEFAULT_LOOK, surface: p.id === 'clear' ? 'clear' : 'glass', panelSurface: s.look.panelSurface, backdropImage: s.look.backdropImage, customCss: s.look.customCss, fontFamily: '', headingFamily: '', ...p.look, preset: p.id }
+    s.look = { ...DEFAULT_LOOK, surface: p.id === 'clear' ? 'clear' : 'glass', squareUI: s.look.squareUI, panelSurface: s.look.panelSurface, backdropImage: s.look.backdropImage, customCss: s.look.customCss, fontFamily: '', headingFamily: '', ...p.look, preset: p.id }
   })
 }
 
@@ -151,7 +151,10 @@ function DesktopPlace(): JSX.Element {
       />
       <PreferenceGroup label="Panel finish"><StyleFields desktop part="background" hideMaterial style={st} set={set} /></PreferenceGroup>
     </Section>
-    <Section id="d-edges" title="Edges" icon="shapes"><StyleFields desktop part="edges" style={st} set={set} /></Section>
+    <Section id="d-edges" title="Edges" icon="shapes">
+      <Row label="Square UI" sub="Give every desktop panel and its controls sharp corners."><Toggle checked={!!st.squareUI} onChange={squareUI => set({ squareUI })} /></Row>
+      <StyleFields desktop part="edges" style={st} set={set} />
+    </Section>
     <Section id="d-text" title="Text and titles" icon="type"><StyleFields desktop part="text" style={st} set={set} /></Section>
     <Section id="d-spacing" title="Spacing" icon="move">
       <StyleFields desktop part="spacing" style={st} set={set} />
@@ -425,7 +428,8 @@ export function AppearancePage(): JSX.Element {
 
 
           <Section id="shape" title="Shape" icon="shapes">
-            <Row label="Corner roundness"><Slider value={l.radius} min={0} max={32} unit="px" onChange={(v) => setLook({ radius: v }, 'radius')} /></Row>
+            <Row label="Square UI" sub="Use sharp corners and stepped edges across the app."><Toggle checked={!!l.squareUI} onChange={squareUI => setLook({ squareUI })} /></Row>
+            {!l.squareUI && <Row label="Corner roundness"><Slider value={l.radius} min={0} max={32} unit="px" onChange={(v) => setLook({ radius: v }, 'radius')} /></Row>}
             <Row label="Density"><Segmented small value={s.density} onChange={(v) => set((x) => { x.density = v })} options={[{ value: 'comfortable', label: 'Comfortable' }, { value: 'compact', label: 'Compact' }]} /></Row>
             <Row label="Icon weight"><Slider value={l.iconStroke} min={1} max={2.75} step={0.25} onChange={(v) => setLook({ iconStroke: v }, 'stroke')} /></Row>
           </Section>
@@ -480,6 +484,9 @@ export function AppearancePage(): JSX.Element {
           <Section id="motion" title="Motion" icon="activity">
             <Row label="Animations"><Segmented small value={l.motion} onChange={(v) => setLook({ motion: v })} options={[{ value: 'off', label: 'Off' }, { value: 'subtle', label: 'Subtle' }, { value: 'normal', label: 'Smooth' }, { value: 'lively', label: 'Lively' }]} /></Row>
             <Row label="Page change"><Segmented small value={l.pageTransition} onChange={(v) => setLook({ pageTransition: v })} options={[{ value: 'rise', label: 'Rise' }, { value: 'fade', label: 'Fade' }, { value: 'slide', label: 'Slide' }, { value: 'none', label: 'None' }]} /></Row>
+            <Row label="Panel transitions" sub={s.efficientPanels ? "Paused while efficient panels are on" : "Previews, settings and expanded sections"}><Segmented small value={l.panelMotion} onChange={panelMotion => setLook({ panelMotion })} options={[{ value: 'slide', label: 'Slide' }, { value: 'fade', label: 'Fade' }, { value: 'none', label: 'None' }]} /></Row>
+            <Row label="Control feedback" sub="Animate selections, switches and checkmarks"><Toggle checked={l.controlMotion} onChange={controlMotion => setLook({ controlMotion })} /></Row>
+            <Row label="Slide in side panels" sub="Page settings and the assistant"><Toggle checked={l.drawerMotion} onChange={drawerMotion => setLook({ drawerMotion })} /></Row>
             <Row label="Reduce motion" sub="Overrides everything above"><Toggle checked={s.reduceMotion} onChange={(v) => set((x) => { x.reduceMotion = v })} /></Row>
           </Section>
 

@@ -51,6 +51,7 @@ import { Marks, findBlock } from './Blocks'
 import { plainText } from '../lib/links'
 import { NetworkWidget, RecentWidget } from './PanelKit3'
 import { ActivityWidget, DbChartWidget, DeadlinesWidget } from './PanelKit4'
+import { PanelSearch } from './PanelResults'
 import { ListPanel, EventsWidget, FeedWidget, GitHubWidget, MailWidget, MediaWidget, TodoistWidget } from './PanelKit5'
 import { eventsByDay, useCalendarEvents } from '../lib/connections'
 import { openPageTab } from '../lib/tabs'
@@ -316,6 +317,12 @@ function TasksWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
       : f === 'all' ? !r.done
       : r.due === t || (!r.done && r.due < t))).sort((a, b) => Number(a.done) - Number(b.done) || a.due.localeCompare(b.due))
   }, [pages, cfg.databaseTasks, cfg.filter, listId, saved, t])
+  const [search, setSearch] = useState('')
+  const query = cfg.taskSearch ? search.trim().toLowerCase() : ''
+  const shown = list.filter(task => !(cfg.taskHideDone && task.done) && (!query ||
+    [task.title, task.notes, pages[task.pageId]?.title, ...task.tags].some(text => text?.toLowerCase().includes(query))))
+  const shownRows = rows.filter(r => !(cfg.taskHideDone && r.done) && (!query || r.title.toLowerCase().includes(query)))
+  const grouping = ['due','priority','tag','none'].includes(cfg.taskGroup) ? cfg.taskGroup : saved?.group ?? 'none'
   const listPage = listId || Object.values(pages).find((p) => !p.deletedAt && p.type === 'tasks')?.id
   if (missingSource) return <Missing text="Task planner unavailable." />
   return (
@@ -324,12 +331,15 @@ function TasksWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
       {cfg.quickAdd !== false && <QuickAdd schedulePicker submitButton pageId={listPage ?? ''} resolvePage={() => ensureTaskPlanner(listPage)}
         defaults={taskQuickAddDefaults(saved?.filter ?? cfg.filter ?? 'today', saved?.tag)} placeholder="Add a task" />}
       <div className="w-scroll">
-         {groupTasks(list, saved?.group ?? 'none').map(group => <div key={group.key}>{group.label && <div className="section-label">{group.label}</div>}{group.items.map((x) => <div key={x.id}><TaskRow task={x} onOpen={openTask}
+        {cfg.taskSearch && <PanelSearch name="Search tasks" value={search} change={setSearch} count={shown.length + shownRows.length}/>}
+        {!shown.length && !shownRows.length && <div className="small muted pad" role="status">{query ? 'No matching tasks.' : 'No tasks in this view.'}</div>}
+        {groupTasks(shown, grouping).map(group => <div key={group.key} className="task-group">{group.label && <div className="section-label">{group.label} · {group.items.length}</div>}{group.items.map((x) => <div className="task-group-item" key={x.id}><TaskRow task={x} onOpen={openTask}
           onRepeat={id => { setSnoozeId(null); setRepeatId(old => old === id ? null : id) }}
           onSnooze={id => { setRepeatId(null); setSnoozeId(old => old === id ? null : id) }} />
           {snoozeId === x.id && <div className="panel-repeat"><TaskSnooze task={x} /><Button small onClick={() => setSnoozeId(null)}>Done</Button></div>}
           {repeatId === x.id && <div className="panel-repeat"><TaskRepeatEditor task={x} /><button className="btn btn-sm" onClick={() => setRepeatId(null)}>Done</button></div>}</div>)}</div>)}
-        {rows.map((r) => <RowTask key={r.id} r={r} />)}
+        {!!shownRows.length && grouping !== 'none' && <div className="section-label">Database tasks · {shownRows.length}</div>}
+        {shownRows.map((r) => <RowTask key={r.id} r={r} />)}
       </div>
       {drawer}
     </div>
@@ -343,6 +353,11 @@ function HabitsWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const list = Object.values(habits).filter(h => (!cfg.pageId || h.pageId === cfg.pageId) && !h.archived &&
     pages[h.pageId] && !pages[h.pageId].deletedAt && (cfg.habitsDue !== 'all' ? habitDueToday(h, t) : true) &&
     (cfg.hideLogged !== true || !(h.log[t] > 0)))
+  if (cfg.habitSort === 'name') list.sort((a,b) => a.name.localeCompare(b.name))
+  if (cfg.habitSort === 'open') {
+    const finished = (h: typeof list[number]) => h.kind === 'good' && (h.log[t] ?? 0) >= habitDayTarget(h)
+    list.sort((a,b) => Number(finished(a)) - Number(finished(b)))
+  }
   return (
     <div className="w-scroll">
       {!list.length && <Missing text="No habits for today." />}
@@ -355,7 +370,10 @@ function HabitsWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
               {done ? <Icon name="check" size={14} stroke={3} /> : h.kind === 'bad' && v ? <Icon name="x" size={14} stroke={3} /> : v ? <span className="small">{v}</span> : null}
             </button>
             {cfg.habitIcons !== false && <Glyph value={h.icon} fallback="circle-check" size={14} color={h.color} />}
-            <span className="grow ellipsis">{h.name}</span>
+            <span className="grow min0"><span className="d-block ellipsis">{h.name}</span>
+              {cfg.habitProgress && h.kind === 'good' && <progress className="habit-progress" aria-label={h.name}
+                style={{ accentColor:h.color }} value={v} max={habitDayTarget(h)}/>}
+            </span>
             {cfg.habitTargets && h.kind === 'good' && <span className="muted small">{v}/{habitDayTarget(h)}</span>}
           </div>
         )
@@ -1041,7 +1059,9 @@ function AgendaWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const days = Math.max(1, Math.min(14, Number(cfg.days) || 5))
   const keys = Array.from({ length: days }, (_, i) => addDays(t, i))
   const events = useCalendarEvents()
-  const evBy = useMemo(() => cfg.events === false ? {} : eventsByDay(events), [events, cfg.events])
+  const [showLate, setShowLate] = useState(false)
+  const evBy = useMemo(() => cfg.events === false ? {} :
+    eventsByDay(cfg.agendaAllDay === false ? events.filter(e => !e.allDay) : events), [events, cfg.events, cfg.agendaAllDay])
   const fmtTime = (value?: string | null): string => {
     if (!value) return ''
     if (use24h) return value
@@ -1072,9 +1092,14 @@ function AgendaWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const order = (a: typeof entries[number], b: typeof entries[number]): number => a.due.localeCompare(b.due) || (a.time || '99').localeCompare(b.time || '99')
   const overdue = cfg.agendaOverdue === false ? [] : entries.filter(entry => entry.overdue && entry.due < t).sort(order)
   const row = (entry: typeof entries[number]): JSX.Element => (
-    <button key={entry.id} className="ag-row" onClick={entry.open}>{cfg.agendaTimes!==false && <span className="ag-time">{fmtTime(entry.time)}</span>}<span className="ellipsis">{entry.title}</span></button>
+    <button key={entry.id} className="ag-row" onClick={entry.open}>{cfg.agendaTimes!==false && <span className="ag-time">{fmtTime(entry.time)}</span>}<span className="ellipsis">{entry.title}
+        {entry.due < t && <small className="muted d-block">{friendlyDay(entry.due)}</small>}
+      </span></button>
   )
-  return <div className="w-agenda" data-quick-add={cfg.agendaAddPosition} data-density={cfg.agendaDensity}>
+  const lateLimit = Math.max(1, Number(cfg.agendaOverdueLimit) || 5)
+  const showEmpty = cfg.agendaEmpty !== false && cfg.agendaDateStyle !== 'none'
+  const empty = !showEmpty && !overdue.length && !keys.some(k => evBy[k]?.length || entries.some(item => item.due === k))
+  return <div className="w-agenda" data-wrap={!!cfg.agendaWrap} data-quick-add={cfg.agendaAddPosition} data-density={cfg.agendaDensity}>
     {cfg.agendaAddPosition !== 'hidden' && <div className="agenda-actions">
       <Button small kind="ghost" icon={adding ? 'x' : 'plus'} onClick={() => setAdding(open => !open)}>{adding ? 'Close' : 'Add entry'}</Button>
     </div>}
@@ -1091,21 +1116,32 @@ function AgendaWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
         {planners.length > 1 && <select className="input input-sm" aria-label="Task planner" value={chosen} onChange={e => setPlanner(e.target.value)}>{planners.map(page => <option key={page.id} value={page.id}>{page.title}</option>)}</select>}
         <Button small kind="primary" type="submit">Add entry</Button>
       </form>}
-      {overdue.length > 0 && <div className="ag-day"><div className="ag-head danger">Overdue <span className="muted">{overdue.length}</span></div>{overdue.slice(0, Number(cfg.agendaOverdueLimit) || 5).map(row)}</div>}
+      {overdue.length > 0 && <div className="ag-day"><div className="ag-head danger">Overdue <span className="muted">{overdue.length}</span></div>
+        {(showLate ? overdue : overdue.slice(0, lateLimit)).map(row)}
+        {overdue.length > lateLimit && <button type="button" className="panel-more" aria-expanded={showLate}
+          onClick={() => setShowLate(!showLate)}>{showLate ? 'Show fewer' : 'Show ' + (overdue.length - lateLimit) + ' more overdue'}</button>}
+      </div>}
+      {empty && <div className="small muted pad">{days === 1 ? 'Nothing planned today.' : `Nothing planned for the next ${days} days.`}</div>}
       {keys.map(k => {
         const list = entries.filter(entry => entry.due === k).sort(order)
         const es = evBy[k] ?? []
-        if (cfg.agendaEmpty === false && !list.length && !es.length) return null
-        return <div key={k} className="ag-day">
-          {cfg.agendaDateStyle!=='none' && <div className={`ag-head ${k === t ? 'today' : ''}`}>{cfg.agendaDateStyle==='date'
-            ? parseDay(k).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'}) : k === t ? 'Today' : friendlyDay(k)}</div>}
-          {es.map(e => <button key={e.id + e.conn} className="ag-row ag-event" onClick={() => { if (e.url) void api.openExternal(e.url) }} title={e.location ?? e.title}>
+        if (!showEmpty && !list.length && !es.length) return null
+        const timeline = es.map(e => ({
+          time: e.allDay || e.start !== k ? '' : e.time || '',
+          node: <button key={e.id + e.conn} className="ag-row ag-event" onClick={() => { if (e.url) void api.openExternal(e.url) }} title={e.location ?? e.title}>
             {cfg.agendaTimes!==false && <span className="ag-time">{e.allDay || e.start !== k ? '' : fmtTime(e.time)}</span>}
             <span className="ellipsis"><i className="ag-dot" style={{ background: e.color }} />{e.title}
               {cfg.agendaLocations && e.location && <small className="d-block muted ellipsis">{e.location}</small>}
-            </span></button>)}
-          {list.map(row)}
-          {!list.length && !es.length && <div className="ag-empty">Nothing planned</div>}
+            </span></button>
+        }))
+        for (const item of list) timeline.push({ time:item.time || '99', node:row(item) })
+        if (cfg.agendaOrder === 'time') timeline.sort((a,b) => a.time.localeCompare(b.time))
+        return <div key={k} className="ag-day">
+          {cfg.agendaDateStyle!=='none' && <div className={`ag-head ${k === t ? 'today' : ''}`}>{cfg.agendaDateStyle==='date'
+            ? parseDay(k).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'}) : k === t ? 'Today' : friendlyDay(k)}
+            {cfg.agendaCounts && <span className="muted">{timeline.length}</span>}</div>}
+          {timeline.map(item => item.node)}
+          {!list.length && !es.length && <div className="ag-empty">No plans</div>}
         </div>
       })}
     </div>

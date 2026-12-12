@@ -216,7 +216,7 @@ export function SettingsPage(): JSX.Element {
           </section>
           <section className="set-section glass" data-section="performance">
             <h3>Performance</h3>
-            <Row label="Efficient panel rendering" sub="Use a solid tint for desktop blur and skip automatic text shrinking.">
+            <Row label="Efficient panel rendering" sub="Use a solid desktop tint and skip panel transitions and automatic text shrinking.">
               <Toggle checked={!!s.efficientPanels} onChange={value=>set(settings=>{settings.efficientPanels=value})}/>
             </Row>
             <Row label="Reduce motion"><Toggle checked={s.reduceMotion} onChange={value=>set(settings=>{settings.reduceMotion=value})}/></Row>

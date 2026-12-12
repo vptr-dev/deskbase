@@ -73,12 +73,12 @@ const api = {
   },
   showMain: () => ipcRenderer.invoke('app:showMain'),
   win: {
-    control: (action: 'min' | 'max' | 'close') => ipcRenderer.invoke('win:control', action),
-    isMax: () => ipcRenderer.invoke('win:isMax'),
-    onMax: (cb: (max: boolean) => void) => {
-      const fn = (_e: unknown, max: boolean): void => cb(max)
-      ipcRenderer.on('win:max', fn)
-      return () => ipcRenderer.removeListener('win:max', fn)
+    control: (action: 'min' | 'max' | 'close' | 'fullscreen') => ipcRenderer.invoke('win:control', action),
+    state: () => ipcRenderer.invoke('win:state'),
+    onState: (cb: (state: { maximized: boolean; fullscreen: boolean }) => void) => {
+      const fn = (_e: unknown, state: Parameters<typeof cb>[0]): void => cb(state)
+      ipcRenderer.on('win:state', fn)
+      return () => ipcRenderer.removeListener('win:state', fn)
     }
   },
   sysStats: (drive?: string) => ipcRenderer.invoke('sys:stats', drive),
@@ -140,7 +140,7 @@ const api = {
   conn: {
     browserAvailability: () => ipcRenderer.invoke('conn:browserAvailability'),
     cancelAccount: (id: string) => ipcRenderer.invoke('conn:cancelAccount', id),
-    authorizeAccount: (id: string, provider: string, email?: string) => ipcRenderer.invoke('conn:authorizeAccount', id, provider, email),
+    authorizeAccount: (id: string, provider: string, email?: string, setup?: { client: string; desktopSecret?: string }) => ipcRenderer.invoke('conn:authorizeAccount', id, provider, email, setup),
     mailGrant:(id:string)=>ipcRenderer.invoke('conn:mailGrant',id),
     mailSeen:(spec:unknown,uid:string,revision:string,seen:boolean)=>ipcRenderer.invoke('conn:mailSeen',spec,uid,revision,seen),
     authorizeProvider:(id:string,kind:string,client:string,key:string)=>ipcRenderer.invoke('conn:authorizeProvider',id,kind,client,key),

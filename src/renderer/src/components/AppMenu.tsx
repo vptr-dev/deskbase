@@ -49,8 +49,12 @@ export function AppMenu(): JSX.Element {
       { label: 'Close tab', hint: binding(settings, 'closeTab'), onClick: () => closeTab() },
       { label: 'Reopen closed tab', hint: binding(settings, 'reopen'), onClick: reopenTab },
       ...(isDesktop ? [
-        { label: 'Minimize window', onClick: () => api.win.control('min') },
-        { label: 'Maximize or restore window', onClick: () => api.win.control('max') }
+        ...(document.documentElement.dataset.windowMode === 'fullscreen' ? [] : [
+          { label: 'Minimize window', onClick: () => api.win.control('min') },
+          { label: 'Maximize or restore window', onClick: () => api.win.control('max') }
+        ]),
+        { label: document.documentElement.dataset.windowMode === 'fullscreen' ? 'Exit full screen' : 'Enter full screen',
+          hint: binding(settings, 'fullscreen'), onClick: () => api.win.control('fullscreen') }
       ] : [])
     ],
     Help: [{ label: 'Keybinds', onClick: () => openView('@keybinds') }]

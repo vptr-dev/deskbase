@@ -90,9 +90,9 @@ export interface Bridge {
   /** Title, description, site name and icon of a web page, for bookmarks. */
   linkInfo(url: string): Promise<{ title?: string; desc?: string; site?: string; icon?: string }>
   win: {
-    control(action: 'min' | 'max' | 'close'): Promise<void>
-    isMax(): Promise<boolean>
-    onMax(cb: (max: boolean) => void): () => void
+    control(action: 'min' | 'max' | 'close' | 'fullscreen'): Promise<void>
+    state(): Promise<{ maximized: boolean; fullscreen: boolean }>
+    onState(cb: (state: { maximized: boolean; fullscreen: boolean }) => void): () => void
   }
   sysStats(drive?: string): Promise<SysStats>
   netStats(): Promise<NetStats>
@@ -133,9 +133,9 @@ export interface Bridge {
   }
   conn: {
     secrets(): Promise<string[]>
-    browserAvailability(): Promise<Record<'gmail' | 'outlook' | 'calendar', boolean>>
+    browserAvailability(): Promise<Record<'gmail' | 'outlook' | 'calendar' | 'secure', boolean>>
     cancelAccount(id: string): Promise<void>
-    authorizeAccount(id: string, provider: 'gmail' | 'outlook' | 'calendar', email?: string): Promise<{ user: string; secrets: string[] }>
+    authorizeAccount(id: string, provider: 'gmail' | 'outlook' | 'calendar', email?: string, setup?: { client: string; desktopSecret?: string }): Promise<{ user: string; secrets: string[] }>
     mailGrant(id:string):Promise<boolean>
     mailSeen(spec:ConnSpec,uid:string,revision:string,seen:boolean):Promise<void>
     authorizeProvider(id:string,kind:string,client:string,key:string):Promise<string[]>
@@ -173,7 +173,7 @@ const desktopTrello = async (): Promise<never> => { throw new Error('Connect to 
 
 const webConn: Bridge['conn'] = {
   secrets: async () => Object.keys(webSecrets()),
-  browserAvailability: async () => ({ gmail: false, outlook: false, calendar: false }),
+  browserAvailability: async () => ({ secure: false, gmail: false, outlook: false, calendar: false }),
   cancelAccount: async () => {},
   authorizeAccount: async () => { throw Error('Browser sign-in requires the Windows app.') },
   mailGrant:async()=>false,
@@ -366,7 +366,7 @@ const browserBridge: Bridge = {
   screenTime: { read: async () => ({ available: false, enabled: false, total: 0, apps: [], days: [] }), enable: async () => false },
   launch: async (t) => { if (/^https?:/i.test(t)) window.open(t, '_blank'); return true },
   linkInfo: async (u) => { try { const h = new URL(u).hostname; return { site: h.replace(/^www\./, ''), icon: `https://${h}/favicon.ico` } } catch { return {} } },
-  win: { control: async () => {}, isMax: async () => false, onMax: () => () => {} },
+  win: { control: async () => {}, state: async () => ({ maximized: false, fullscreen: false }), onState: () => () => {} },
   // Preview stand-ins: fixed numbers, no network.
   netStats: async () => { const t = Date.now() / 1000; return { supported: true, down: 2.4e6 + Math.sin(t) * 1.6e6, up: 1.8e5 + Math.cos(t / 2) * 1.2e5, rx: 8.2e9, tx: 1.1e9, ip: '192.168.1.24', online: true } },
   sysStats: async () => ({ cpu: 29, ram: 61, ramUsed: 9.8e9, ramTotal: 16e9, disk: 63, diskFree: 180e9, diskTotal: 480e9, uptime: 36000 }),

@@ -181,7 +181,10 @@ export const unemit = (d: AppData, src: string): void => revertRules(d, src)
 
 let confettiHandler: (() => void) | null = null
 export const onConfetti = (fn: () => void): void => { confettiHandler = fn }
-export const fireConfetti = (): void => { if (!getData().settings.reduceMotion) confettiHandler?.() }
+export const fireConfetti = (): void => {
+  const s = getData().settings
+  if (!s.reduceMotion && s.look.motion !== 'off' && !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) confettiHandler?.()
+}
 
 // ---------- navigation ----------
 /** Views that aren't pages. */

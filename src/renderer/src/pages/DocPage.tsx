@@ -33,7 +33,7 @@ import { uid } from '../lib/util'
 import { databaseStarters, newDatabase, newPage, typeInfo, type DatabaseStarter } from '../lib/defaults'
 import { openFromClick } from '../lib/tabs'
 import { blockRefs as refs, blockTextInput, focusBlock } from '../lib/links'
-import { AutoText, Button, Checkbox, OptionalColor, IconPickerButton, Menu, MenuButton, Modal, Popover, SourceSelect, useDropHighlight, type MenuItem } from '../components/ui'
+import { AutoText, Button, Checkbox, OptionalColor, IconPickerButton, Menu, MenuButton, Modal, Popover, useDropHighlight, type MenuItem } from '../components/ui'
 import { Glyph, Icon } from '../components/Icon'
 import { ToolBody } from './ToolBody'
 import { DatabaseView } from './DatabasePage'
@@ -117,7 +117,7 @@ const PANEL_BLOCKS: SlashItem[] = [
   { type: 'panel', panel: 'custom-tracker', label: 'Custom tracker', icon: 'activity', hint: 'Build a workflow from your own fields', category: 'Workflows', keywords: 'workflow', tagKey: 'panel-type:custom-tracker' },
   { type: 'database', label: 'Existing database', icon: 'database', hint: 'Show a database you already use', category: 'Data and sources' },
   { type: 'widget', label: 'Linked panel', icon: 'layout', hint: 'Show a named panel from another page', category: 'Data and sources', keywords: 'source embed widget' },
-  { type: 'tool', label: 'Existing tool', icon: 'pageLink', hint: 'Show an existing page tool', category: 'Utilities' },
+  { type: 'tool', label: 'Existing tool', icon: 'pageLink', hint: 'Use a live copy of a planner, list or other tool', category: 'Data and sources', keywords: 'embed link source' },
   ...databaseStarters.map<SlashItem>(preset => ({
     type: 'tool', tool: 'database', databaseStarter: preset.id, label: preset.name, icon: preset.icon,
     hint: preset.description, category: 'Database presets', tagKey: 'page-preset:database-' + preset.id
@@ -1396,28 +1396,33 @@ function InlineTool({ block, pageId, locked, onPick }: { block: Block; pageId: s
   const target = useData(d => block.ref ? d.pages[block.ref] : undefined)
   const [renaming, setRenaming] = useState(false)
   const [picking, setPicking] = useState(false)
-  const pages = useData(d => d.pages)
   if (!target || target.deletedAt || target.type === 'doc' || target.id === pageId) {
     return <section className="inline-tool tool-picker">
-      <strong>{block.ref ? 'Tool unavailable' : 'Choose an existing tool'}</strong>
-      {!locked && <PagePicker exclude={pageId} toolsOnly onPick={onPick} />}
+      <div className="tool-picker-title"><Icon name="pageLink" size={18}/><strong>{block.ref ? 'Tool unavailable' : 'Existing tool'}</strong></div>
+      {!locked && <>
+        <span className="muted">Choose a tool to show here. Edits sync with the original.</span>
+        <PagePicker exclude={pageId} toolsOnly onPick={onPick} />
+      </>}
     </section>
   }
   const info = typeInfo(target.type)
   const name = target.title || info.name
-  const candidates = Object.values(pages).filter(page => page.type === target.type && !page.deletedAt && !page.rowOf && !page.template && page.id !== pageId)
-  return <section className="inline-tool" aria-label={name}>
+  return <section className="inline-tool tool-linked" aria-label={name}>
     <header className="inline-tool-head">
       <Glyph value={target.icon || info.icon} size={17} color={target.iconColor} />
       <strong>{name}</strong>
+      <span className="small muted">{info.name}</span>
+      {!target.inlineTool && <button className="icon-btn" title="Open original" onClick={() => openPage(target.id)}><Icon name="external" size={15}/></button>}
+      {!locked && <Button small kind="ghost" icon="layers" expanded={picking} onClick={() => setPicking(!picking)}>{picking ? 'Cancel' : 'Switch'}</Button>}
       {!locked && <MenuButton title="Tool options" icon="ellipsis" items={[
         { label: 'Rename source', icon: 'edit', disabled: target.locked, onClick: () => setRenaming(true) },
-        { label: 'Switch source', icon: 'layers', onClick: () => setPicking(value => !value) },
         ...(!target.inlineTool ? [{ label: 'Open original', icon: 'external', onClick: () => openPage(target.id) }] : []),
         ...(isDesktop && pagePanel(target) ? [{ label: 'Show on desktop', icon: 'monitor', onClick: () => showPageOnDesktop(target.id) }] : [])
       ]} />}
     </header>
-    {picking && !locked && <SourceSelect label="Shared source" value={target.id} options={candidates.map(page => ({ value: page.id, label: page.title || info.name }))} onChange={id => { onPick(id); setPicking(false) }} />}
+    {picking && !locked && <div className="tool-picker">
+      <PagePicker exclude={pageId} toolsOnly only={target.type} onPick={id => { onPick(id); setPicking(false) }} />
+    </div>}
     {renaming && !locked && <RenameSource page={target} onClose={() => setRenaming(false)} />}
     <div className="inline-tool-body"><ToolBody key={target.id} page={target} embedded layoutReadOnly={locked}
       projectNotes={target.type === 'project' && target.blocks.some(block => block.text || block.type !== 'p' || block.tags?.length)

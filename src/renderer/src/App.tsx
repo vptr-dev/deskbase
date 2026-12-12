@@ -312,6 +312,8 @@ function useAppearance(): void {
     }).catch(() => {})
     return () => { active = false; stop() }
   }, [])
+  const squarePanels = useData(d => !!d.desktop.style.squareUI)
+  useEffect(() => { document.documentElement.dataset.desktopSquare = String(squarePanels) }, [squarePanels])
   useEffect(() => { applyLook(document.documentElement, s, dark, windowsAccent) }, [dark, s, windowsAccent])
   useEffect(() => { applyCustomCss(document, s.look.customCss) }, [s.look.customCss])
   useEffect(() => {
@@ -368,6 +370,7 @@ function runAppShortcut(command: AppCommand): void {
     case 'search': setOverlay(useApp.getState().overlay === 'search' ? null : 'search'); break
     case 'newPage': setOverlay(null); createSidebarPage(null); break
     case 'save': flushSave(); break
+    case 'fullscreen': if (isDesktop) void api.win.control('fullscreen'); break
     case 'sidebar': setSettings(s => { s.sidebarCollapsed = !s.sidebarCollapsed }); break
     case 'settings': openSettings(); break
     case 'assistant': toggleAssistant(); break

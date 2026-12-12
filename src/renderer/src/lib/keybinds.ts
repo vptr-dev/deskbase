@@ -4,6 +4,7 @@ export const appCommands = {
   search: ['Search and commands', 'Ctrl K', 'Workspace'],
   newPage: ['New page', 'Ctrl N', 'Workspace'],
   save: ['Save workspace', 'Ctrl S', 'Workspace'],
+  fullscreen: ['Toggle full screen', 'F11', 'Workspace'],
   sidebar: ['Toggle sidebar', 'Ctrl \\', 'Workspace'],
   settings: ['Settings', 'Ctrl ,', 'Workspace'],
   assistant: ['Assistant', 'Ctrl J', 'Workspace'],

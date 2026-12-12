@@ -520,7 +520,7 @@ export function Sidebar({ pageSettings }: { pageSettings?: React.ReactNode }): J
         </>}
 
         <RootDrop />
-        <div className="sidebar-fill no-drag" />
+        <div className="sidebar-fill" />
       </div>
 
       <div className="sidebar-bottom">

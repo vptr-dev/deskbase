@@ -11,7 +11,7 @@ import { emojiToIcon, isEmoji } from '../shared/emoji-icons'
 import { migratePagePanels } from '../shared/page-panel-sources'
 import type { AppData } from '../renderer/src/types'
 
-export const CURRENT_SCHEMA = 65
+export const CURRENT_SCHEMA = 67
 
 type Raw = Record<string, any>
 
@@ -411,6 +411,11 @@ migrations[63] = d => d
 
 // Titled sections are a new block type. Existing blocks keep their structure.
 migrations[64] = d => d
+
+// Square interface preferences default to off for both surfaces.
+migrations[65] = d => d
+// Motion preferences use defaults when absent. Panel options are read on demand.
+migrations[66] = d => d
 
 export function migrate(input: Raw): { data: Raw; from: number; changed: boolean } {
   let data: Raw = input && typeof input === 'object' ? input : {}

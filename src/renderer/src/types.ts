@@ -418,6 +418,7 @@ export interface WidgetStyle {
   tint: string
   /** card opacity 0-100 */
   opacity: number
+  squareUI?: boolean
   radius: number
   /** text color; '' follows the theme */
   text: string
@@ -521,6 +522,7 @@ export interface Look {
   border: number
   /** border width in px (0 hides borders) */
   borderWidth: number
+  squareUI?: boolean
   radius: number
   /** blur of glass panels in px */
   blur: number
@@ -538,6 +540,9 @@ export interface Look {
   /** letter spacing in hundredths of an em */
   letterSpacing: number
   motion: Motion
+  controlMotion: boolean
+  drawerMotion: boolean
+  panelMotion: 'slide' | 'fade' | 'none'
   controlStyle?: 'simple' | 'soft'
   pageTransition: 'fade' | 'slide' | 'rise' | 'none'
   sidebarIconColor?: string

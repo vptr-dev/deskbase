@@ -24,7 +24,7 @@ import { normalizeSidebarSections } from './sidebarSections'
 import { blockAlignments, validBlockWidth } from './blockLayout'
 
 /** Matches CURRENT_SCHEMA in src/main/migrations.ts (saving stamps that value anyway). */
-export const SCHEMA = 62
+export const SCHEMA = 67
 
 export const PAGE_TYPES: { type: PageType; name: string; icon: string; desc: string }[] = [
   { type: 'doc', name: 'Page', icon: 'file-text', desc: 'Notes and documents' },
@@ -117,6 +117,9 @@ export const DEFAULT_LOOK: Look = {
   lineHeight: 1.5,
   letterSpacing: 0,
   motion: 'normal',
+  controlMotion: true,
+  drawerMotion: true,
+  panelMotion: 'slide',
   pageTransition: 'rise',
   iconStroke: 1.75,
   backdropImage: null,
@@ -748,6 +751,7 @@ export function normalizeLook(raw: any): Look {
     panelSurface: !l.panelSurface || l.panelSurface === 'same' ? 'same' : surfaceValue(l.panelSurface),
     border: num(l.border, 0, 100, D.border),
     borderWidth: num(l.borderWidth, 0, 3, D.borderWidth),
+    squareUI: l.squareUI === true,
     radius: num(l.radius, 0, 32, D.radius),
     blur: num(l.blur, 0, 80, D.blur),
     shine: num(l.shine, 0, 100, D.shine),
@@ -760,6 +764,9 @@ export function normalizeLook(raw: any): Look {
     letterSpacing: num(l.letterSpacing, -4, 8, 0),
     motion: ['off', 'subtle', 'normal', 'lively'].includes(l.motion) ? l.motion : D.motion,
     controlStyle: l.controlStyle === 'soft' ? 'soft' : 'simple',
+    controlMotion: l.controlMotion !== false,
+    drawerMotion: l.drawerMotion !== false,
+    panelMotion: ['slide', 'fade', 'none'].includes(l.panelMotion) ? l.panelMotion : D.panelMotion,
     pageTransition: ['fade', 'slide', 'rise', 'none'].includes(l.pageTransition) ? l.pageTransition : D.pageTransition,
     sidebarIconColor: optionalColor(l.sidebarIconColor),
     sidebarSubtitleColor: optionalColor(l.sidebarSubtitleColor),
@@ -836,6 +843,7 @@ export function normalizeStyle(raw: any, partial = false): Partial<WidgetStyle> 
   if (has('material')) out.material = MATERIALS.includes(r.material) ? r.material : d.material
   if (has('tint')) out.tint = color(r.tint, '')
   if (has('opacity')) out.opacity = num(r.opacity, 0, 100, d.opacity)
+  if (has('squareUI')) out.squareUI = r.squareUI === true
   if (has('radius')) out.radius = num(r.radius, 0, 40, d.radius)
   if (r.cornerShape === 'round' || r.cornerShape === 'squircle') out.cornerShape = r.cornerShape
   if (has('text')) out.text = color(r.text, '')
@@ -860,7 +868,7 @@ const workspaceTime = (value: unknown): string | undefined =>
 
 function normalizeLauncher(config: Record<string, any>, game: boolean): void {
   const validId = (id: unknown): id is string => typeof id === 'string' && id.length <= 300 &&
-    /^(manual|steam|epic|gog|windows):\S/i.test(id) && !/[\x00-\x1f]/.test(id)
+    /^(manual|steam|epic|gog|ubisoft|clients|windows):\S/i.test(id) && !/[\x00-\x1f]/.test(id)
   for (const key of ['favoriteIds', 'hiddenIds']) {
     if (config[key] !== undefined) config[key] = Array.isArray(config[key]) ? [...new Set(config[key].filter(validId))].slice(-5000) : []
   }

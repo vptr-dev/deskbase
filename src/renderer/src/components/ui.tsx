@@ -308,11 +308,49 @@ export function Ring({ value, size = 44, stroke = 5, color, children }: { value:
   )
 }
 
+const useControlLayoutEffect = typeof document === 'undefined' || !document.createElement ? useEffect : useLayoutEffect
+
 export function Segmented<T extends string | number>({ value, options, onChange, small, className = '' }: { value: T; options: { value: T; label: ReactNode }[]; onChange: (v: T) => void; small?: boolean; className?: string }): JSX.Element {
+  const group = useRef<HTMLDivElement>(null)
+  const from = useRef<DOMRect | null>(null)
+  const selected = Math.max(0, options.findIndex(o => o.value === value))
+  useControlLayoutEffect(() => {
+    const start = from.current
+    from.current = null
+    if (!start) return
+    const button = group.current?.querySelector<HTMLButtonElement>('button.active')
+    if (!button) return
+    const end = button.getBoundingClientRect()
+    if (!end.width || !start.width || Math.abs(end.top - start.top) > 3) return
+    const x = (start.left - end.left) * button.offsetWidth / end.width
+    const css = getComputedStyle(button)
+    button.animate([{ transform: `translateX(${x}px) scaleX(${start.width / end.width})` }, { transform: 'none' }],
+      { pseudoElement: '::before', duration: parseFloat(css.getPropertyValue('--dur')) * 1000, easing: css.getPropertyValue('--ease').trim() })
+  }, [value])
+  function choose(next: T): void {
+    const root = group.current
+    if (root && next !== value && !root.closest('.reduce-motion, [data-control-motion="false"], [data-panel-quiet="true"]')
+        && !root.ownerDocument.defaultView?.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      from.current = root.querySelector('.active')?.getBoundingClientRect() ?? null
+    }
+    onChange(next)
+  }
   return (
-    <div className={`segmented ${small ? 'segmented-sm' : ''} ${className}`} role="tablist">
-      {options.map((o) => (
-        <button type="button" key={String(o.value)} role="tab" aria-selected={o.value === value} className={o.value === value ? 'active' : ''} onClick={() => onChange(o.value)}>{o.label}</button>
+    <div ref={group} className={`segmented ${small ? 'segmented-sm' : ''} ${className}`} role="tablist"
+      onKeyDown={e => {
+        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+        const n = options.length
+        const index = ['ArrowRight','ArrowDown'].includes(e.key) ? (selected + 1) % n
+          : ['ArrowLeft','ArrowUp'].includes(e.key) ? (selected + n - 1) % n
+          : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : -1
+        if (!options[index]) return
+        e.preventDefault()
+        e.stopPropagation()
+        e.currentTarget.querySelectorAll('button')[index]?.focus()
+        choose(options[index].value)
+      }}>
+      {options.map((o, i) => (
+        <button type="button" key={String(o.value)} role="tab" tabIndex={i === selected ? 0 : -1} aria-selected={o.value === value} className={o.value === value ? 'active' : ''} onClick={() => choose(o.value)}>{o.label}</button>
       ))}
     </div>
   )
@@ -320,7 +358,7 @@ export function Segmented<T extends string | number>({ value, options, onChange,
 
 export function Toggle({ checked, onChange, id }: { checked: boolean; onChange: (v: boolean) => void; id?: string }): JSX.Element {
   return (
-    <button id={id} role="switch" aria-checked={checked} className={`toggle ${checked ? 'on' : ''}`} onClick={() => onChange(!checked)}>
+    <button type="button" id={id} role="switch" aria-checked={checked} className={`toggle ${checked ? 'on' : ''}`} onClick={() => onChange(!checked)}>
       <span className="toggle-knob" />
     </button>
   )
