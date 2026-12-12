@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 1.16.0 — 2026-12-12
+
+- Customize the details of 43 desktop panel types, from clock digits and calendar highlights to launcher icons and photo frames.
+- Add texture, lighting and an accent stripe to desktop panels. Choose what a panel does when the pointer leaves or you middle-click.
+- Find panels by category and tag. Desktop panels that need a source appear when the workspace has one.
+- Choose a planner in the standalone Quick Add panel. Review goals and habits in Progress, and set quiet hours and panel reminders.
+- Open desktop panel actions in a separate menu and control click-through across the desktop.
+
 ## 1.15.0 — 2026-12-12
 
 - Search the current panel settings tab, type precise values, and copy spacing and alignment between panels without changing their content.
