@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.15.0 — 2026-12-12
+
 - Search the current panel settings tab, type precise values, and copy spacing and alignment between panels without changing their content.
 - Choose how panels and sidebars open, adjust control feedback, and use arrow keys to switch settings.
 - Search and group tasks, combine tasks and meetings by time, track habit progress, and filter or expand connected feeds.
