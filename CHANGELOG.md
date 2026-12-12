@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Search the current panel settings tab, type precise values, and copy spacing and alignment between panels without changing their content.
+- Choose how panels and sidebars open, adjust control feedback, and use arrow keys to switch settings.
+- Search and group tasks, combine tasks and meetings by time, track habit progress, and filter or expand connected feeds.
+- Browse connections by service logo and category. Set up Google or Microsoft sign-in locally when the app has no bundled client ID.
+- Find more installed Epic Games and Ubisoft titles. Search and switch sources in Existing tool.
+- Drag empty sidebar and top bar space to move Deskbase, switch full screen with F11, and choose square corners separately for the app and desktop.
+
 ## 1.14.0 — 2026-12-10
 
 - Open a dedicated Page settings panel with separate Display, Page, and History & export sections. Display changes apply live while the page stays open.
