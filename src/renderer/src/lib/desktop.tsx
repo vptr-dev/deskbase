@@ -729,9 +729,12 @@ function deskAppearance(w:DeskWidget,data:AppData) {
 
 export function desktopPanelStyle(w: DeskWidget, data: AppData, forEditing = false): WidgetStyle {
   const link = w.config.deskLink as WidgetSource | undefined
-  const details = link ? linkedPanel(data, link)?.style?.desktopDetails : undefined
+  const sourceStyle = link ? linkedPanel(data,link)?.style : undefined
+  const inherited = w.config.followDesktopAppearance === true
+    ? (sourceStyle?.desktopDetails ? {desktopDetails:sourceStyle.desktopDetails} : undefined)
+    : sourceStyle
   const shared = data.desktop.style
-  const base = { ...DEFAULT_DESKTOP_STYLE, ...shared, ...(details ? {desktopDetails:details} : {}) }
+  const base = {...DEFAULT_DESKTOP_STYLE,...shared,...inherited}
   const material = shared.material === 'auto' ? DEFAULT_DESKTOP_STYLE.material : shared.material
   const style = fullStyle(base, w.style, forEditing ? 'auto' : material)
   if (!forEditing && style.theme === 'auto') style.theme = shared.theme === 'light' ? 'light' : 'dark'
