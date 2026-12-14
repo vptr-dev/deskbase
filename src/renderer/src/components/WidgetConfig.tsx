@@ -17,6 +17,7 @@ import { desktopPanelName, useDesk } from '../lib/desktop'
 import { canonicalPanelSource, linkedPanel, panelSourceKey, panelSources, type WidgetSource } from '../lib/widgetSources'
 import { PanelSourcePicker } from './PanelSourcePicker'
 import { photoFoldersOf } from './DesktopMediaPanels'
+import { screenTimePeriod, screenTimePeriods } from '../../../shared/desktop-media'
 import { isWorkflowType, workflowLayout } from '../lib/workflowBlocks'
 import { WorkflowBlockSettings } from './WorkflowBlock'
 import { api, isDesktop } from '../lib/api'
@@ -903,7 +904,7 @@ function PanelConfigFields({ w, set, patch, selfPageId, section, desktop, fixedS
           options={[{value:'normal',label:'Normal'}, {value:'none',label:'None'}, {value:'fill',label:'Fill panel'}]} />
       </Field>}
       {w.type === 'desktop-mode' && <>
-        <Field label="Switch with mouse wheel"><Toggle checked={!!c.modeWheel} onChange={v => set('modeWheel', v)} /></Field>
+        <Field label="Switch with mouse wheel"><Toggle checked={c.modeWheel!==false} onChange={v => set('modeWheel', v)} /></Field>
         <Field label="Icon-only switch" layout><Toggle checked={!!c.modeCompact} onChange={v => set('modeCompact', v)} /></Field>
       </>}
       {w.type === 'quote' && <>
@@ -921,7 +922,10 @@ function PanelConfigFields({ w, set, patch, selfPageId, section, desktop, fixedS
       </>}
       {w.type === 'screen-time' && <>
         <Field label="Start automatically" sub="Track when Deskbase starts on Windows."><Toggle checked={c.screenAuto === true} onChange={v => set('screenAuto', v)} /></Field>
-        <Field label="Period"><Segmented small value={c.screenPeriod ?? 'day'} onChange={v => set('screenPeriod', v)} options={[{value:'day',label:'Today'}, {value:'week',label:'Last 7 days'}]} /></Field>
+        <Field label="Period"><select className="input" aria-label="Screen time period" value={screenTimePeriod(c.screenPeriod).value}
+          onChange={event=>set('screenPeriod',screenTimePeriod(event.target.value).value)}>
+          {screenTimePeriods.map(period=><option key={period.value} value={period.value}>{period.label}</option>)}
+        </select></Field>
         <Field label="Layout"><Segmented small value={c.screenLook ?? 'apps'} onChange={v => set('screenLook', v)} options={[{value:'apps',label:'App breakdown'}, {value:'total',label:'Total only'}]} /></Field>
         {c.screenLook !== 'total' && <>
           <Field dependent label="Apps shown" layout><Segmented small value={c.screenApps ?? 8} onChange={value => set('screenApps',value)}
@@ -1325,7 +1329,7 @@ export const TITLE_STYLES: { value: WidgetStyle['titleStyle']; label: string }[]
 
 /** Ready-made looks for every desktop panel (they set the shared panel style). */
 export const DESK_LOOKS: { id: string; name: string; style: Partial<WidgetStyle> }[] = [
-  { id: 'match', name: 'Match app', style: { material: 'auto', tint: '', opacity: 50, border: 60, borderWidth: 1, borderColor: '', radius: 18, text: '', titleStyle: 'caps', header: true } },
+  { id: 'match', name: 'Default surface', style: { material: 'auto', tint: '', opacity: 50, border: 60, borderWidth: 1, borderColor: '', radius: 18, text: '', titleStyle: 'caps', header: true } },
   { id: 'glass', name: 'Clear glass', style: { material: 'glass', tint: '', opacity: 42, border: 70, borderWidth: 1, borderColor: '', radius: 18, text: '', titleStyle: 'caps', header: true } },
   { id: 'blur', name: 'Blur', style: { material: 'blur', tint: '', opacity: 30, border: 50, borderWidth: 1, borderColor: '', radius: 18, text: '', titleStyle: 'caps', header: true } },
   { id: 'frosted', name: 'Frosted', style: { material: 'acrylic', tint: '', opacity: 55, border: 40, borderWidth: 1, borderColor: '', radius: 20, text: '', titleStyle: 'plain', header: true } },
@@ -1344,7 +1348,21 @@ export const DESK_LOOKS: { id: string; name: string; style: Partial<WidgetStyle>
 /** Preset cards for the desktop look; `style` is the current shared panel style. */
 export function DeskLookPicker({ style, onPick, compact }: { style: WidgetStyle; onPick: (p: Partial<WidgetStyle>) => void; compact?:boolean }): JSX.Element {
   const active = DESK_LOOKS.find((l) => Object.entries(l.style).every(([k, v]) => (style as any)[k] === v))?.id
+  const apply=(preset:(typeof DESK_LOOKS)[number]):void=>onPick({
+    lighting:'none', texture:'none', ...preset.style
+  })
   if(compact)return <>
+    <div className="desktop-surface-options" role="group" aria-label="Surface preset">
+      {DESK_LOOKS.map(item=>{
+        const sample=fullStyle(style,{lighting:'none',texture:'none',...item.style},'acrylic')
+        return <button type="button" className="desktop-surface-option" key={item.id} aria-pressed={active===item.id} onClick={()=>apply(item)}>
+          <span className="surface-finish-swatch" aria-hidden="true">
+            <span className={`dw ${widgetClass(sample)}`} data-theme={sample.theme==='auto'?undefined:sample.theme} style={widgetVars(sample)}/>
+          </span>
+          <strong>{item.name}</strong>
+        </button>
+      })}
+    </div>
     <div className="panel-palette" role="group" aria-label="Color presets">
       {palettes.map(palette=>{
         const [name,tint,text,accent]=palette
@@ -1353,23 +1371,13 @@ export function DeskLookPicker({ style, onPick, compact }: { style: WidgetStyle;
           <i style={{backgroundColor:accent}}/>{name}</button>
       })}
     </div>
-    <label className="panel-view-control">Surface preset<select className="input input-sm" value={active ?? ''} onChange={e=>{
-    const preset=DESK_LOOKS.find(item=>item.id===e.target.value)
-    if (preset) onPick({
-      ...(['metallic','smooth','ceramic','satin','smoked'].includes(style.lighting ?? '') ? {lighting:'none'} as const : {}),
-      ...(palettes.some(([,tint,,accent])=>style.tint===tint && style.accent===accent) ? {accent:'',theme:'auto'} as const : {}),
-      ...preset.style
-    })
-  }}>
-    {!active && <option value="">Custom</option>}
-    {DESK_LOOKS.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
-  </select></label></>
+  </>
   return (
     <div className="desk-looks">
       {DESK_LOOKS.map((l) => {
         const st = fullStyle(style, l.style, 'glass')
         return (
-          <button key={l.id} className={`desk-look ${active === l.id ? 'active' : ''}`} onClick={() => onPick(l.style)}>
+          <button key={l.id} className={`desk-look ${active === l.id ? 'active' : ''}`} onClick={() => apply(l)}>
             <span className="desk-look-scene">
               <span className={`dw ${widgetClass(st)}`} style={widgetVars(st)}>
                 {st.header && <span className="dw-head"><span className="widget-title">Today</span></span>}

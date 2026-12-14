@@ -116,10 +116,14 @@ async function test() {
     assert.notEqual(shuffled[0], photos[0])
     assert.deepEqual([...shuffled].sort(), [...photos].sort())
   }
-  const history = { '2026-12-02': { Editor: 95, Browser: 20 }, '2026-12-03': { Editor: 10, Browser: 50 }, '2026-11-20': { Editor: 720 } }
+  const history = { '2026-12-02': { Editor: 95, Browser: 20 }, '2026-12-03': { Editor: 10, Browser: 50 }, '2026-11-20': { Editor: 720 }, '2026-07-01':{Editor:180}, '2024-03-01':{Browser:120}, '2026-12-04':{Future:400} }
   const date = new Date(2026, 11, 3, 12)
   assert.equal(screenTimeSummary(history, 1, date).total, 60)
   assert.deepEqual(screenTimeSummary(history, 7, date).apps, [{ name:'Editor', seconds:105 }, { name:'Browser', seconds:70 }])
+  assert.equal(screenTimeSummary(history,'month',date).total,895)
+  assert.equal(screenTimeSummary(history,'year',date).total,1075)
+  assert.equal(screenTimeSummary(history,'all',date,false).total,1195)
+  assert.deepEqual(screenTimeSummary(history,'all',date,false).days,[])
   assert.deepEqual(databaseDisplay({ mode:'invalid', showTools:true }), { mode:'inline', viewId:undefined, compact:false, hideToolbar:false })
   const checklist = newDatabase('checklist')
   assert.equal(checklist.props.find(prop => prop.id === checklist.views[0].checkProp).type, 'checkbox')
@@ -385,7 +389,7 @@ function testWorkspaces({ desktopAvailability, workspaceQuiet, allReminders, mig
       { ...panel, id: 'pinned', config: { pinnedEverywhere: true } }
     ] } }
   const { data: migrated } = migrate(prior)
-  assert.equal(migrated.schema, 70)
+  assert.equal(migrated.schema, 73)
   assert.equal(migrated.desktop.workspaces[0].lastDesktop, 'second')
   const original = normalize(migrated)
   assert.equal(original.settings.look.squareUI, false)

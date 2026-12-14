@@ -103,7 +103,7 @@ export function patchPanelPresentation(source: Widget['config'], placement: Widg
   for (const [mode,settings] of Object.entries(overrides.panelModes ?? {})) {
     current.panelModes[mode]={...base.panelModes?.[mode],...settings as Widget['config']}
   }
-  const updated = structuredClone(current)
+  const updated = JSON.parse(JSON.stringify(current)) as Widget['config']
   edit(updated)
   const equal = (left:unknown,right:unknown):boolean => JSON.stringify(left)===JSON.stringify(right)
   const next = { ...overrides }

@@ -107,6 +107,12 @@ const undoStack: HistoryEntry[] = []
 const redoStack: HistoryEntry[] = []
 const effects: (() => void)[] = []
 
+export function clearUndoHistory(): void {
+  undoStack.length = 0
+  redoStack.length = 0
+  useApp.setState({canUndo:false,canRedo:false})
+}
+
 let actionDraft: AppData | null = null
 
 /** Commit all synchronous data edits from one button click as one undoable operation. */
@@ -133,10 +139,11 @@ export function act(recipe: (d: AppData) => void, opts: { key?: string; history?
       last.at = now
     } else {
       undoStack.push({ patches, inverse, key: opts.key, at: now })
-      if (undoStack.length > 200) undoStack.shift()
     }
     redoStack.length = 0
   }
+  const limit=next.settings.memoryUndoLimit ?? 200
+  if (undoStack.length > limit) undoStack.splice(0,undoStack.length-limit)
   useApp.setState({ data: next as AppData, canUndo: undoStack.length > 0, canRedo: false })
   scheduleSave()
   const fx = effects.splice(0)

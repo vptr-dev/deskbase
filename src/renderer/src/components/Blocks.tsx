@@ -367,6 +367,67 @@ export function ImageBlock({ block, locked, set }: { block: Block; locked?: bool
   )
 }
 
+export function BreadcrumbBlock({ pageId }: {pageId:string}): JSX.Element {
+  const pages=useData(d=>d.pages)
+  const path:Page[]=[]
+  const seen=new Set<string>()
+  let id:string|null|undefined=pageId
+  while (id && !seen.has(id) && path.length<80) {
+    seen.add(id)
+    const page: Page | undefined=pages[id]
+    if (!page || page.deletedAt) break
+    path.unshift(page)
+    id=page.parentId
+  }
+  return <nav className="block-breadcrumb" aria-label="Page path">
+    {path.map((page,i)=><span key={page.id}>
+      {i>0 && <Icon name="right" size={12}/>}
+      {page.id===pageId ? <strong aria-current="page">{page.title || 'Untitled'}</strong> :
+        <button type="button" onClick={e=>openFromClick(page.id,e)}>{page.title || 'Untitled'}</button>}
+    </span>)}
+  </nav>
+}
+
+const mediaLabels:Record<string,string>={audio:'Audio',video:'Video',pdf:'PDF',file:'File'}
+
+function mediaUrl(value:string): string | undefined {
+  try {
+    const url=new URL(value)
+    if (['http:','https:'].includes(url.protocol) && !url.username && !url.password) return url.href
+  } catch { /* Invalid address */ }
+}
+
+function MediaBlock({ block,locked,set }: {block:Block;locked?:boolean;set:SetBlock}): JSX.Element {
+  const [opened,open]=useState('')
+  const [invalid,setInvalid]=useState(false)
+  const label=mediaLabels[block.style ?? ''] ?? 'File'
+  const url=block.url ? mediaUrl(block.url) : undefined
+  if (!url) return locked ? <span className="muted small">{label} unavailable</span> :
+    <Empty icon="file-text" label={label}>
+      <UrlInput placeholder={label+' URL'} onSubmit={value=>{
+        const address=mediaUrl(value)
+        setInvalid(!address)
+        if (address) set(b=>{b.url=address})
+      }}/>
+      {invalid && <span className="danger small" role="alert">Enter an HTTP or HTTPS link.</span>}
+    </Empty>
+  const embed=embedSrc(url)
+  const inline = url.startsWith('https://')
+  const player = block.style === 'video' && (embed.src !== url || new URL(url).hostname === 'www.youtube-nocookie.com')
+  return <figure className="media-file-block">
+    {inline && block.style==='audio' && <audio controls preload="none" src={url} aria-label={block.text || 'Audio'}/>}
+    {inline && block.style==='video' && (player ? <iframe src={embed.src} title={block.text || label} loading="lazy"
+      allow="encrypted-media; fullscreen; picture-in-picture" allowFullScreen sandbox="allow-scripts allow-same-origin allow-presentation"/> :
+      <video controls preload="none" src={url} aria-label={block.text || 'Video'}/>)}
+    {inline && block.style==='pdf' && opened===url && <iframe src={url} title={block.text || 'PDF preview'} sandbox="" loading="lazy" referrerPolicy="no-referrer"/>}
+    <figcaption>
+      <span>{block.text || host(url)}</span>
+      {inline && block.style==='pdf' && <Button small kind="ghost" onClick={()=>open(opened===url?'':url)}>{opened===url?'Hide preview':'Preview PDF'}</Button>}
+      <Button small icon="external" kind="ghost" onClick={()=>api.openExternal(url)}>Open {label.toLowerCase()}</Button>
+    </figcaption>
+  </figure>
+}
+
 // ---------- embed ----------
 
 /** Turns a share link into an address that can be shown inside the page. */
@@ -392,6 +453,7 @@ export function embedSrc(raw: string): { src: string; ratio?: number; height?: n
 }
 
 export function EmbedBlock({ block, locked, set }: { block: Block; locked?: boolean; set: SetBlock }): JSX.Element {
+  if (block.style && Object.hasOwn(mediaLabels,block.style)) return <MediaBlock block={block} locked={locked} set={set}/>
   if (!block.url) {
     return locked ? <div /> : <Empty icon="embed" label="Embed"><UrlInput placeholder="YouTube, Vimeo, Spotify, Figma, Google Docs, Maps or any page" onSubmit={(u) => set((b) => { b.url = u })} /></Empty>
   }
@@ -546,12 +608,27 @@ export function findBlock(blocks: Block[], id: string): Block | undefined {
 export const blockLink = (pageId: string, blockId: string): string => `deskbase://block/${pageId}/${blockId}`
 export const parseBlockLink = (t: string): string | null => t.trim().match(/^deskbase:\/\/block\/([\w-]+\/[\w-]+)$/)?.[1] ?? null
 
-export function SyncedBlock({ block, locked }: { block: Block; locked?: boolean }): JSX.Element {
+export function SyncedBlock({ block, locked, set }: { block: Block; locked?: boolean; set?:SetBlock }): JSX.Element {
+  const [link,setLink]=useState('')
+  const [error,setError]=useState('')
   const [srcPage, srcBlock] = (block.ref ?? '/').split('/')
   const page = useData((d) => d.pages[srcPage])
   const src = page && !page.deletedAt ? findBlock(page.blocks, srcBlock) : undefined
   const spell = useData((d) => d.settings.spellcheck)
   const title = page?.title || 'Untitled'
+  if (!block.ref && set && !locked) return <form className="synced-pick" onSubmit={event=>{
+    event.preventDefault()
+    const target=parseBlockLink(link)
+    const [from,id]=(target ?? '/').split('/')
+    const original=getData().pages[from]
+    const item=original && !original.deletedAt ? findBlock(original.blocks,id) : undefined
+    if (!item || !['p','h1','h2','h3','quote','callout','code','bullet','number','todo','divider'].includes(item.type) || id===block.id) { setError('Copy the sync link from a text block or divider.'); return }
+    set(value=>{value.ref=target!})
+  }}>
+    <label className="setup-field"><span>Synced block link</span><input className="input" required value={link} onChange={e=>{setLink(e.target.value);setError('')}} placeholder="Paste a copied synced block link"/></label>
+    <Button small type="submit">Link block</Button>
+    {error && <span className="danger small" role="alert">{error}</span>}
+  </form>
   return (
     <div className="synced">
       <button type="button" className="synced-from linked-original" title={src ? `Open original · ${title}` : 'Original unavailable'}

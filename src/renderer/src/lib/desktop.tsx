@@ -24,10 +24,12 @@ import { useEffect, useRef, useState } from 'react'
 import { uid } from './util'
 import { refreshFromNotion } from './importer'
 import { desktopDetailTokens } from './desktopPanelDetails'
-import { fullStyle, surfaceMaterial, widgetClass, widgetVars } from './widgetStyle'
+import { fullStyle, widgetClass, widgetVars } from './widgetStyle'
 import { WidgetBody, widgetDef, widgetTitle } from '../components/Widgets'
 import { DocContext } from '../components/ui'
 import { Icon } from '../components/Icon'
+import { applyLook } from './look'
+import { DEFAULT_DESKTOP_STYLE, DEFAULT_LOOK, DEFAULT_SETTINGS } from './defaults'
 import { DESK_LOOKS } from '../components/WidgetConfig'
 import { copiedPanelConfig, copyPanels, type PanelCopy } from './panelClipboard'
 
@@ -727,12 +729,13 @@ function deskAppearance(w:DeskWidget,data:AppData) {
 
 export function desktopPanelStyle(w: DeskWidget, data: AppData, forEditing = false): WidgetStyle {
   const link = w.config.deskLink as WidgetSource | undefined
-  const sourceStyle = link ? linkedPanel(data, link)?.style : undefined
-  const inherited = w.config.followDesktopAppearance === true
-    ? (sourceStyle?.desktopDetails ? { desktopDetails: sourceStyle.desktopDetails } : undefined)
-    : sourceStyle
-  const base = { ...data.desktop.style, ...inherited }
-  const style = fullStyle(base, w.style, forEditing ? 'auto' : surfaceMaterial(data.settings.look,true))
+  const details = link ? linkedPanel(data, link)?.style?.desktopDetails : undefined
+  const shared = data.desktop.style
+  const base = { ...DEFAULT_DESKTOP_STYLE, ...shared, ...(details ? {desktopDetails:details} : {}) }
+  const material = shared.material === 'auto' ? DEFAULT_DESKTOP_STYLE.material : shared.material
+  const style = fullStyle(base, w.style, forEditing ? 'auto' : material)
+  if (!forEditing && style.theme === 'auto') style.theme = shared.theme === 'light' ? 'light' : 'dark'
+  if (!forEditing && !style.accent) style.accent = shared.accent || DEFAULT_DESKTOP_STYLE.accent
   if (forEditing) return style
   if (style.squareUI) { style.radius = 0; style.cornerShape = 'round' }
   if (data.settings.efficientPanels && frosted(style.material)) style.material = 'tint'
@@ -964,7 +967,7 @@ function specOf(w: DeskWidget, data: AppData): DeskSpec {
 const same = (a: DeskSpec, b: DeskSpec): boolean => JSON.stringify(a) === JSON.stringify(b)
 
 /** The app's stylesheets, copied as they are (rule-by-rule copies lose shorthands that use variables). */
-const hostCssNodes = (): Element[] => Array.from(document.head.querySelectorAll('link[rel="stylesheet"], style'))
+const hostCssNodes = (): Element[] => Array.from(document.head.querySelectorAll('link[rel="stylesheet"], style:not(#custom-css)'))
 const cssSignature = (): string => hostCssNodes().map((n) => (n instanceof HTMLLinkElement ? 'L' + n.href : 'S' + (n.textContent ?? ''))).join('')
 
 /** Mirrors the stylesheets into a widget window; resolves once linked sheets have loaded. */
@@ -1002,6 +1005,13 @@ function syncStyles(doc: Document): Promise<void> {
   return done
 }
 
+export function applyDesktopLook(root: HTMLElement, style: WidgetStyle, efficient: boolean, reduceMotion: boolean): void {
+  applyLook(root, { ...DEFAULT_SETTINGS, accent:style.accent || DEFAULT_DESKTOP_STYLE.accent,
+    glassStrength:style.opacity, efficientPanels:efficient, reduceMotion,
+    look:{...DEFAULT_LOOK,radius:style.radius,squareUI:style.squareUI}, backdrop:'mica'
+  }, style.theme !== 'light')
+}
+
 function panelRootStyle(): string {
   const from = document.documentElement.style
   const style = document.createElement('div').style
@@ -1022,6 +1032,8 @@ function syncRoot(doc: Document, style: string): void {
   }
   if (to.style.cssText !== style) to.style.cssText = style
   const names=[...Array.from(from.classList).filter(c=>c!=='mica'),'dw-root'];if(to.classList.contains('dw-dragging'))names.push('dw-dragging');const next=names.join(' ');if(to.className!==next)to.className=next
+  const data=getData()
+  applyDesktopLook(to,data.desktop.style,!!data.settings.efficientPanels,data.settings.reduceMotion)
 }
 
 let observers: MutationObserver[] = []
@@ -1210,9 +1222,7 @@ export function startDesktop(): () => void {
     if (s.expandedGroups !== previous.expandedGroups) { void reconcile(); syncWall() }
   })
   let last = getData().desktop
-  let lastSurface = surfaceMaterial(getData().settings.look, true)
   const unsub = useApp.subscribe((s, previous) => {
-    const surface = surfaceMaterial(s.data.settings.look, true)
     const changedSource = s.data.pages !== previous.data.pages && activePanels(s.data.desktop).some(panel => {
       const link = panel.config.deskLink as WidgetSource | undefined
       if (!link) return false
@@ -1226,8 +1236,10 @@ export function startDesktop(): () => void {
     const afterGroups = pageGroups(s.data.pages)
     const changedGroups = beforeGroups!==afterGroups && (beforeGroups.length!==afterGroups.length ||
       afterGroups.some((group,index)=>group.config!==beforeGroups[index]?.config))
-    if (s.data.desktop !== last || surface !== lastSurface || changedSource || changedGroups || s.data.settings.efficientPanels !== previous.data.settings.efficientPanels) {
-      last = s.data.desktop; lastSurface = surface
+    if (s.data.desktop !== last || changedSource || changedGroups || s.data.settings.efficientPanels !== previous.data.settings.efficientPanels) {
+      const changedStyle = last.style !== s.data.desktop.style || previous.data.settings.efficientPanels !== s.data.settings.efficientPanels
+      last = s.data.desktop
+      if (changedStyle) for (const entry of open.values()) if (!entry.win.closed) syncRoot(entry.win.document,panelRootStyle())
       syncGrid(last)
       reconcile(); syncWall()
     }

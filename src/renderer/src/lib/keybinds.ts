@@ -29,26 +29,46 @@ export function binding(settings: Settings, id: AppCommand): string {
   return settings.shortcuts?.[id] ?? (id === 'search' && settings.searchKey ? 'Ctrl ' + settings.searchKey.toUpperCase() : appCommands[id][1])
 }
 
-export function chord(e: Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'key'>): string {
-  const key = e.key === ' ' ? 'Space' : e.key.length === 1 ? e.key.toUpperCase() : e.key
-  return [e.ctrlKey || e.metaKey ? 'Ctrl' : '', e.altKey ? 'Alt' : '', e.shiftKey ? 'Shift' : '',
-    key].filter(Boolean).join(' ')
+export const modifierKeys = ['Control','Alt','Shift','Meta']
+const keyNames: Record<string,string> = {
+  Space:'Space', Comma:',', Period:'.', Slash:'/', Backslash:'\\', BracketLeft:'[', BracketRight:']',
+  Semicolon:';', Quote:"'", Minus:'-', Equal:'=', Backquote:'`'
+}
+export function mainKey(e: Pick<KeyboardEvent,'code'|'key'>): string {
+  if (/^(?:Key[A-Z]|Digit[0-9])$/.test(e.code)) return e.code.slice(-1)
+  return keyNames[e.code] ?? (e.key === ' ' ? 'Space' : e.key.length === 1 ? e.key.toUpperCase() : e.key)
+}
+export function chord(e: Pick<KeyboardEvent,'ctrlKey'|'metaKey'|'altKey'|'shiftKey'|'key'|'code'>, held?: Iterable<string>): string {
+  const keys = held ? [...held].sort() : modifierKeys.includes(e.key) ? [] : [mainKey(e)]
+  return [e.ctrlKey || e.metaKey ? 'Ctrl' : '', e.altKey ? 'Alt' : '', e.shiftKey ? 'Shift' : '', ...keys].filter(Boolean).join(' ')
 }
 
-export function bindingConflict(settings: Settings, id: AppCommand, key: string, recordingPrefix = false): string | undefined {
-  if (!key) return
-  const owner = commandIds.find(other => {
+export function conflictingShortcuts(settings: Settings, id: AppCommand, key: string): AppCommand[] {
+  if (!key) return []
+  return commandIds.filter(other => {
     const current = binding(settings, other)
-    return other !== id && current && (current === key || !recordingPrefix && (current.startsWith(key + ', ') || key.startsWith(current + ', ')))
+    if (id === other || !current) return false
+    if (current === key || current.startsWith(key + ', ') || key.startsWith(current + ', ')) return true
+    if (current.includes(', ') || key.includes(', ')) return false
+    const a = current.split(' ')
+    const b = key.split(' ')
+    const mods = (list: string[]) => list.filter(k => ['Ctrl','Alt','Shift'].includes(k)).join(' ')
+    return mods(a) === mods(b) && (a.every(k => b.includes(k)) || b.every(k => a.includes(k)))
   })
-  if (owner) return 'Already assigned to ' + appCommands[owner][0] + '.'
-  if (!recordingPrefix && (key === binding(settings, id) || key === appCommands[id][1])) return
-  const pieces = key.split(', ')
-  const [first, second] = pieces
-  const reserved = /^(Ctrl (Alt )?[1-9]|Ctrl (Shift )?[ZYCXVADFR]|Ctrl (Enter|0|PageDown|PageUp)|Ctrl Alt [PR]|Alt Shift R)$/
+}
+
+export function bindingConflict(settings: Settings, id: AppCommand, key: string): string | undefined {
+  if (!key || key === binding(settings, id) || key === appCommands[id][1]) return
+  const reserved = /^(Ctrl (Alt )?[0-9]|Ctrl (Shift )?[ZYCXVADFR]|Ctrl (Enter|PageDown|PageUp)|Ctrl Alt (?:[PR]|Enter|Arrow(Left|Right|Up|Down))|Alt Arrow(Left|Right)|Alt F4|Alt Shift R|F6)$/
   const quickAdd = (settings.quickAddKey || 'CommandOrControl+Shift+Space').replace('CommandOrControl', 'Ctrl').replaceAll('+', ' ')
-  if (reserved.test(first) || first === quickAdd) return recordingPrefix || second ? 'The first shortcut is already in use.' : 'This shortcut is already in use.'
-  const modified = /^(Ctrl (Alt )?(Shift )?|Alt (Shift )?)([A-Z0-9,./;\\[\]'-]|Arrow(Left|Right|Up|Down)|Space|Home|End|Page(Up|Down)|F\d{1,2})$/
-  if (pieces.length > 2 || !(modified.test(first) || /^F[34789]$/.test(first))) return 'Start with Ctrl or Alt plus a key, or a free function key.'
-  if (second && !(modified.test(second) || /^[A-Z0-9]$/.test(second) || /^F[34789]$/.test(second))) return 'Use a letter, number or shortcut as the second key.'
+  const tokens = key.split(' ')
+  const keys = tokens.filter(part => !['Ctrl','Alt','Shift'].includes(part))
+  const supported = /^(?:[A-Z0-9,./;\\\[\]'=`-]|Arrow(?:Left|Right|Up|Down)|Space|Tab|Enter|Insert|Home|End|Page(?:Up|Down)|F(?:[1-9]|1[0-2]))$/
+  if (tokens.length > 3 || !keys.length || !keys.every(part => supported.test(part)) ||
+      tokens.length === 1 && !/^F\d{1,2}$/.test(key)) return 'Press up to three keys together. Include a modifier or use two regular keys.'
+  const modifiers = tokens.filter(part => ['Ctrl','Alt','Shift'].includes(part))
+  if (keys.some(part => {
+    const single = [...modifiers, part].join(' ')
+    return reserved.test(single) || settings.quickAddHotkey && single === quickAdd
+  })) return 'This shortcut is reserved by Deskbase or Windows.'
 }

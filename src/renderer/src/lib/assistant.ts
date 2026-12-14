@@ -8,7 +8,7 @@ import { create } from 'zustand'
 import { emojiToIcon } from '../../../shared/emoji-icons'
 import { type AiAction, type AiToolCall, type ChatMessage, extractActions, extractToolCalls } from '../../../shared/ai-core'
 import { markdownToBlocks } from '../../../shared/markdown'
-import { act, addTask, batchButtonEdits, getData, openPage, renamePageTitle, setTaskDone, toast, upsert, useApp } from '../store'
+import { APP_VIEWS, isView, openView, act, addTask, batchButtonEdits, getData, openPage, renamePageTitle, setTaskDone, toast, upsert, useApp } from '../store'
 import type { AppData, AssistantChat, AssistantMessage, AssistantSettings, Page, PageType } from '../types'
 import { api } from './api'
 import { useFeeds } from './connections'
@@ -20,6 +20,7 @@ import { addOption, addRow, cellValue, datedRows, propText, rowsOf, setRowProp }
 import { pageToMarkdown } from './exporters'
 import { habitDoneOn, habitScheduled } from './habits'
 import { plainText } from './links'
+import { formatValue, valueNow } from './values'
 import { addDays, longDate, today, uid } from './util'
 import { ensureEntry } from '../pages/JournalPage'
 
@@ -33,7 +34,7 @@ export function newChat(open = true): string {
     const cur = chatOf(d, d.assistant.active)
     // Reuse an empty chat instead of piling them up.
     if (cur && !cur.messages.length) { d.assistant.active = cur.id; return }
-    d.assistant.chats.unshift({ id, title: 'New chat', createdAt: now, updatedAt: now, messages: [], provider: cur?.provider ?? null, model: cur?.model ?? null, preset: null })
+    d.assistant.chats.unshift({ id, title: 'New chat', createdAt: now, updatedAt: now, messages: [], provider: null, model: null, preset: null })
     d.assistant.active = id
   }, { history: false })
   if (open) useAssistant.setState({ open: true })
@@ -52,6 +53,15 @@ export function deleteChat(id: string): void {
     })
     toast('Chat deleted', { undo: true })
   })
+}
+
+export function purgeUnpinnedChats():void {
+  const remove = getData().assistant.chats.filter(chat=>!chat.pinned)
+  for (const chat of remove) if (useRun.getState().runs[chat.id]?.stream) stop(chat.id)
+  act(d=>{
+    d.assistant.chats=d.assistant.chats.filter(chat=>chat.pinned)
+    if (!d.assistant.chats.some(chat=>chat.id===d.assistant.active)) d.assistant.active=d.assistant.chats[0]?.id??null
+  },{history:false})
 }
 
 interface AssistantDraft { chatId: string; text: string; context: string }
@@ -145,6 +155,9 @@ When the user asks you to add, create, plan or change something, also include ON
 When the user asks for an exact local recreation of a Notion page, read it first with read_notion_page, then use copy_notion_page. The copy keeps the supported imported blocks, child pages and database properties. Use create_page for a requested adaptation or summary.
 {"type":"append_to_page","markdown":"…","page":"page title (leave out for the open page)"}
 {"type":"rename_page","page":"current title","title":"new title"}
+{"type":"open_view","view":"@settings|@desktop|@appearance|@values|@connections|@keybinds|@assistant|@trash|@habits|@time"}
+{"type":"set_preference","setting":"reduceMotion|efficientPanels|saveFeedSnapshots|refreshBackgroundFeeds|spellcheck|notifications","enabled":true}
+{"type":"adjust_value","value":"exact value ID or name","amount":1,"mode":"add|set"}
 {"type":"edit_layout","page":"home, dashboard or document title","create":true,"panels":[{"action":"add","kind":"calendar","title":"Exam calendar","source":"calendar page title","width":7,"height":4},{"action":"add","kind":"study","source":"Study deck title","width":5,"height":4},{"action":"add","kind":"timer","config":{"minutes":25}}]}
 Use edit_layout for one atomic set of dashboard changes. Existing panels can be configured, moved or removed by exact id with "action":"configure|move|remove". Use the exact named source. Available panel kinds include calendar, tasks, study, timer, note, wishlist, tracker, habits, feed, reading, workout, value and database.
 {"type":"add_tool","page":"document title","kind":"calendar|study|tasks|wishlist|project","source":"optional existing named tool","title":"new source title if needed"}
@@ -157,11 +170,32 @@ Use edit_layout for one atomic set of dashboard changes. Existing panels can be 
 {"type":"add_journal","text":"…","mood":1-5}
 Task ids are the [ids] shown in lists. Only include fields you know. Never invent changes the user did not ask for. Do not mention the JSON in your prose.`
 
+function appViewContext(d: AppData, view: import('../store').View): string {
+  const heading='Current app view: '+APP_VIEWS[view].title+'.'
+  switch (view) {
+    case '@settings': return heading+' Settings includes General, Notifications, Performance, Assistant, Data & backups, Updates and About. '+
+      'Efficient panels: '+Boolean(d.settings.efficientPanels)+'. Reduce motion: '+d.settings.reduceMotion+
+      '. Undo entries: '+(d.settings.memoryUndoLimit??200)+'. Background feed refresh: '+(d.settings.refreshBackgroundFeeds!==false)+'.'
+    case '@values': return heading+' Values can have editable units, decimals, reset schedules and optional goals. Current values:\n'+
+      Object.values(d.values).slice(0,40).map(v=>'- '+v.name+' ['+v.id+'] · '+formatValue(v,valueNow(v,d.settings.weekStart))+' · reset '+v.reset).join('\n')
+    case '@appearance': return heading+' App themes and desktop panel themes have separate saved libraries. Desktop Appearance controls shared styles, and a panel can override those in its Basic appearance editor.'
+    case '@desktop': return heading+' Use Edit to move, resize and configure panels. Use View to interact with them. Desktop panels in this workspace: '+d.desktop.widgets.filter(w=>w.space===d.desktop.active).length+'.'
+    case '@connections': return heading+' Connections can be checked, paused and placed on a page or desktop. Ask the user to complete browser authorization and enter credentials directly in the connection UI.'
+    case '@keybinds': return heading+' Select a shortcut and press up to three keys together. Reassigning a shortcut asks before removing its existing assignment.'
+    case '@trash': return heading+' Deleted pages can be restored or permanently removed by the user.'
+    default: return heading
+  }
+}
+const assistantSettingsKeys = {
+  reduceMotion:'Reduce motion',efficientPanels:'Efficient desktop panels',saveFeedSnapshots:'Keep offline feed copies',
+  refreshBackgroundFeeds:'Refresh feeds in the background',spellcheck:'Spellcheck',notifications:'Notifications'
+} as const
+
 export function buildSystem(d: AppData, chat: AssistantChat, pageId: string | null): string {
   const st = d.assistant.settings
   const t = today()
   const preset = st.presets.find((p) => p.id === chat.preset)
-  const page = pageId && !pageId.startsWith('@') ? d.pages[pageId] : undefined
+  const page = pageId && !pageId.startsWith('@') && st.includeCurrentView!==false ? d.pages[pageId] : undefined
   let pageText = page && st.access !== 'none' ? pageToMarkdown(page.id) : ''
   if (pageText.length > 12000) pageText = pageText.slice(0, 12000) + '\n…(page continues; use read_page for the rest)'
   return [
@@ -172,6 +206,7 @@ export function buildSystem(d: AppData, chat: AssistantChat, pageId: string | nu
     st.access === 'none' ? 'You cannot see the user\'s workspace; answer from the conversation only.' : workspaceState(d),
     st.access !== 'none' ? TOOL_TEXT : '',
     st.access === 'ask' || st.access === 'auto' ? ACTION_TEXT(st.access === 'auto') : st.access === 'read' ? 'You can read but not change anything; tell the user what to do instead.' : '',
+    st.access !== 'none' && st.includeCurrentView!==false && isView(pageId) ? appViewContext(d,pageId) : '',
     page && st.access !== 'none' ? `\n## Open page: “${page.title || 'Untitled'}” (${typeInfo(page.type).name})\n${pageText}` : ''
   ].filter(Boolean).join('\n\n')
 }
@@ -284,6 +319,9 @@ export function describeAction(a: AiAction): { icon: string; text: string } {
     case 'complete_task': return { icon: 'check', text: `Done: ${d.tasks[a.id]?.title ?? 'a task'}` }
     case 'update_task': return { icon: 'edit', text: `Change: ${d.tasks[a.id]?.title ?? 'a task'}${a.due ? ` → ${a.due}` : ''}${a.title ? ` → “${a.title}”` : ''}` }
     case 'edit_layout': return {icon:'layout',text:`Layout on "${a.page}" · ${Array.isArray(a.panels)?a.panels.length:0} panel changes`}
+    case 'open_view': return {icon:'external',text:'Open '+(isView(a.view)?APP_VIEWS[a.view].title:String(a.view))}
+    case 'set_preference': return {icon:'settings',text:(a.enabled?'Turn on ':'Turn off ')+(assistantSettingsKeys[a.setting as keyof typeof assistantSettingsKeys]??a.setting)}
+    case 'adjust_value': return {icon:'gem',text:a.mode==='set'?'Set '+a.value+' to '+a.amount:'Change '+a.value+' by '+a.amount}
     case 'edit_view': return {icon:'database',text:'Edit view on '+a.page}
     case 'edit_block': return {icon:'edit',text:'Edit block on '+a.page+' · '+String(a.text || '').slice(0,80)}
     case 'set_routine': return {icon:'play',text:'Routine '+(a.title || '')+' on '+a.page}
@@ -309,6 +347,26 @@ export function applyAction(a: AiAction): boolean {
   switch (a.type) {
     case 'edit_layout': return editAssistantLayout(a)
     case 'add_tool': return insertAssistantTool(a)
+    case 'open_view': {
+      if (!isView(a.view)) return false
+      openView(a.view)
+      return true
+    }
+    case 'set_preference': {
+      if (typeof a.enabled!=='boolean' || !Object.hasOwn(assistantSettingsKeys,a.setting)) return false
+      const key=a.setting as keyof typeof assistantSettingsKeys
+      act(data=>{data.settings[key]=a.enabled})
+      return true
+    }
+    case 'adjust_value': {
+      if (typeof a.value!=='string' || !Number.isFinite(a.amount) || Math.abs(a.amount)>1e12) return false
+      const value=d.values[a.value] ?? Object.values(d.values).find(v=>norm(v.name)===norm(a.value))
+      if (!value) return false
+      const delta=a.mode==='set'?a.amount-valueNow(value,d.settings.weekStart):a.amount
+      if (!delta || !Number.isFinite(delta)) return false
+      act(data=>{data.values[value.id].log.push({id:uid(),at:Date.now(),delta,note:'Assistant'})})
+      return true
+    }
     case 'edit_view': return editAssistantView(a)
     case 'edit_block': return editAssistantBlock(a)
     case 'set_routine': return editAssistantRoutine(a)
@@ -491,6 +549,7 @@ export async function send(chatId: string, text: string, settings?: Partial<Assi
   push(chatId, { id: uid(), role: 'user', content, at: Date.now() })
   setRun(chatId, { error: null })
   try {
+    const currentView = useApp.getState().current
     for (let round = 0; round <= MAX_LOOKUPS; round++) {
       const d = getData()
       const chat = chatOf(d, chatId)
@@ -500,7 +559,7 @@ export async function send(chatId: string, text: string, settings?: Partial<Assi
         .map(m => ({ role: m.role, content: m.content }))
       const stream = uid()
       setRun(chatId, { stream, text: '', thinking: false })
-      const full = await api.ai.chat(stream, buildSystem(d, chat, useApp.getState().current), history, {
+      const full = await api.ai.chat(stream, buildSystem(d, chat, currentView), history, {
         provider: (chat.provider as any) || undefined, model: chat.model || undefined,
         temperature: st.temperature, maxTokens: LENGTH_TOKENS[st.length], effort: st.effort
       })

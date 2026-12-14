@@ -2,7 +2,7 @@ import { confirmAction } from '../lib/confirmation'
 import { RoutineHistory } from '../components/ButtonActions'
 import { clearSavedFeeds, useFeeds } from '../lib/connections'
 import { useEffect, useLayoutEffect, useState } from 'react'
-import { openView, flushSave, replaceData, setOverlay, setSettings, toast, useApp, useData, act } from '../store'
+import { openView, clearUndoHistory, flushSave, replaceData, setOverlay, setSettings, toast, useApp, useData, act } from '../store'
 import { WorkspacePassword } from '../components/WorkspacePassword'
 import { markdownToBlocks } from '../../../shared/markdown'
 import { newPage, normalize, DEFAULT_PRESETS } from '../lib/defaults'
@@ -15,9 +15,10 @@ import { cleanTag, renameTag, tagChoices, TAG_COLOR } from '../lib/tags'
 import { desktopSpaceName } from '../lib/workspaces'
 import { Button, Modal, IconPickerButton, PreferenceGroup, Segmented, SideIndex, Toggle, useSectionIndex } from '../components/ui'
 import { Icon } from '../components/Icon'
-import { PROVIDERS, type AiConfig } from '../../../shared/ai-core'
+import type { AiConfig } from '../../../shared/ai-core'
+import { ModelSetup } from '../components/ModelSetup'
 import { PlaceSearch } from '../components/PanelKit'
-import { useAssistant } from '../lib/assistant'
+import { purgeUnpinnedChats, useAssistant } from '../lib/assistant'
 
 function Row({ label, sub, children }: { label: string; sub?: string; children: React.ReactNode }): JSX.Element {
   return <div className="set-row"><div className="set-label"><div>{label}</div>{sub && <div className="muted small">{sub}</div>}</div><div className="set-control">{children}</div></div>
@@ -52,6 +53,9 @@ const CLEANUP_OPTIONS = [
 ] as const
 
 function StorageCleanup(): JSX.Element {
+  const recentCount=useData(d=>d.recent.length)
+  const chatCount=useData(d=>d.assistant.chats.filter(chat=>!chat.pinned).length)
+  const hasUndo=useApp(s=>s.canUndo||s.canRedo)
   const completed = useData(d => Object.values(d.tasks).filter(task => task.done).length)
   const clearCompleted = (): void => {
     const ids = Object.values(useApp.getState().data.tasks).filter(task => task.done).map(task => task.id)
@@ -95,7 +99,8 @@ function StorageCleanup(): JSX.Element {
       toast(e instanceof Error ? e.message : 'Could not check the files', { kind: 'error' })
     } finally { setBusy(false) }
   }
-  return <PreferenceGroup label="Storage and cleanup">
+  return <>
+  <PreferenceGroup label="Cached files and revisions">
     {isDesktop && <>
       <StorageBreakdown />
       {CLEANUP_OPTIONS.map(option => <Row key={option.kind} label={option.name} sub={option.detail}>
@@ -108,6 +113,8 @@ function StorageCleanup(): JSX.Element {
         confirm: () => { clearSavedFeeds(); toast('Saved feed cache cleared') }
       })}>Clear cache</Button>
     </Row>
+  </PreferenceGroup>
+  <PreferenceGroup label="Workspace records">
     <Row label="Completed tasks" sub={completed + ' completed across all planners'}>
       <Button small disabled={busy || !completed} onClick={clearCompleted}>Review</Button>
     </Row>
@@ -115,6 +122,65 @@ function StorageCleanup(): JSX.Element {
       <Button small onClick={() => openView('@trash')}>Open Trash</Button>
     </Row>
   </PreferenceGroup>
+    <PreferenceGroup label="Activity">
+      <Row label="Recently opened pages" sub={recentCount+' entries in navigation history'}>
+        <Button small disabled={!recentCount} onClick={()=>confirmAction({title:'Clear recently opened pages?',message:'Clear this list from workspace navigation.',action:'Clear recent pages',
+          confirm:()=>{act(d=>{d.recent=[]},{history:false});toast('Recent page list cleared')}})}>Review</Button>
+      </Row>
+      <Row label="Unpinned Assistant chats" sub={chatCount+' chats that are not pinned'}>
+        <Button small disabled={!chatCount} onClick={()=>confirmAction({title:'Clear unpinned chats?',message:'Pinned chats stay in the Assistant.',action:'Clear chats',
+          confirm:()=>{purgeUnpinnedChats();toast('Unpinned chats cleared')}})}>Review</Button>
+      </Row>
+      {isDesktop && <Row label="Screen-time history" sub="Clear the recorded app totals from this device.">
+        <Button small onClick={()=>confirmAction({title:'Clear screen-time history?',message:'The panel starts counting again from zero if tracking is enabled.',action:'Clear screen time',
+          confirm:()=>{void api.screenTime.clear().then(ok=>toast(ok?'Screen-time history cleared':'Screen-time data is unavailable',{kind:ok?'info':'error'})).catch(()=>toast('Could not clear screen time',{kind:'error'}))}})}>Review</Button>
+      </Row>}
+      <Row label="Undo and redo history" sub="Free the memory used for recent changes in this session.">
+        <Button small disabled={!hasUndo} onClick={()=>confirmAction({title:'Clear undo history?',message:'You will lose the ability to undo or redo recent edits in this session.',action:'Clear history',
+          confirm:()=>{clearUndoHistory();toast('Undo history cleared')}})}>Review</Button>
+      </Row>
+    </PreferenceGroup>
+  </>
+}
+
+function PerformanceSettings(): JSX.Element {
+  const settings=useData(d=>d.settings)
+  const animatedWallpaper=useData(d=>d.desktop.animatedWallpaper===true)
+  const [memory,setMemory]=useState<Awaited<ReturnType<typeof api.memoryUsage>>>()
+  const [reading,read]=useState(false)
+  const [failed,fail]=useState(false)
+  const mb=(bytes:number)=>new Intl.NumberFormat(undefined,{style:'unit',unit:'megabyte',maximumFractionDigits:1}).format(bytes/1048576)
+  return <>
+    <PreferenceGroup label="Memory">
+      {isDesktop && <Row label="App processes" sub={memory ? mb(memory.workingSet)+' resident across '+memory.processes+' processes'+(memory.privateBytes?' · '+mb(memory.privateBytes)+' private memory':'') :
+        failed ? 'Memory could not be read.' : undefined}>
+        <Button small icon="refresh" disabled={reading} onClick={async()=>{
+          read(true);fail(false)
+          try {setMemory(await api.memoryUsage())} catch {fail(true)} finally {read(false)}
+        }}>{reading?'Reading…':'Measure RAM'}</Button>
+      </Row>}
+      <Row label="Undo entries in memory" sub="Smaller limits reduce the number of recent edits kept in RAM.">
+        <select className="input" value={settings.memoryUndoLimit ?? 200} onChange={event=>setSettings(s=>{
+          const count=Number(event.target.value);s.memoryUndoLimit=count===30?30:count===80?80:200
+        })}><option value={30}>30 entries</option><option value={80}>80 entries</option><option value={200}>200 entries</option></select>
+      </Row>
+      <Row label="Keep offline feed copies" sub="Store recent connection results for use offline.">
+        <Toggle checked={settings.saveFeedSnapshots!==false} onChange={enabled=>setSettings(s=>{s.saveFeedSnapshots=enabled})}/>
+      </Row>
+      <Row label="Refresh feeds in the background" sub="Allow regular connection updates while you work in another view.">
+        <Toggle checked={settings.refreshBackgroundFeeds!==false} onChange={enabled=>setSettings(s=>{s.refreshBackgroundFeeds=enabled})}/>
+      </Row>
+    </PreferenceGroup>
+    <PreferenceGroup label="Rendering">
+      <Row label="Efficient desktop panels" sub="Use solid tint and reduce panel transitions and text sizing work.">
+        <Toggle checked={!!settings.efficientPanels} onChange={value=>setSettings(s=>{s.efficientPanels=value})}/>
+      </Row>
+      <Row label="Reduce motion"><Toggle checked={settings.reduceMotion} onChange={value=>setSettings(s=>{s.reduceMotion=value})}/></Row>
+      <Row label="Live wallpaper sampling" sub="Update blurred panels more often for animated wallpapers.">
+        <Toggle checked={animatedWallpaper} onChange={value=>act(d=>{d.desktop.animatedWallpaper=value})}/>
+      </Row>
+    </PreferenceGroup>
+  </>
 }
 
 export function SettingsPage(): JSX.Element {
@@ -232,10 +298,7 @@ export function SettingsPage(): JSX.Element {
           </details>
           <details open className="set-section glass settings-disclosure" data-section="performance">
             <summary><h3>Performance</h3></summary>
-            <Row label="Efficient panel rendering" sub="Use a solid desktop tint and skip panel transitions and automatic text shrinking.">
-              <Toggle checked={!!s.efficientPanels} onChange={value=>set(settings=>{settings.efficientPanels=value})}/>
-            </Row>
-            <Row label="Reduce motion"><Toggle checked={s.reduceMotion} onChange={value=>set(settings=>{settings.reduceMotion=value})}/></Row>
+            <PerformanceSettings />
           </details>
           <details open className="set-section glass settings-disclosure" data-section="assistant">
             <summary><h3>Assistant</h3></summary><AssistantSettings /></details>
@@ -347,56 +410,6 @@ export function SettingsPage(): JSX.Element {
   )
 }
 
-function ProviderRow({ p, cfg, onSaved }: { p: (typeof PROVIDERS)[number]; cfg: AiConfig; onSaved: (c: AiConfig) => void }): JSX.Element {
-  const slot = cfg.providers[p.id]
-  const [key, setKey] = useState('')
-  const [url, setUrl] = useState(slot?.baseUrl ?? p.baseUrl)
-  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null)
-  const [open, setOpen] = useState(false)
-  const check = async (): Promise<void> => {
-    setStatus({ ok: true, text: 'Checking…' })
-    try {
-      const m = await api.ai.models(p.id)
-      setStatus({ ok: true, text: m.length ? `Connected · ${m.length} model${m.length === 1 ? '' : 's'}` : 'Connected, but no models are installed' })
-      if (m.length && !cfg.providers[p.id]?.model) onSaved(await api.ai.setConfig({ target: p.id, model: m[0] }))
-    } catch (e: any) { setStatus({ ok: false, text: e?.message ?? 'Could not connect' }) }
-  }
-  const save = async (patch: { key?: string | null; baseUrl?: string }): Promise<void> => { onSaved(await api.ai.setConfig({ target: p.id, ...patch })); setTimeout(check, 0) }
-  const ready = p.local || p.id === 'custom' ? true : !!slot?.hasKey
-  return (
-    <div className={`provider-row ${open ? 'open' : ''}`}>
-      <button className="provider-head" onClick={() => { setOpen(!open); if (!open && ready) check() }}>
-        <span className={`provider-dot ${slot?.hasKey || (p.local && status?.ok) ? 'on' : ''}`} />
-        <span className="grow">{p.name}</span>
-        <span className="muted small ellipsis">{slot?.model || (p.needsKey ? (slot?.hasKey ? 'Key saved' : 'No key') : '')}</span>
-        {cfg.provider === p.id && <span className="provider-default">Default</span>}
-        <Icon name={open ? 'up' : 'down'} size={13} />
-      </button>
-      {open && (
-        <div className="provider-body">
-          {!p.fixedUrl && <Row label="Server address"><input className="input input-sm w-220" value={url} onChange={(e) => setUrl(e.target.value)} onBlur={() => save({ baseUrl: url })} /></Row>}
-          {(p.needsKey || p.id === 'custom') && (
-            <Row label="API key" sub={slot?.hasKey ? 'Saved and encrypted on this computer' : 'Stored encrypted on this computer, never in exports'}>
-              <input type="password" className="input input-sm w-220" placeholder={slot?.hasKey ? '••••••••••••' : 'Paste key'} value={key} onChange={(e) => setKey(e.target.value)} />
-              <Button small disabled={!key.trim()} onClick={async () => { await save({ key: key.trim() }); setKey('') }}>Save</Button>
-              {slot?.hasKey && <Button small kind="ghost" onClick={() => confirmAction({
-                title: 'Remove saved API key?',
-                message: 'You will need to enter the key again to use this provider.',
-                action: 'Remove key',
-                confirm: () => { void save({ key: null }) }
-              })}>Remove</Button>}
-              {p.keyUrl && !slot?.hasKey && <Button small kind="ghost" icon="external" onClick={() => api.openExternal(p.keyUrl!)}>Get a key</Button>}
-            </Row>
-          )}
-          <Row label="Use for new chats"><Toggle checked={cfg.provider === p.id} onChange={async (v) => { if (v) onSaved(await api.ai.setConfig({ provider: p.id })) }} /></Row>
-          {status && <p className={`small ${status.ok ? 'muted' : 'danger'}`}>{status.text}</p>}
-          {p.local && status && !status.ok && <p className="muted small">Install {p.id === 'ollama' ? <><b>Ollama</b> from ollama.com and run <code>ollama pull llama3.2</code></> : <><b>LM Studio</b> from lmstudio.ai and start its server</>}; it shows up here.</p>}
-        </div>
-      )}
-    </div>
-  )
-}
-
 function PresetEditor(): JSX.Element {
   const presets = useData((d) => d.assistant.settings.presets)
   const set = (fn: (list: AssistantPreset[]) => void): void => act((d) => { fn(d.assistant.settings.presets) }, { key: 'aipresets' })
@@ -427,12 +440,20 @@ function AssistantSettings(): JSX.Element {
   const set = (fn: (s: AssistantSettingsT) => void, key?: string): void => act((d) => { fn(d.assistant.settings) }, key ? { key } : undefined)
   return (
     <>
-      <PreferenceGroup label="Providers and models">
-        {!cfg ? <div className="muted small">Loading…</div> : <div className="provider-list">{PROVIDERS.map(p => <ProviderRow key={p.id} p={p} cfg={cfg} onSaved={setCfg} />)}</div>}
-      </PreferenceGroup>
+      {!cfg ? <div className="muted small">Loading model setup…</div> : <ModelSetup config={cfg} onChange={setCfg} />}
       <Row label="Access" sub={{ none: 'Only what you type in the chat', read: 'Read your workspace and enabled connections', ask: 'Read your sources and review suggested workspace changes', auto: 'Read your sources and apply workspace changes with undo' }[st.access]}>
         <Segmented small value={st.access} onChange={(v) => set((s) => { s.access = v })} options={[{ value: 'none', label: 'Nothing' }, { value: 'read', label: 'Read' }, { value: 'ask', label: 'Ask first' }, { value: 'auto', label: 'Do it' }]} />
       </Row>
+      <PreferenceGroup label="Assistant appearance and context">
+        <Row label="Chat layout"><Segmented small value={st.presentation ?? 'default'} options={[
+          {value:'default',label:'Comfortable'},{value:'compact',label:'Compact'},{value:'reading',label:'Reading'}
+        ]} onChange={presentation=>set(s=>{s.presentation=presentation})}/></Row>
+        <Row label="Sidebar width"><input type="range" aria-label="Assistant sidebar width" min={300} max={600} step={10} value={st.sidebarWidth ?? 380}
+          onChange={event=>set(s=>{s.sidebarWidth=Number(event.target.value)},'assistantwidth')}/><output>{st.sidebarWidth??380} px</output></Row>
+        <Row label="Include the current view" sub="Let the Assistant use the page or app view you are looking at, subject to its access setting.">
+          <Toggle checked={st.includeCurrentView!==false} onChange={includeCurrentView=>set(s=>{s.includeCurrentView=includeCurrentView})}/>
+        </Row>
+      </PreferenceGroup>
       <PreferenceGroup label="Response preferences">
       <Row label="About you" sub="Sent with every chat: who you are, what you are working on, how you like answers">
         <textarea className="input input-area w-320" rows={3} value={st.instructions} placeholder="I'm a student; keep plans light and use 24-hour times." onChange={(e) => set((s) => { s.instructions = e.target.value }, 'aiinstr')} />

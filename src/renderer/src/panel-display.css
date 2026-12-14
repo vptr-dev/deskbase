@@ -402,3 +402,63 @@
   .scoped-appearance-layout > .look-main { grid-row:3; }
   .scoped-appearance-header { gap:8px; }
 }
+
+.instrument-dial {
+  position: relative;
+  display: grid;
+  place-items: center;
+  inline-size: clamp(48px, min(31cqw, 38cqh), 96px);
+  aspect-ratio: 1;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  container-type: inline-size;
+  isolation: isolate;
+}
+.instrument-dial[aria-disabled=true] { cursor: default; }
+.instrument-dial:active { cursor: grabbing; }
+.instrument-dial:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 3px; border-radius: 50%; }
+.instrument-scale { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; fill: none; stroke-width: 4; stroke-linecap: round; }
+.instrument-track { stroke: color-mix(in srgb, currentColor 19%, transparent); }
+.instrument-progress { stroke: var(--accent-ink); transition: stroke-dasharray 120ms ease-out; }
+.instrument-knob {
+  position: absolute;
+  inset: 13%;
+  border-radius: var(--brightness-corner, 50%);
+  border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+  background: linear-gradient(145deg, color-mix(in srgb, var(--card) 84%, currentColor), var(--card));
+  box-shadow: 0 3px 8px rgb(0 0 0 / 20%), inset 0 1px 1px rgb(255 255 255 / 17%);
+}
+.instrument-pointer { position: absolute; inset: 0; rotate: var(--dial-turn); transition: rotate 120ms ease-out; }
+.instrument-pointer::before { content: ''; position: absolute; inset-block-start: 8%; inset-inline-start: calc(50% - 1px); inline-size: 2px; block-size: 14%; border-radius: 2px; background: var(--accent-ink); }
+.instrument-value { position: relative; font-size: clamp(10px, 23cqw, 22px); font-variant-numeric: tabular-nums; line-height: 1; text-align: center; }
+.instrument-dial:active :is(.instrument-pointer,.instrument-progress) { transition: none; }
+.reduce-motion .instrument-dial :is(.instrument-pointer,.instrument-progress) { transition:none; }
+@media (prefers-reduced-motion: reduce) { .instrument-dial :is(.instrument-pointer,.instrument-progress) { transition: none; } }
+.resize-panel-preview { display: grid; gap: 8px; min-width: 0; }
+.resize-preview-box {
+  position: relative;
+  width: var(--preview-width);
+  height: var(--preview-height);
+  min-width: min(110px, 100%);
+  min-height: 88px;
+  max-width: 100%;
+  max-height: 680px;
+  resize: both;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  outline: 1px solid var(--line-strong);
+}
+.resize-preview-body, .resize-preview-box .desk-preview { width: 100%; height: 100%; padding: 0; }
+.desktop-customizer-main .resize-preview-box .desk-preview, .resize-preview-box .desk-preview { padding: 0; min-height: 0; border: 0; }
+.resize-preview-box::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  inset: auto 3px 3px auto;
+  width: 9px;
+  height: 9px;
+  border-inline-end: 2px solid var(--fg-2);
+  border-block-end: 2px solid var(--fg-2);
+  border-end-end-radius: 2px;
+}

@@ -1,4 +1,4 @@
-import { binding, chord, commandIds, type AppCommand } from './lib/keybinds'
+import { binding, chord, commandIds, mainKey, modifierKeys, type AppCommand } from './lib/keybinds'
 import { LayoutViewContext } from './components/ModeSwitch'
 import { TrashPage } from './pages/TrashPage'
 import { applyActions } from './lib/assistant'
@@ -399,14 +399,28 @@ function runAppShortcut(command: AppCommand): void {
 function useShortcuts(): void {
   useEffect(() => {
     let pending: { chord:string; until:number } | undefined
+    const held = new Set<string>()
+    const release = (event: KeyboardEvent): void => { held.delete(mainKey(event)) }
+    const clearHeld = (): void => { held.clear(); pending = undefined }
     const onKey = (e: KeyboardEvent): void => {
       const mod = e.ctrlKey || e.metaKey
       const typing = (e.target as HTMLElement)?.closest?.('input, textarea, [contenteditable]')
       const k = e.key.toLowerCase()
       const edge = splitEdges[k]
       if (e.defaultPrevented || e.isComposing || document.querySelector('.confirm-action')) { pending=undefined; return }
+      if (!modifierKeys.includes(e.key)) held.add(mainKey(e))
       const combo = chord(e)
       const settings = getData().settings
+      if (held.size > 1 && (!typing || mod || e.altKey)) {
+        const together = chord(e, held)
+        const match = commandIds.find(id => binding(settings,id) === together)
+        if (match) {
+          e.preventDefault()
+          if (!e.repeat) runAppShortcut(match)
+          return
+        }
+      }
+      if (modifierKeys.includes(e.key)) return
       if (pending && performance.now() < pending.until) {
         if (['Control','Alt','Shift','Meta'].includes(e.key)) return
         const sequence = pending.chord + ', ' + combo
@@ -478,9 +492,11 @@ function useShortcuts(): void {
       else if (e.altKey && !mod && e.key === 'ArrowRight') { e.preventDefault(); goForward() }
     }
     window.addEventListener('keydown', onKey)
+    window.addEventListener('keyup', release, true)
+    window.addEventListener('blur', clearHeld)
     const onMouse = (e: MouseEvent): void => { if (e.button === 3) goBack(); if (e.button === 4) goForward() }
     window.addEventListener('mouseup', onMouse)
-    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('mouseup', onMouse) }
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('keyup', release, true); window.removeEventListener('blur', clearHeld); window.removeEventListener('mouseup', onMouse) }
   }, [])
 }
 
@@ -590,6 +606,7 @@ function MainApp(): JSX.Element {
   const canUndo = useApp((s) => s.canUndo)
   const canRedo = useApp((s) => s.canRedo)
   const assistantOpen = useAssistant((s) => s.open)
+  const assistantWidth=useData(d=>d.assistant.settings.sidebarWidth ?? 380)
   const assistantVisible = assistantOpen && current !== '@assistant'
   const [locked,setLocked]=useState(false),[bootError,setBootError]=useState('')
   const load=():void=>{setBootError('');api.vaultStatus().then(async v=>{setLocked(v.locked);if(!v.locked)await boot()}).catch(e=>setBootError(e.message))}
@@ -617,7 +634,7 @@ function MainApp(): JSX.Element {
     setSettingsFor(page.id)
   }
   return (
-    <div className={`app ${collapsed ? 'sidebar-collapsed' : ''} ${assistantVisible ? 'assistant-open' : ''}`}>
+    <div className={`app ${collapsed ? 'sidebar-collapsed' : ''} ${assistantVisible ? 'assistant-open' : ''}`} style={{'--assistant-width':assistantWidth+'px'} as React.CSSProperties}>
       <RoutinePromptDialog/>
       <Sidebar pageSettings={canOpenPageSettings && !collapsed ? <Button small kind="ghost" title="Page settings" icon="sliders-horizontal"
         expanded={pageSettingsOpen} onClick={togglePageSettings}>Page settings</Button> : undefined} />

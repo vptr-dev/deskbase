@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { openView, openSettings, toast, useApp, useData } from '../store'
+import { APP_VIEWS, isView, act, openView, openSettings, toast, useApp, useData } from '../store'
 import type { AiConfig, AiProvider } from '../../../shared/ai-core'
 import { PROVIDERS, extractActions, extractToolCalls, providerInfo } from '../../../shared/ai-core'
 import type { AssistantChat } from '../types'
@@ -67,7 +67,20 @@ function Md({ text }: { text: string }): JSX.Element {
 let cfgCache: AiConfig | null = null
 function useAiConfig(): AiConfig | null {
   const [cfg, setCfg] = useState<AiConfig | null>(cfgCache)
-  useEffect(() => { api.ai.getConfig().then((c) => { cfgCache = c; setCfg(c) }).catch(() => {}) }, [])
+  useEffect(() => {
+    let current = true
+    const update = (event: Event): void => {
+      current = false
+      cfgCache = (event as CustomEvent<AiConfig>).detail
+      setCfg(cfgCache)
+    }
+    window.addEventListener('desk:ai-configuration', update)
+    void api.ai.getConfig().then(c => { if (current) { cfgCache = c; setCfg(c) } }).catch(() => {})
+    return () => {
+      current = false
+      window.removeEventListener('desk:ai-configuration', update)
+    }
+  }, [])
   return cfg
 }
 
@@ -156,9 +169,11 @@ const ACCESS_NAME = { none: 'Sees nothing', read: 'Can read', ask: 'Asks before 
 export function ChatView({ chatId, wide }: { chatId: string; wide?: boolean }): JSX.Element {
   const chat = useData((d) => chatOf(d, chatId))
   const access = useData((d) => d.assistant.settings.access)
+  const presentation=useData(d=>d.assistant.settings.presentation ?? 'default')
+  const showContext=useData(d=>d.assistant.settings.includeCurrentView!==false)
   const hasNotion = useData(d => d.connections.some(connection => connection.kind === 'notion' && !connection.off))
   const current = useApp((s) => s.current)
-  const pageTitle = useData((d) => (current && !current.startsWith('@') ? d.pages[current]?.title ?? null : null))
+  const pageTitle = useData(d=>isView(current) ? APP_VIEWS[current].title : current ? d.pages[current]?.title ?? null : null)
   const run = useRun((s) => s.runs[chatId])
   const cfg = useAiConfig()
   const [input, setInput] = useState('')
@@ -196,7 +211,7 @@ export function ChatView({ chatId, wide }: { chatId: string; wide?: boolean }): 
   }
   const visible = chat.messages.filter((m) => !m.tool)
   return (
-    <div className={`chat ${wide ? 'wide' : ''}`}>
+    <div className={`chat ${wide ? 'wide' : ''}`} data-presentation={presentation}>
       <div className="chat-bar">
         {cfg && <ModelPicker chat={chat} cfg={cfg} />}
         <PresetPicker chat={chat} />
@@ -252,7 +267,7 @@ export function ChatView({ chatId, wide }: { chatId: string; wide?: boolean }): 
         {run?.error && <div className="msg error"><Icon name="x" size={13} /> {run.error} <button className="link small" onClick={() => retry(chatId)}>Try again</button></div>}
       </div>
       <div className="assistant-input glass">
-        {pageTitle !== null && access !== 'none' && <div className="context-chip"><Icon name="note" size={12} /> {pageTitle || 'Untitled'}</div>}
+        {showContext && pageTitle !== null && access !== 'none' && <div className="context-chip"><Icon name="note" size={12} /> {pageTitle || 'Untitled'}</div>}
         {blockContext && <div className="assistant-block-context"><Icon name="file-text" size={13} /><span className="ellipsis" title={blockContext}>{blockContext.split('\n')[0]}</span><button type="button" className="icon-btn" aria-label="Remove selected context" onClick={() => setBlockContext('')}><Icon name="x" size={12} /></button></div>}
         <textarea ref={inputRef} rows={2} placeholder={ready ? 'Ask anything, or tell me what to do' : 'Connect a model to start'} value={input} disabled={!ready}
           onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(input) } }} />
@@ -327,14 +342,48 @@ function SidePanel(): JSX.Element {
   const id = useActiveChat()
   const title = useData((d) => chatOf(d, d.assistant.active)?.title ?? '')
   const [listEl, setListEl] = useState<HTMLElement | null>(null)
+  const width=useData(d=>d.assistant.settings.sidebarWidth ?? 380)
+  const drag=useRef<{start:number;width:number;next:number}|null>(null)
+  const saveWidth=(value:number):void=>{
+    const next=Math.max(300,Math.min(600,value))
+    act(d=>{d.assistant.settings.sidebarWidth=next},{history:false})
+  }
+  const stopResize=(element:HTMLElement):void=>{
+    const active=drag.current
+    if(!active)return
+    drag.current=null
+    saveWidth(active.next)
+    element.closest('.app')?.classList.remove('resizing-assistant')
+  }
   return (
     <aside className="assistant" aria-label="Assistant">
+      <div className="assistant-resize no-drag" role="separator" tabIndex={0} aria-orientation="vertical"
+        aria-label="Assistant width" aria-valuemin={300} aria-valuemax={600} aria-valuenow={width}
+        onPointerDown={event=>{
+          if(event.button!==0)return
+          event.preventDefault()
+          event.currentTarget.setPointerCapture(event.pointerId)
+          const next=event.currentTarget.parentElement?.getBoundingClientRect().width ?? width
+          drag.current={start:event.clientX,width:next,next}
+          event.currentTarget.closest('.app')?.classList.add('resizing-assistant')
+        }}
+        onPointerMove={event=>{
+          const active=drag.current
+          if(!active)return
+          active.next=Math.round(Math.max(300,Math.min(600,active.width+active.start-event.clientX)))
+          ;(event.currentTarget.closest('.app') as HTMLElement|null)?.style.setProperty('--assistant-width',active.next+'px')
+        }}
+        onPointerUp={event=>stopResize(event.currentTarget)} onLostPointerCapture={event=>stopResize(event.currentTarget)}
+        onKeyDown={event=>{
+          if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();saveWidth(width+(event.key==='ArrowLeft'?20:-20))}
+          else if(event.key==='Home'||event.key==='End'){event.preventDefault();saveWidth(event.key==='Home'?300:600)}
+        }}/>
       <div className="assistant-head">
         <button className="chat-title no-drag" title="Chats" onClick={(e) => setListEl(e.currentTarget)}>
           <span className="strong ellipsis">{title && title !== 'New chat' ? title : 'Assistant'}</span><Icon name="down" size={12} />
         </button>
         <div className="spacer" />
-        <button className="icon-btn no-drag" title="New chat" onClick={() => newChat()}><Icon name="edit" size={14} /></button>
+        <button className="icon-btn no-drag" title="New chat" onClick={event => { newChat(); event.currentTarget.closest('.assistant')?.querySelector('textarea')?.focus() }}><Icon name="plus" size={14} /></button>
         <button className="icon-btn no-drag" title="Open as a page" onClick={() => openView('@assistant')}><Icon name="expand" size={14} /></button>
         <button className="icon-btn no-drag" title="Close (Ctrl+J)" onClick={toggleAssistant}><Icon name="x" size={14} /></button>
         <div className="caption-space" />

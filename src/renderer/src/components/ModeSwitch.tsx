@@ -12,7 +12,7 @@ type Props = {
 }
 
 /** A mode changes layout controls. The existing content stays interactive. */
-export function ModeSwitch({ scope, editing, onChange, compact, wheelSwitch = false }: Props): JSX.Element {
+export function ModeSwitch({ scope, editing, onChange, compact, wheelSwitch = true }: Props): JSX.Element {
   const control = useRef<HTMLSelectElement>(null)
   const current = useRef({ editing, onChange })
   current.current = { editing, onChange }

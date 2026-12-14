@@ -32,7 +32,7 @@ import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from 'react-dom'
 import { act, batchButtonEdits, getData, openPage, openView, toast, updatePage, useApp, useData } from '../store'
 import { blocksToText, clearSelection, useSelection, type ColumnRef } from '../lib/selection'
-import type { Block, BlockType, Page, PageType, WidgetType } from '../types'
+import type { Block, BlockType, Page, PageType, ViewType, WidgetType } from '../types'
 import { uid } from '../lib/util'
 import { databaseStarters, newDatabase, newPage, typeInfo, type DatabaseStarter } from '../lib/defaults'
 import { openFromClick } from '../lib/tabs'
@@ -41,13 +41,14 @@ import { AutoText, Button, Checkbox, OptionalColor, IconPickerButton, Menu, Menu
 import { Glyph, Icon } from '../components/Icon'
 import { ToolBody } from './ToolBody'
 import { DatabaseView } from './DatabasePage'
+import { VIEW_TYPES } from '../lib/db'
 import {
-  BlockLayoutFields, BookmarkBlock, ButtonBlock, EmbedBlock, EquationBlock, ImageBlock, InlineText, LinkBlock, PagePicker, SyncedBlock, TocBlock, UrlInput,
+  BlockLayoutFields, BookmarkBlock, BreadcrumbBlock, ButtonBlock, EmbedBlock, EquationBlock, ImageBlock, InlineText, LinkBlock, PagePicker, SyncedBlock, TocBlock, UrlInput,
   blockLink, findBlock, imageFromFile, mentionOptions, parseBlockLink, type MentionState
 } from '../components/Blocks'
 
-type SectionStarter = 'p' | 'todo' | 'table'
-interface SlashItem { type: BlockType; label: string; icon: string; hint: string; cols?: number; sectionStart?: SectionStarter; tool?: PageType; creative?: string; category?: string; keywords?: string; panel?: WidgetType; panelConfig?: Record<string, any>; databaseStarter?: DatabaseStarter; tagKey?: string; initial?: Partial<Block>; choices?: SlashItem[] }
+type SectionStarter = 'p' | 'todo' | 'table' | 'meeting'
+interface SlashItem { type: BlockType; label: string; icon: string; hint: string; cols?: number; sectionStart?: SectionStarter; tool?: PageType; creative?: string; category?: string; keywords?: string; panel?: WidgetType; panelConfig?: Record<string, any>; databaseStarter?: DatabaseStarter; databaseView?: ViewType; tagKey?: string; initial?: Partial<Block>; choices?: SlashItem[] }
 const blockGroups: Partial<Record<BlockType, string>> = {
   bullet: 'Lists', number: 'Lists', todo: 'Lists', toggle: 'Lists',
   divider: 'Page layout', columns: 'Page layout', tabs: 'Page layout', section: 'Page layout',
@@ -69,6 +70,7 @@ const SECTION_STARTERS: SlashItem[] = [
   { type:'section', label:'Blank section', icon:'rows', hint:'Group blocks under a title' },
   { type:'section', label:'Text section', icon:'type', hint:'Start with a paragraph', sectionStart:'p' },
   { type:'section', label:'Checklist section', icon:'listChecks', hint:'Start with a to-do item', sectionStart:'todo' },
+  { type:'section', label:'Meeting notes', icon:'calendar', hint:'Agenda, notes, decisions and follow-up', sectionStart:'meeting' },
   { type:'section', label:'Table section', icon:'table', hint:'Start with a table', sectionStart:'table' }
 ]
 
@@ -96,11 +98,20 @@ const DOCUMENT_BLOCKS: SlashItem[] = [
   { type:'columns', label:'Layout', icon:'columns', hint:'Columns', choices:[
     ...[2,3,4,5,6,8,12].map(cols=>({type:'columns' as const,label:cols+' columns',icon:'columns',hint:'',cols}))
   ] },
+  { type:'breadcrumb', label:'Breadcrumb', icon:'folder', hint:'Show the parent page path', category:'Page structure' },
+  { type:'toc', label:'Table of contents', icon:'list', hint:'Jump to headings on this page', category:'Page structure' },
+  { type:'synced', label:'Synced block', icon:'refresh', hint:'Link to an original block', category:'Page structure' },
   { type: 'link', label: 'Link to page', icon: 'pageLink', hint: '' },
   { type:'bookmark', label:'Web content', icon:'bookmark', hint:'Bookmark or embed', choices:[
     {type:'bookmark',label:'Bookmark',icon:'bookmark',hint:''},{type:'embed',label:'Embed',icon:'embed',hint:''}
   ] },
   { type: 'image', label: 'Image', icon: 'image', hint: '' },
+  { type:'embed', label:'Media and files', icon:'file-text', hint:'Paste a link to a file or recording', choices:[
+    {type:'embed',label:'Video',icon:'video',hint:'Video URL',initial:{style:'video'}},
+    {type:'embed',label:'Audio',icon:'volume-2',hint:'Audio URL',initial:{style:'audio'}},
+    {type:'embed',label:'PDF',icon:'file-text',hint:'PDF URL',initial:{style:'pdf'}},
+    {type:'embed',label:'File',icon:'paperclip',hint:'File URL',initial:{style:'file'}}
+  ]},
   { type: 'equation', label: 'Equation', icon: 'sigma', hint: '$$' },
   { type: 'date', label: 'Date', icon: 'calendar', hint: 'Pick a date', category: 'Data and actions' },
   { type: 'divider', label: 'Spacer', icon: 'move-vertical', hint: 'Leave blank space between blocks', initial: { style: 'space' } },
@@ -110,7 +121,8 @@ const DOCUMENT_BLOCKS: SlashItem[] = [
 ]
 
 const PANEL_BLOCKS: SlashItem[] = [
-  { type: 'tool', tool: 'database', label: 'Database', icon: 'database', hint: 'Create a database with custom fields', category: 'Data and sources', tagKey: 'page-type:database' },
+  { type: 'tool', tool: 'database', label: 'Database', icon: 'database', hint: 'Choose a view and start with editable fields', category: 'Data and sources', tagKey: 'page-type:database',
+    choices: VIEW_TYPES.map(view => ({ type:'tool', tool:'database', databaseView:view.type, label:view.name, icon:view.icon, hint:'Create a database with this view' })) },
   ...pageCatalog.flatMap<SlashItem>(item => {
     if (item.creative) return [{ type: item.name === 'Mood board' ? 'mood-board' : 'studio', creative: item.name,
       label: item.name, icon: item.icon, hint: item.desc, category: item.group==='Creative'?'Creativity':item.group, keywords: item.keywords, tagKey: item.tagKey }]
@@ -161,7 +173,7 @@ export function documentPanelCatalog(): SlashItem[] {
     catalog[index] = {
       ...view, hint: view.panel === 'mood-board' ? 'Create a board or link an existing one' : 'Create new or add a ' + liveLabel.toLowerCase(),
       choices: [
-        { ...starter, category: view.label, label: 'Create new' },
+        ...(starter.choices?.map(item => ({ ...item, category: view.label })) ?? [{ ...starter, category: view.label, label: 'Create new' }]),
         { ...view, category: view.label, label: liveLabel }
       ]
     }
@@ -192,20 +204,24 @@ function BlockLibrary({ catalog, panelsOnly, close, choose, templates }: {
   const pins = useData(d => d.settings.blockPins)
   const [family, setFamily] = useState<SlashItem | null>(null)
   const keyOf = (item: SlashItem) =>
-    [item.type, item.initial && item.label, item.tool, item.panel, item.creative, item.cols, item.databaseStarter, item.sectionStart].filter(Boolean).join(':')
+    [item.type, item.initial && item.label, item.tool, item.panel, item.creative, item.cols, item.databaseStarter, item.databaseView, item.sectionStart].filter(Boolean).join(':')
   const entry = (item: SlashItem, group = blockCategory(item)): CatalogEntry => {
     const key = keyOf(item)
     const id = item.choices ? `family:${key}` : key
-    const aliases = item.panel && item.choices ? [id, ...item.choices.map(keyOf)] : [id]
+    const aliases = item.panel && item.choices ? [id, ...item.choices.map(keyOf), ...(item.panel === 'database' ? ['tool:database'] : [])] : [id]
     const pinned = panelsOnly && aliases.some(alias => pins?.includes(alias))
+    const hasDatabaseViews = item.choices?.some(choice => choice.databaseView)
+    const missingSource = item.panel && eligible && !eligible(item.panel)
     return {
       tags: item.databaseStarter || (item.panel && isWorkflowType(item.panel)) || item.label==='Workflow templates' ? ['Workflow'] : undefined,
-      id, label: item.label, icon: item.icon, group, description: item.panel && eligible && !eligible(item.panel) ? item.choices?.[0].hint ?? (item.category === 'Connections' ? 'Set up connection' : item.hint) : item.hint || undefined, tagKey: panelsOnly ? item.tagKey : undefined,
+      id, label: item.label, icon: item.icon, group, description: hasDatabaseViews ? 'Choose a view for a new database' :
+        missingSource ? item.choices?.[0].hint ?? (item.category === 'Connections' ? 'Set up connection' : item.hint) : item.hint || undefined,
+      tagKey: panelsOnly ? item.tagKey : undefined,
       matchesQuery: query => blockMatches(item, query),
       choose: query => {
-        if (item.panel && eligible && !eligible(item.panel)) {
+        if (missingSource) {
           if (item.category === 'Connections') { close(); openView('@connections'); return }
-          if (item.choices) { choose(item.choices[0], query); return }
+          if (item.choices && !hasDatabaseViews) { choose(item.choices[0], query); return }
         }
         const exact = exactBlockChoice(item, query)
         if (item.choices && !exact) setFamily(item)
@@ -271,7 +287,7 @@ const SHORTCUTS: [RegExp, BlockType][] = [
 const TEXT_TYPES = new Set<BlockType>(['p', 'h1', 'h2', 'h3', 'todo', 'bullet', 'number', 'quote', 'callout', 'code', 'toggle', 'toggle-h1', 'toggle-h2', 'toggle-h3'])
 const TOGGLES = new Set<BlockType>(['toggle', 'toggle-h1', 'toggle-h2', 'toggle-h3'])
 /** Blocks with no text line of their own: a new empty line follows them when they are added. */
-const OBJECT_TYPES = new Set<BlockType>(['date', 'divider', 'table', 'columns', 'tabs', 'database', 'toc', 'link', 'bookmark', 'image', 'embed', 'connection', 'panel', 'widget', 'mood-board'])
+const OBJECT_TYPES = new Set<BlockType>(['date', 'divider', 'table', 'columns', 'tabs', 'database', 'toc', 'breadcrumb', 'synced', 'link', 'bookmark', 'image', 'embed', 'connection', 'panel', 'widget', 'mood-board'])
 
 const DIVIDERS = [['line', 'Line'], ['dashed', 'Dashed'], ['dotted', 'Dotted'], ['thick', 'Thick'], ['fade', 'Fade'], ['space', 'Space only']] as const
 
@@ -292,7 +308,12 @@ function sectionDraft(start?: SectionStarter, text = ''): Pick<Block,'type'|'tex
   if (text || start==='p') content.push({ id:uid(),type:'p',text })
   if (start==='todo') content.push({id:uid(),type:'todo',text:''})
   if (start==='table') content.push({id:uid(),type:'table',text:'',rows:[['',''],['','']]})
-  return { type:'section',text:'',cols:[content],open:true }
+  if (start==='meeting') {
+    for (const heading of ['Agenda','Notes','Decisions','Follow-up']) {
+      content.push({id:uid(),type:'h3',text:heading},{id:uid(),type:heading==='Follow-up'?'todo':'p',text:''})
+    }
+  }
+  return { type:'section',text:start==='meeting'?'Meeting notes':'',cols:[content],open:true }
 }
 
 function unwrapLayout(layout: Block, blocks: Block[]): Block[] {
@@ -642,6 +663,19 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly, sectionBody }
       const creative = preset ? creativeBlock(preset, pageId) : undefined
       const tool = creative?.source ?? (s.tool ? newPage(s.tool, s.databaseStarter ? s.label : undefined, pageId, getData().settings.defaultCurrency) : undefined)
       if (tool?.db && s.databaseStarter) tool.db = newDatabase(s.databaseStarter)
+      if (tool?.db && s.databaseView) {
+        const view = tool.db.views[0]
+        const type = s.databaseView
+        view.type = type
+        view.name = VIEW_TYPES.find(item => item.type === type)?.name ?? view.name
+        if (type === 'calendar' || type === 'timeline') view.dateProp = tool.db.props.find(prop => prop.type === 'date')?.id
+        if (type === 'board' || type === 'sections') view.groupBy = tool.db.props.find(prop => prop.type === 'status')?.id
+        if (type === 'checklist') {
+          const check = { id:uid(), name:'Done', type:'checkbox' as const }
+          tool.db.props.unshift(check)
+          view.checkProp = check.id
+        }
+      }
       let nextId = ''
       act(d => {
         const page = d.pages[pageId]
@@ -1110,6 +1144,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly, sectionBody }
           case 'divider': content = <hr className={`hr-${b.style || 'line'}`} />; break
           case 'table': content = <TableBlock block={b} locked={locked} onEdit={(fn) => setBlock(b.id, (x) => { x.rows = x.rows?.length ? x.rows : [['']]; fn(x.rows) }, 'tbl:' + b.id)} />; break
           case 'toc': content = <TocBlock pageId={pageId} />; break
+          case 'breadcrumb': content = <BreadcrumbBlock pageId={pageId}/>; break
           case 'bookmark': content = <BookmarkBlock block={b} locked={locked} set={set} />; break
           case 'image': content = <ImageBlock block={b} locked={locked} set={set} />; break
           case 'studio': case 'mood-board': content = <CreativeStudio block={b} locked={locked} set={set}/>; break
@@ -1121,7 +1156,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly, sectionBody }
           case 'equation': content = <EquationBlock block={b} locked={locked} set={set} />; break
           case 'button': content = <ButtonBlock block={b} locked={locked} set={set} addTodos={(lines) => { let after = b.id; for (const t of lines) after = insertAfter(after, { type: 'todo', text: t, indent: b.indent }) }} />; break
           case 'link': content = <LinkBlock block={b} pageId={pageId} locked={locked} set={set} />; break
-          case 'synced': content = <SyncedBlock block={b} locked={locked} />; break
+          case 'synced': content = <SyncedBlock block={b} locked={locked} set={set} />; break
           case 'tabs': content = <TabsBlock block={b} pageId={pageId} locked={locked} compatibleOnly={compatibleOnly} set={set} />; break
           case 'section': content = <SectionBlock block={b} pageId={pageId} locked={locked} compatibleOnly={compatibleOnly} set={set} />; break
           case 'tool': content = <InlineTool block={b} pageId={pageId} locked={locked} onPick={ref => set(x => { x.ref = ref })} />; break

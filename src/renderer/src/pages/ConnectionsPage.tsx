@@ -16,11 +16,13 @@ import { EventRow, FeedRow } from '../components/PanelKit5'
 
 import { serviceInfo, serviceIds, isService } from '../../../shared/services'
 import { addDesktopWidget } from '../lib/desktop'
+import { providerCallback } from '../../../shared/provider-auth'
 
 const connectionGroups: { title:string; kinds:ConnectionKind[] }[] = [
   {title:'Projects and planning',kinds:['notion','calendar','todoist','trello','asana','clickup','linear','jira','monday','airtable']},
-  {title:'Messages and files',kinds:['mail','slack','figma','miro','dropbox','box','raindrop']},
+  {title:'Messages and files',kinds:['mail','slack','teams','zoom','figma','miro','googledrive','onedrive','sharepoint','dropbox','box','raindrop']},
   {title:'Development',kinds:['github','gitlab','bitbucket','dockerhub','npm','pypi','crates','rubygems','packagist','codex','claude']},
+  {title:'Sales',kinds:['salesforce']},
   {title:'Time tracking',kinds:['toggl','clockify']},
   {title:'Reading and research',kinds:['rss','youtube','openlibrary','stackoverflow','hackernews','devto','huggingface','crossref','europepmc','arxiv','datacite','zenodo']}
 ]
@@ -197,17 +199,93 @@ function CalendarAccount({ c, connected }: { c: Connection; connected: boolean }
   }} />
 }
 
+const browserProviders = new Set<ConnectionKind>(['notion', 'googledrive', 'onedrive', 'sharepoint', 'teams', 'zoom', 'dropbox', 'box', 'gitlab', 'bitbucket'])
+const oauthSetup: Partial<Record<ConnectionKind, string>> = {
+  notion: 'https://www.notion.so/profile/integrations',
+  dropbox: 'https://www.dropbox.com/developers/apps',
+  box: 'https://app.box.com/developers/console',
+  gitlab: 'https://gitlab.com/-/user_settings/applications',
+  bitbucket: 'https://bitbucket.org/account/workspaces/'
+}
+
+function ProviderSignIn({ c }: { c: Connection }): JSX.Element {
+  const [client, setClient] = useState('')
+  const [key, setKey] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [status, setStatus] = useState<{ error?: boolean; text: string }>()
+  const pending = useRef(false)
+  const callback = providerCallback(c.kind)
+  const setup = oauthSetup[c.kind] || (isService(c.kind) ? serviceInfo(c.kind).setup : undefined)
+  const secretRequired = ['notion', 'box', 'bitbucket', 'googledrive'].includes(c.kind)
+  useEffect(() => () => { if (pending.current) void api.conn.cancelAccount(c.id).catch(() => {}) }, [c.id])
+  const connect = async (): Promise<void> => {
+    if (pending.current) return
+    pending.current = true
+    setBusy(true)
+    setStatus({ text: 'Finish signing in in your browser, then return to Deskbase.' })
+    try {
+      const secrets = await api.conn.authorizeProvider(c.id, c.kind, client.trim(), key.trim())
+      clearFeedCache(c.id)
+      useFeeds.setState({ secrets })
+      setKey('')
+      setStatus({ text: c.kind === 'notion' ? 'Signed in. Choose the pages to sync below.' : 'Signed in. Check the connection below.' })
+      const current = getData().connections.find(x => x.id === c.id)
+      if (current && current.kind !== 'notion' && !current.off) void loadFeed(current, true)
+    } catch (error) {
+      setStatus({ error: true, text: error instanceof Error ? error.message.replace(/^Error invoking remote method '.*?': Error: /, '') : 'Sign-in could not finish.' })
+    } finally {
+      pending.current = false
+      setBusy(false)
+    }
+  }
+  return <details className="provider-signin">
+    <summary><Icon name="external" size={14} />Sign in with browser</summary>
+    <div className="provider-signin-fields">
+      <p className="muted small">{c.kind === 'notion' ? 'Register a public Notion integration and share the pages when Notion asks.'
+        : c.kind === 'googledrive' ? 'Enable the Drive API in Google Cloud and create a Desktop app OAuth client.'
+        : c.kind === 'zoom' ? 'Create a native Zoom OAuth app with permission to list meetings.'
+        : 'Register an OAuth app with the provider. Use the redirect address below.'}</p>
+      <div className="row wrap gap-xs">
+        {setup && <Button small kind="ghost" icon="external" onClick={() => api.openExternal(setup)}>Open provider setup</Button>}
+        <Button small kind="ghost" onClick={async () => {
+          try { await navigator.clipboard.writeText(callback); toast('Redirect address copied') }
+          catch { toast('Select the redirect address to copy it.', { kind: 'error' }) }
+        }}>Copy redirect address</Button>
+      </div>
+      <code className="provider-callback">{callback}</code>
+      <label className="setup-field">Client ID<input className="input" disabled={busy} value={client} onChange={event => setClient(event.target.value)} /></label>
+      <label className="setup-field">Client secret{secretRequired ? '' : ' (if required)'}<input className="input" disabled={busy} type="password" autoComplete="off" value={key} onChange={event => setKey(event.target.value)} /></label>
+      <div className="row wrap gap-xs">
+        <Button small kind="primary" disabled={busy || !client.trim() || secretRequired && !key.trim()} onClick={connect}>Continue in browser</Button>
+        {busy && <Button small kind="ghost" onClick={() => api.conn.cancelAccount(c.id)}>Cancel</Button>}
+      </div>
+      {status && <p className={status.error ? 'danger small' : 'muted small'} role={status.error ? 'alert' : 'status'}>{status.text}</p>}
+    </div>
+  </details>
+}
+
 function SecretField({ c, label }: { c: Connection; label: string }): JSX.Element {
   const has = useFeeds((s) => s.secrets.includes(c.id))
   const [val, setVal] = useState('')
+  const [saving, setSaving] = useState(false)
   const pw = c.kind === 'mail' ? mailPreset(c.account?.preset).passwordUrl : undefined
   const link = pw ? { url: pw, label: 'Create an app password' } : isService(c.kind) && serviceInfo(c.kind).setup ? { url: serviceInfo(c.kind).setup!, label: 'Credential setup' } : KEY_LINKS[c.kind]
-  const save = async (v: string | null): Promise<void> => { try { await setSecret(c.id, c.kind==='mail'&&c.account?.preset==='gmail'&&v?v.replace(/\s/g,''):v); setVal(''); void loadFeed(c, true) } catch { toast('Could not save the credential on this device.', { kind: 'error' }) } }
+  const save = async (v: string | null): Promise<void> => {
+    if (saving) return
+    setSaving(true)
+    try {
+      await setSecret(c.id, c.kind === 'mail' && c.account?.preset === 'gmail' && v ? v.replace(/\s/g, '') : v)
+      setVal('')
+      const current = getData().connections.find(x => x.id === c.id)
+      if (v && current && current.kind !== 'notion' && !current.off) void loadFeed(current, true)
+    } catch { toast('Could not save the credential on this device.', { kind: 'error' }) }
+    finally { setSaving(false) }
+  }
   return (
     <Field
       label={label} sub={has ? 'Saved and encrypted on this computer' : c.kind === 'github' ? 'Needed for private repositories and for what is assigned to you' : 'Stored encrypted on this computer, never in exports'}>
       <input type="password" className="input input-sm w-220" placeholder={has ? '••••••••••••' : 'Paste it here'} value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && val.trim()) void save(val.trim()) }} />
-      <Button small disabled={!val.trim()} onClick={() => save(val.trim())}>Save</Button>
+      <Button small disabled={saving || !val.trim()} onClick={() => save(val.trim())}>{saving ? 'Saving…' : 'Save'}</Button>
       {has && <Button small kind="ghost" onClick={() => confirmAction({
         title: 'Remove saved credential?', message: 'This connection will stop refreshing until you connect it again.',
         action: 'Remove credential', confirm: () => { void save(null) }
@@ -239,15 +317,18 @@ function NotionPages({ c }: { c: Connection }): JSX.Element {
   const [list, setList] = useState<NotionPageInfo[] | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [q, setQ] = useState('')
+  const [limit, setLimit] = useState(30)
+  const [selection, setSelection] = useState<string[]>([])
   const find = async (): Promise<void> => {
     setBusy('list')
     try { setList(await api.conn.notionList(c.id)) } catch (e: any) { toast(e?.message ?? 'Could not reach Notion', { kind: 'error' }) } finally { setBusy(null) }
   }
   useEffect(() => { if (has && isDesktop) void find() }, [has])
-  const add = async (p: NotionPageInfo): Promise<void> => {
-    setBusy(p.id)
+  const add = async (pages: string[]): Promise<void> => {
+    setBusy(pages.length === 1 ? pages[0] : 'selection')
     try {
-      const r = await syncFromNotionApi(c.id, [p.id])
+      const r = await syncFromNotionApi(c.id, pages)
+      if (r.pages.length) setSelection(previous => previous.filter(id => !pages.includes(id)))
       if (!r.pages.length) toast(r.warnings[0] ?? 'Nothing came back from Notion', { kind: 'error' })
       else if (r.warnings.length) toast(r.warnings[0])
     } catch (e: any) { toast(e?.message ?? 'Could not reach Notion', { kind: 'error' }) } finally { setBusy(null) }
@@ -258,8 +339,10 @@ function NotionPages({ c }: { c: Connection }): JSX.Element {
     for (const r of Object.values(d.pages)) if (r.rowOf === pageId && r.source?.via === c.id) delete r.source.via
   })
   if (!isDesktop) return <p className="muted small">Notion connections work in the desktop app.</p>
-  if (!has) return <p className="muted small">In Notion, share the pages you want with the integration (••• → Connections), then paste its token above.</p>
-  const shown = (list ?? []).filter((p) => !ids.has(p.id) && (!q || p.title.toLowerCase().includes(q.toLowerCase())))
+  if (!has) return <p className="muted small">Choose the pages during browser sign-in. With an integration token, share each page from its Connections menu in Notion.</p>
+  const remaining = (list ?? []).filter(p => !ids.has(p.id))
+  const selected = selection.filter(id => remaining.some(p => p.id === id))
+  const shown = remaining.filter((p) => !ids.has(p.id) && (!q || p.title.toLowerCase().includes(q.toLowerCase())))
   return (
     <div className="notion-sync">
       {synced.length > 0 && <>
@@ -277,16 +360,20 @@ function NotionPages({ c }: { c: Connection }): JSX.Element {
         <div className="section-label">Shared with this connection</div>
         <Button small kind="ghost" icon="refresh" disabled={busy === 'list'} onClick={find}>{busy === 'list' ? 'Looking…' : 'Look again'}</Button>
       </div>
-      {list && list.length > 8 && <input className="input input-sm" placeholder="Find a page" value={q} onChange={(e) => setQ(e.target.value)} />}
-      {list && !shown.length && <p className="muted small">{list.length ? 'Everything shared is in sync.' : 'Nothing is shared yet. In Notion, open a page, then ••• → Connections → this integration.'}</p>}
-      {shown.slice(0, 40).map((p) => (
+      {list && list.length > 8 && <input className="input input-sm" placeholder="Find a page" value={q} onChange={(e) => { setQ(e.target.value); setLimit(30) }} />}
+      {list && !shown.length && <p className="muted small">{remaining.length ? 'No matching pages.' : list.length ? 'Everything shared is in sync.' : 'Nothing is shared yet. In Notion, open a page, then ••• → Connections → this integration.'}</p>}
+      {selected.length > 0 && <Button small kind="primary" disabled={!!busy} onClick={() => add(selected)}>{busy === 'selection' ? 'Syncing…' : 'Sync selected (' + selected.length + ')'}</Button>}
+      {shown.slice(0, limit).map((p) => (
         <div key={p.id} className="notion-row">
+          <input type="checkbox" aria-label={'Select ' + p.title} checked={selection.includes(p.id)} disabled={!!busy}
+            onChange={event => setSelection(old => event.target.checked ? [...old, p.id] : old.filter(id => id !== p.id))} />
           <Glyph value={p.icon} fallback={p.kind === 'database' ? 'database' : 'file-text'} size={15} />
           <span className="grow ellipsis">{p.title}</span>
           {p.parent && <span className="muted small">{p.parent}</span>}
-          <Button small icon="plus" disabled={!!busy} onClick={() => add(p)}>{busy === p.id ? 'Adding…' : 'Add'}</Button>
+          <Button small icon="plus" disabled={!!busy} onClick={() => add([p.id])}>{busy === p.id ? 'Adding…' : 'Add'}</Button>
         </div>
       ))}
+      {shown.length > limit && <Button small kind="ghost" onClick={() => setLimit(limit + 30)}>Show more pages</Button>}
     </div>
   )
 }
@@ -357,26 +444,29 @@ function ConnCard({ c, open, onToggle }: { c: Connection; open: boolean; onToggl
   }
   const { result, busy } = useFeed(c.id)
   const notionCount = useData((d) => (c.kind === 'notion' ? notionPagesOf(d, c.id).length : 0))
+  const [checked, setChecked] = useState(false)
   const [url, setUrl] = useState(c.url)
   const [repos, setRepos] = useState(c.repos.join(', '))
   const service = isService(c.kind) ? serviceInfo(c.kind) : undefined
   const info = CONN_INFO[c.kind]
   const needsSetup = !c.off && ((!hasCredential && (c.kind === 'mail' || c.kind === 'notion' || c.kind === 'todoist' ||
-    (service?.secret && !service.secret.includes('optional')) || (c.kind === 'calendar' && !c.url))) || (c.kind === 'rss' && !c.url))
+    (service?.secret && !service.secret.includes('optional')) || (c.kind === 'calendar' && !url.trim()))) || (c.kind === 'rss' && !url.trim()))
   const st = needsSetup ? { text: 'Finish setup', bad: false } : statusOf(c, result, busy, notionCount)
   const title = c.name || (c.kind === 'mail' ? c.account?.user || mailPreset(c.account?.preset).name : c.kind !== 'notion' && result?.ok ? result.title : '') || info.name
-  const saveUrl = (): void => {
+  const saveUrl = (refresh = true): void => {
     const v = url.trim()
-    if (v === c.url) return
+    if (v === getData().connections.find(x => x.id === c.id)?.url) return
     patchConnection(c.id, (x) => { x.url = v })
-    setTimeout(() => { const now = getData().connections.find((x) => x.id === c.id); if (now) void loadFeed(now, true) }, 0)
+    const current = getData().connections.find(x => x.id === c.id)
+    if (refresh && current && !current.off) void loadFeed(current, true)
   }
-  const saveRepos = (): void => {
+  const saveRepos = (refresh = true): void => {
     const list = [...new Set(repos.split(/[\s,]+/).map(repoOf).filter((x): x is string => !!x))]
     setRepos(list.join(', '))
-    if (list.join() === c.repos.join()) return
+    if (list.join() === getData().connections.find(x => x.id === c.id)?.repos.join()) return
     patchConnection(c.id, (x) => { x.repos = list })
-    setTimeout(() => { const now = getData().connections.find((x) => x.id === c.id); if (now) void loadFeed(now, true) }, 0)
+    const current = getData().connections.find(x => x.id === c.id)
+    if (refresh && current && !current.off) void loadFeed(current, true)
   }
   return (
     <div className={`conn-card ${open ? 'open' : ''} ${c.off ? 'off' : ''}`}>
@@ -394,30 +484,49 @@ function ConnCard({ c, open, onToggle }: { c: Connection; open: boolean; onToggl
       {open && (
         <div className="conn-body">
           {result && (result.ok || result.offlineAt) && <div className="field-note">Last successful refresh · {new Date(result.offlineAt || result.at).toLocaleString()}</div>}
-          <Field label="Name"><input className="input input-sm w-220" value={c.name} placeholder={(c.kind !== 'notion' && result?.title) || info.name} onChange={(e) => patchConnection(c.id, (x) => { x.name = e.target.value }, 'conn-name-' + c.id)} /></Field>
+          {isDesktop && browserProviders.has(c.kind) && <ProviderSignIn c={c} />}
           {c.kind === 'calendar' && <CalendarAccount c={c} connected={signedIn} />}
           {((c.kind === 'calendar' && !signedIn) || c.kind === 'rss') && (
             <Field label={c.kind === 'calendar' ? 'Calendar link (ICS)' : 'Feed address'} sub={ADDRESS_HINT[c.kind]}>
-              <input className="input input-sm w-320" autoFocus={c.kind === 'rss' && !c.url} value={url} placeholder={c.kind === 'calendar' ? 'https://… .ics' : 'https://…'} onChange={(e) => setUrl(e.target.value)} onBlur={saveUrl} onKeyDown={(e) => { if (e.key === 'Enter') saveUrl() }} />
+              <input className="input input-sm w-320" autoFocus={c.kind === 'rss' && !c.url} value={url} placeholder={c.kind === 'calendar' ? 'https://… .ics' : 'https://…'} onChange={(e) => setUrl(e.target.value)} onBlur={() => saveUrl()} onKeyDown={(e) => { if (e.key === 'Enter') saveUrl() }} />
             </Field>
           )}
           {service?.field && <Field label={service.field}><input className="input input-sm w-320" value={url} placeholder={service.example}
-            onChange={e => setUrl(e.target.value)} onBlur={saveUrl} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }} /></Field>}
+            onChange={e => setUrl(e.target.value)} onBlur={() => saveUrl()} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }} /></Field>}
           {c.kind==='trello'&&isDesktop&&<TrelloConsent/>}
           {service?.secret && (isDesktop ? <SecretField c={c} label={service.secret} /> : <p className="small muted">Open the Windows app to connect this account.</p>)}
           {c.kind === 'github' && <>
             <Field label="Repositories" sub="owner/name, separated by commas. Leave empty for everything assigned to you.">
-              <input className="input input-sm w-320" autoFocus={!c.repos.length} value={repos} placeholder="facebook/react, owner/name" onChange={(e) => setRepos(e.target.value)} onBlur={saveRepos} onKeyDown={(e) => { if (e.key === 'Enter') saveRepos() }} />
+              <input className="input input-sm w-320" autoFocus={!c.repos.length} value={repos} placeholder="facebook/react, owner/name" onChange={(e) => setRepos(e.target.value)} onBlur={() => saveRepos()} onKeyDown={(e) => { if (e.key === 'Enter') saveRepos() }} />
             </Field>
             <SecretField c={c} label="Token" />
           </>}
           {c.kind === 'notion' && <SecretField c={c} label="Integration token" />}
           {c.kind === 'todoist' && <SecretField c={c} label="API token" />}
           {c.kind === 'mail' && <MailFields c={c} />}
+          {c.kind === 'notion' ? <NotionPages c={c} /> : <>
+            <div className="conn-setup-actions">
+              <Button small icon="refresh" disabled={busy || c.off || needsSetup} onClick={() => {
+                saveUrl(false)
+                if (c.kind === 'github') saveRepos(false)
+                const current = getData().connections.find(x => x.id === c.id)
+                if (current) { setChecked(true); void loadFeed(current, true) }
+              }}>{busy ? 'Checking…' : 'Check connection'}</Button>
+              {!busy && result && <span className={result.ok ? 'muted small' : 'danger small'} role="status">
+                {result.ok ? checked ? 'Connected · ' + ((result.events?.length || result.items?.length || 0) + ' results') : '' : result.error}
+              </span>}
+            </div>
+            {!c.off && <Preview c={c} />}
+          </>}
+          <details className="provider-signin">
+            <summary><Icon name="settings" size={14} />Connection preferences</summary>
+            <div className="provider-signin-fields">
+              <Field label="Name"><input className="input input-sm" value={c.name} placeholder={(c.kind !== 'notion' && result?.title) || info.name} onChange={(e) => patchConnection(c.id, (x) => { x.name = e.target.value }, 'conn-name-' + c.id)} /></Field>
           {c.kind !== 'notion' && <Field label="Color"><ColorDots value={c.color} colors={CONN_COLORS} onChange={(v) => patchConnection(c.id, (x) => { x.color = v })} /></Field>}
           <Field label="Pause refresh until"><input className="input input-sm" type="date" value={c.pauseUntil || ''} onChange={e=>patchConnection(c.id,x=>{x.pauseUntil=e.target.value||undefined})}/></Field>
           <Field label="Automatic refresh" sub={c.off ? 'Paused: not checked and not shown' : undefined}><Toggle checked={!c.off} onChange={(v) => patchConnection(c.id, (x) => { if (v) delete x.off; else x.off = true })} /></Field>
-          {c.kind === 'notion' ? <NotionPages c={c} /> : !c.off && <Preview c={c} />}
+            </div>
+          </details>
           <div className="row end mt-sm wrap">
             <Button small icon="plus" onClick={() => setChoosingPage(true)}>Add to a page</Button>
             {isService(c.kind) && <Button small icon="plus" onClick={async () => {

@@ -187,6 +187,26 @@ class Importer {
       case 'divider': this.push(out, 'divider', '', 0); return
       case 'code': this.push(out, 'code', plain(v.rich_text), indent); return
       case 'equation': this.push(out, 'equation', v.expression ?? '', indent); return
+      case 'meeting_notes': case 'transcription': {
+        const notes: Block[] = []
+        const fields = [['Summary', 'summary_block_id'], ['Notes', 'notes_block_id'], ['Transcript', 'transcript_block_id']]
+        for (const [label, key] of fields) {
+          const id = v.children?.[key]
+          if (typeof id !== 'string' || !/^[a-f0-9-]{32,36}$/i.test(id)) continue
+          try {
+            const content = await this.blocks(id, page, depth)
+            if (content.length) { this.push(notes, 'h3', label, 0); notes.push(...content) }
+          } catch (error) {
+            if (error instanceof Error && error.message === 'LIMIT') throw error
+            this.warnings.push('Some Notion meeting content could not be read with this connection.')
+          }
+        }
+        const fallback = 'https://www.notion.so/' + b.id.replace(/-/g, '')
+        if (!notes.length) this.push(notes, 'bookmark', 'Open meeting notes in Notion', 0, { url:fallback })
+        this.push(out, 'section', plain(v.title) || 'Meeting notes', indent, { cols:[notes], open:true })
+        return
+      }
+      case 'breadcrumb': this.push(out,'breadcrumb','',indent); return
       case 'table_of_contents': this.push(out, 'toc', '', indent); return
       case 'table': {
         const rows = (await this.children(b.id)).filter((r) => r.type === 'table_row').map((r) => (r.table_row?.cells ?? []).map((c: any) => plain(c)))
@@ -199,8 +219,11 @@ class Importer {
       }
       case 'embed': case 'video': case 'audio': case 'pdf': case 'file': {
         const url = v.url ?? v.external?.url
-        if (publicUrl(url)) this.push(out, 'embed', '', indent, { url })
-        else this.stats.skipped++
+        if (publicUrl(url)) this.push(out, 'embed', plain(v.caption), indent, { url, ...(t==='embed'?{}:{style:t}) })
+        else if (v.type === 'file' && typeof b.id === 'string') {
+          const title = plain(v.caption) || v.name || 'Open ' + t + ' in Notion'
+          this.push(out, 'bookmark', title, indent, { url:'https://www.notion.so/' + b.id.replace(/-/g, '') })
+        } else this.stats.skipped++
         return
       }
       case 'image': {

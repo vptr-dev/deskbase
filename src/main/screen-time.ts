@@ -2,10 +2,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { app, ipcMain, powerMonitor } from 'electron'
 import { dataDir } from './storage'
+import { hasForegroundPlayback, observePlayback } from './media'
 import { lockedData, readStored, writeStored } from './vault'
-import { localDay, screenTimeSummary, type ScreenTimeDays, type ScreenTimeReading } from '../shared/desktop-media'
+import { localDay, screenTimePeriod, screenTimeSummary, type ScreenTimeDays, type ScreenTimeReading } from '../shared/desktop-media'
 
-type Foreground = () => string | undefined
+type Foreground = () => {name:string;process:string;media:boolean} | undefined
 
 function foregroundReader(): Foreground | undefined {
   if (process.platform !== 'win32') return
@@ -18,24 +19,50 @@ function foregroundReader(): Foreground | undefined {
     const open = kernel.func('intptr_t __stdcall OpenProcess(uint32_t, bool, uint32_t)')
     const query = kernel.func('bool __stdcall QueryFullProcessImageNameW(intptr_t, uint32_t, void *, void *)')
     const close = kernel.func('bool __stdcall CloseHandle(intptr_t)')
+    const getWindow = user32.func('intptr_t __stdcall GetWindow(intptr_t, uint32_t)')
+    const titleOf = user32.func('int __stdcall GetWindowTextW(intptr_t, void *, int)')
+    const bytes = Buffer.alloc(4096)
+    const number = Buffer.alloc(4)
+    const title = Buffer.alloc(1024)
+    const names = new Map<number,{name:string;until:number}>()
+    const executable = (window: number): string | undefined => {
+      if (!processId(window, number)) return
+      const pid = number.readUInt32LE(0)
+      const cached = names.get(pid)
+      if (cached && cached.until > Date.now()) return cached.name
+      const handle = pid && open(0x1000, false, pid)
+      if (!handle) return
+      try {
+        number.writeUInt32LE(bytes.length / 2)
+        if (!query(handle, 0, bytes, number)) return
+        const filename = bytes.toString('utf16le', 0, number.readUInt32LE(0) * 2)
+        const name = path.win32.basename(filename).replace(/\.exe$/i, '').slice(0, 100)
+        if (names.size >= 64) names.delete(names.keys().next().value!)
+        names.set(pid,{name,until:Date.now()+60000})
+        return name
+      } finally { close(handle) }
+    }
     return () => {
       const window = foreground()
       if (!window) return
-      const id = Buffer.alloc(4)
-      if (!processId(window, id)) return
-      const pid = id.readUInt32LE(0)
-      if (!pid) return
-      // PROCESS_QUERY_LIMITED_INFORMATION reads only the executable name.
-      const handle = open(0x1000, false, pid)
-      if (!handle) return
-      try {
-        const buffer = Buffer.alloc(4096)
-        const length = Buffer.alloc(4)
-        length.writeUInt32LE(buffer.length / 2)
-        if (!query(handle, 0, buffer, length)) return
-        const filename = buffer.toString('utf16le', 0, length.readUInt32LE(0) * 2)
-        return path.win32.basename(filename, '.exe').replace(/\.exe$/i, '').slice(0, 100)
-      } finally { close(handle) }
+      let name = executable(window)
+      if (name?.toLowerCase() === 'applicationframehost') {
+        let child = getWindow(window, 5)
+        for (let i=0;child && i<24;i++,child=getWindow(child,2)) {
+          const appName=executable(child)
+          if (appName && appName.toLowerCase() !== 'applicationframehost') { name=appName;break }
+        }
+      }
+      if (name && /^(?:msedge|msedge_proxy|chrome|chrome_proxy|firefox|brave|ApplicationFrameHost)$/i.test(name)) {
+        const length=titleOf(window,title,title.length/2)
+        if (length>0) {
+          const caption=title.toString('utf16le',0,length*2)
+          // Keep only known service names, never the page title.
+          const service = /^(Netflix|Disney\+|Prime Video|Spotify|YouTube)(?:\s*[-–—|]|$)|[|–—]\s*(Netflix|Disney\+|Prime Video|Spotify|YouTube)(?:\s*[-–—]|$)/i.exec(caption)
+          if (service) return {name:service[1] || service[2],process:name,media:true}
+        }
+      }
+      return name ? {name,process:name,media:/netflix|spotify|vlc|mediaplayer/i.test(name)} : undefined
     }
   } catch { return undefined }
 }
@@ -82,14 +109,18 @@ export function registerScreenTime(): void {
   }
   const sample = (): void => {
     const state = panelSettings.present && readForeground ? load() : undefined
-    if (!state || !running(state) || powerMonitor.getSystemIdleState(60) !== 'active') {
+    const idle = powerMonitor.getSystemIdleState(60)
+    if (!state || !running(state) || idle === 'locked') {
+      observePlayback(false)
       if (previous && !lockedData(dir)) flush()
       previous = undefined
       return
     }
     const at = Date.now()
-    let name: string | undefined
-    try { name = readForeground?.() } catch { /* The foreground process can exit during sampling. */ }
+    let foreground: ReturnType<Foreground>
+    try { foreground = readForeground?.() } catch { /* The foreground process can exit during sampling. */ }
+    observePlayback(foreground?.media===true && powerMonitor.getSystemIdleTime()>=30)
+    const name=foreground && (idle==='active' || foreground.media && hasForegroundPlayback(foreground.process,foreground.name)) ? foreground.name : undefined
     const last = previous
     previous = name ? { name, at } : undefined
     const seconds = last ? Math.floor((at - last.at) / 1000) : 0
@@ -97,15 +128,14 @@ export function registerScreenTime(): void {
     const bucket = state.days[localDay(new Date(last.at))] ??= {}
     const before = Object.hasOwn(bucket, last.name) ? bucket[last.name] : 0
     Object.defineProperty(bucket, last.name, { value: before + seconds, writable: true, enumerable: true, configurable: true })
-    const cutoff = new Date(at)
-    cutoff.setDate(cutoff.getDate() - 30)
-    for (const day of Object.keys(state.days)) if (day < localDay(cutoff)) delete state.days[day]
     dirty = true
-    if (at - written > 15000) flush()
+    if (at - written > 30000) flush()
   }
-  ipcMain.handle('screen-time:read', (_event, days: number): ScreenTimeReading => {
+  ipcMain.handle('screen-time:read', (_event, range: unknown): ScreenTimeReading => {
     const state = load()
-    return { available: !!readForeground && !!state, enabled: running(state), ...screenTimeSummary(state?.days ?? {}, days === 7 ? 7 : 1) }
+    const period=screenTimePeriod(range)
+    const summary=screenTimeSummary(state?.days??{},period.value,new Date(),typeof range==='number')
+    return {available:!!readForeground&&!!state,enabled:running(state),...summary,apps:summary.apps.slice(0,12)}
   })
   ipcMain.handle('screen-time:enable', (_event, enabled: boolean): boolean => {
     const state = readForeground && typeof enabled === 'boolean' ? load() : undefined
@@ -115,9 +145,20 @@ export function registerScreenTime(): void {
     if (!enabled) flush()
     return true
   })
+  ipcMain.handle('screen-time:clear', (): boolean => {
+    const state = load()
+    if (!state) return false
+    const backup = state.days
+    state.days = {}
+    previous = undefined
+    dirty = true
+    if (flush()) return true
+    state.days = backup
+    return false
+  })
   const timer = setInterval(sample, 5000)
   timer.unref()
-  powerMonitor.on('lock-screen', () => { previous = undefined; flush() })
-  powerMonitor.on('suspend', () => { previous = undefined; flush() })
+  powerMonitor.on('lock-screen', () => { previous = undefined; observePlayback(false); flush() })
+  powerMonitor.on('suspend', () => { previous = undefined; observePlayback(false); flush() })
   app.on('will-quit', () => { clearInterval(timer); flush() })
 }

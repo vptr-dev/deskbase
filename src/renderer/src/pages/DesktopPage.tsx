@@ -11,7 +11,7 @@ import { requiresWindowsPanel, resetDesktopPanelAppearance } from '../../../shar
 import { databaseDisplay, type DatabaseDisplay } from '../../../shared/database-display'
 import { desktopTitleLayout } from '../../../shared/panel-layout'
 import { LayoutViewContext, ModeSwitch } from '../components/ModeSwitch'
-import { canonicalPanelSource, desktopPanelConfig, linkedPanel, editLinkedPanel, openPanelSource, panelSourceKey, panelSources, type NamedPanel, type WidgetSource } from '../lib/widgetSources'
+import { canonicalPanelSource, desktopPanelConfig, patchPanelPresentation, linkedPanel, editLinkedPanel, openPanelSource, panelSourceKey, panelSources, type NamedPanel, type WidgetSource } from '../lib/widgetSources'
 import { PanelSourcePicker } from '../components/PanelSourcePicker'
 import { categoryRank, desktopAvailability, missingPanelHint } from '../lib/panelAvailability'
 import { isWorkflowType } from '../lib/workflowBlocks'
@@ -28,7 +28,7 @@ import { NewWorkspace } from '../components/NewWorkspace'
 import { act, getData, toast, useData } from '../store'
 import type { DeskWidget, PanelPlacement, WidgetStyle, WidgetType } from '../types'
 import { api, type DisplayInfo, isDesktop } from '../lib/api'
-import { activePanels, panelInWorkspace, addDesktopWidget, desktopPanelCopy, desktopPanelName, panelSize, pasteDesktopPanels, patchDesk, removeSpace, runCommand, setDeskEditing, switchSpace, useDesk } from '../lib/desktop'
+import { activePanels, panelInWorkspace, addDesktopWidget, applyDesktopLook, desktopPanelCopy, desktopPanelName, panelSize, pasteDesktopPanels, patchDesk, removeSpace, runCommand, setDeskEditing, switchSpace, useDesk } from '../lib/desktop'
 import { currentAppWorkspace, desktopSpaceName, desktopSpaces } from '../lib/workspaces'
 import { widgetClass, widgetVars } from '../lib/widgetStyle'
 import { WidgetBody, WIDGETS, widgetDef, widgetTitle } from '../components/Widgets'
@@ -285,21 +285,22 @@ function ScreenMap({ widgets, displays, selected, bulkSelected, onSelect, readOn
 type Patch = (fn: (x: DeskWidget) => void, key?: string) => void
 
 /** The panel drawn inside the app, the same way it looks on the desktop. */
-function Preview({ w, st, patch, displays, max = 300, dimensions }: {
-  w: DeskWidget; st: WidgetStyle; patch: Patch; displays: DisplayInfo[]; max?: number; dimensions?: { width: number; height: number }
+function Preview({ w, st, patch, displays, max = 300, dimensions, fit = true }: {
+  w: DeskWidget; st: WidgetStyle; patch: Patch; displays: DisplayInfo[]; max?: number; fit?: boolean; dimensions?: { width: number; height: number }
 }): JSX.Element {
   const d = useData((x) => x)
   const preview = useRef<HTMLDivElement>(null)
+  useEffect(()=>{if(preview.current)applyDesktopLook(preview.current,st,!!d.settings.efficientPanels,d.settings.reduceMotion)},[st,d.settings.efficientPanels,d.settings.reduceMotion])
   const [width, setWidth] = useState(max)
   useEffect(() => {
     const element = preview.current
-    if (!element) return
+    if (!element || !fit) return
     const observer = new ResizeObserver(([entry]) => { if (entry) setWidth(Math.max(1, entry.contentRect.width)) })
     observer.observe(element)
     return () => observer.disconnect()
-  }, [])
+  }, [fit])
   const r = dimensions || rectOf(w, displays)
-  const k = Math.min(1, Math.min(width, max) / r.width, 240 / r.height)
+  const k = fit ? Math.min(1, Math.min(width, max) / r.width, 240 / r.height) : 1
   const link = w.config.deskLink as WidgetSource | undefined
   const title = (link ? desktopPanelName(w,d) : widgetTitle(w,d,true)) || (st.desktopDetails?.headerMark ? widgetDef(w.type).name : '')
   const source = link ? linkedPanel(d, link) : undefined
@@ -318,6 +319,37 @@ function Preview({ w, st, patch, displays, max = 300, dimensions }: {
       </div>
     </div>
   )
+}
+
+function ResizablePanelPreview({w,st,patch,displays}: {w:DeskWidget;st:WidgetStyle;patch:Patch;displays:DisplayInfo[]}): JSX.Element {
+  const actual = rectOf(w,displays)
+  const box = useRef<HTMLDivElement>(null)
+  const [size,setSize] = useState({width:Math.min(360,actual.width),height:Math.min(260,actual.height)})
+  useEffect(()=>{
+    if (!box.current) return
+    const observer=new ResizeObserver(([entry])=>{
+      if (!entry) return
+      const next={width:Math.round(entry.contentRect.width),height:Math.round(entry.contentRect.height)}
+      if (next.width && next.height) setSize(old=>next.width===old.width&&next.height===old.height?old:next)
+    })
+    observer.observe(box.current)
+    return ()=>observer.disconnect()
+  },[])
+  const reset = ():void => {
+    if (!box.current) return
+    box.current.style.removeProperty('width')
+    box.current.style.removeProperty('height')
+  }
+  return <div className="resize-panel-preview">
+    <div className="row between wrap gap-xs">
+      <output className="muted small" aria-label="Preview size">{size.width} × {size.height} px</output>
+      <Button small kind="ghost" onClick={reset}>Reset preview size</Button>
+    </div>
+    <div className="resize-preview-box" ref={box} aria-label="Resizable panel preview"
+      style={{'--preview-width':Math.min(360,actual.width)+'px','--preview-height':Math.min(260,actual.height)+'px'} as React.CSSProperties}>
+      <div className="resize-preview-body" ref={node=>{if(node)node.inert=true}}><Preview w={w} st={st} patch={patch} displays={displays} dimensions={size} fit={false}/></div>
+    </div>
+  </div>
 }
 
 function DesktopPanelContent({ w, patch }: { w: DeskWidget; patch: Patch }): JSX.Element {
@@ -397,17 +429,17 @@ function ContentFields({ w, patch }: { w: DeskWidget; patch: Patch }): JSX.Eleme
   const owner = origin?.page ? data.pages[origin.page] : undefined
   const choices = useMemo(()=>choosing ? panelSources(data,panel=>widgetTitle(panel,data)?.trim() || widgetDef(panel.type).name)
     .filter(choice=>{const root=canonicalPanelSource(data,choice.source);return !isWorkflowType(choice.type) && root && (root.page!==null || root.id!==w.id)}) : [],[data,choosing,w.id])
-  const panel = source ? { ...source, config: origin?.pageView ? { ...source.config, ...w.config.sourceView } : source.config } : w
+  const panel = source ? { ...source, config: desktopPanelConfig(source,w) } : w
   const edit = (recipe: (config: Record<string, any>) => void, key?: string): void => {
     if (!link) { patch(widget => recipe(widget.config), key); return }
     if (!source) return
     if (origin?.pageView) {
-      patch(widget => {
-        const config = { ...structuredClone(source.config), ...widget.config.sourceView }
+      patch(widget => patchPanelPresentation(source.config,widget.config,config=>{
+        const fixed=['pageId','dbId','calendarSourceIds']
+        const original=fixed.map(name=>config[name])
         recipe(config)
-        widget.config.sourceView = Object.fromEntries(Object.entries(config).filter(([name, value]) =>
-          !['pageId', 'dbId', 'calendarSourceIds'].includes(name) && JSON.stringify(value) !== JSON.stringify(source.config[name])))
-      }, key)
+        fixed.forEach((name,index)=>{if(original[index]===undefined)delete config[name];else config[name]=original[index]})
+      }),key)
     } else if (!owner?.locked) act(d => editLinkedPanel(d, link, recipe), { key })
   }
   return <>
@@ -550,22 +582,13 @@ function DesktopAppearanceEditor({ panel, displays, patch, onBack, draft }: {
   draft?: boolean
 }): JSX.Element {
   const data = useData(d=>d)
-  const [size,setSize] = useState<'current'|'compact'|'wide'>('current')
   return <DesktopPanelAppearancePage name={desktopPanelName(panel,data)}
     style={desktopPanelStyle(panel,data,true)} own={panel.style}
     set={changes=>patch(item=>{item.style={...item.style,...changes}},'dstyle:'+panel.id)}
     onBack={onBack} onReset={()=>patch(resetDesktopPanelAppearance)} draft={draft}
     canReset={Object.keys(panel.style).some(key=>key!=='desktopDetails') ||
       !!panel.config.deskLink && panel.config.followDesktopAppearance !== true}
-    preview={<>
-      <Segmented small value={size} onChange={setSize} options={[
-        {value:'current',label:'Current'},{value:'compact',label:'Compact'},{value:'wide',label:'Wide'}
-      ]}/>
-      <div className="appearance-preview-panel" ref={node=>{if(node)node.inert=true}}>
-        <Preview w={panel} st={desktopPanelStyle(panel,data)} displays={displays} patch={patch}
-          dimensions={size==='compact'?{width:176,height:128}:size==='wide'?{width:320,height:160}:undefined}/>
-      </div>
-    </>}/>
+    preview={<ResizablePanelPreview key={panel.id} w={panel} st={desktopPanelStyle(panel,data)} displays={displays} patch={patch}/>}/>
 }
 
 function DesktopLayoutFields({ w, patch }: { w: DeskWidget; patch: Patch }): JSX.Element {
@@ -908,7 +931,6 @@ function PanelCoordinate({ label, value, min, save }: { label: string; value: nu
 
 function Inspector({ w, displays, editing, onAppearance, appearanceOpen }: { w: DeskWidget; displays: DisplayInfo[]; editing: boolean; onAppearance: (id:string, button:HTMLButtonElement)=>void; appearanceOpen?:boolean }): JSX.Element {
   const [tab, setTab] = useState<'content' | 'layout' | 'style' | 'place' | 'stack'>('content')
-  const [size,setSize]=useState<'actual'|'compact'|'wide'>('actual')
   const [preview, setPreview] = useState(true)
   const data = useData(d => d)
   const patch: Patch = (fn, key) => patchDesk(w.id, fn, key)
@@ -920,9 +942,7 @@ function Inspector({ w, displays, editing, onAppearance, appearanceOpen }: { w: 
             onClick={() => setPreview(value => !value)}>{preview ? 'Hide preview' : 'Show preview'}</Button> : <strong>Preview</strong>}
         </div>
         {preview && !appearanceOpen && <>
-          <Segmented small value={size} onChange={setSize} options={[{value:'actual',label:'Current'},{value:'compact',label:'Compact'},{value:'wide',label:'Wide'}]}/>
-          <LayoutViewContext.Provider value={!editing}><Preview w={w} st={desktopPanelStyle(w, data)} patch={patch} displays={displays}
-            dimensions={size==='compact'?{width:176,height:128}:size==='wide'?{width:320,height:160}:undefined}/></LayoutViewContext.Provider>
+          <LayoutViewContext.Provider value={!editing}><ResizablePanelPreview key={w.id} w={w} st={desktopPanelStyle(w,data)} patch={patch} displays={displays}/></LayoutViewContext.Provider>
         </>}
       </div>
       {editing && <div className="desk-inspector-fields">
@@ -1211,7 +1231,7 @@ function AddPanel({ onClose }: { onClose: () => void }): JSX.Element {
             }}>Use independent settings</Button>}
           </div> : !showDraft ? <p className="muted small">Choose a panel to preview it.</p> : <>
           <div className="add-panel-preview-title"><strong>{selectedSource?.name || widgetDef(draft.type).name}</strong><span className="muted small">{draft.w} × {draft.h} px</span></div>
-          <div key={draft.type} className="panel-picker-preview" ref={node=>{if(node)node.inert=true}}><Preview w={draft} st={desktopPanelStyle(draft,data)} patch={patch} displays={displays} max={320} /></div>
+          <ResizablePanelPreview key={draft.type} w={draft} st={desktopPanelStyle(draft,data)} patch={patch} displays={displays}/>
           <PanelSettingsTabs value={tab} onChange={setTab} />
           <div className="add-panel-fields">
             {tab==='layout' && <div className="form-grid panel-form add-panel-dimensions">

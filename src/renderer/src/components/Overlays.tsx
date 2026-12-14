@@ -1,4 +1,4 @@
-import { appCommands, binding, bindingConflict, chord, commandIds, type AppCommand } from '../lib/keybinds'
+import { appCommands, binding, bindingConflict, chord, commandIds, conflictingShortcuts, mainKey, modifierKeys, type AppCommand } from '../lib/keybinds'
 import { focusBlock, plainText } from '../lib/links'
 import type { Block } from '../types'
 import { pageCatalog, pageGroups } from '../lib/pageCatalog'
@@ -17,6 +17,7 @@ import { CatalogBrowser, connectionCatalog, pageCatalogEntry } from './CatalogBr
 import { Glyph, Icon } from './Icon'
 import { toggleAssistant } from './Assistant'
 import { QuickAdd } from './TaskItems'
+import { confirmAction } from '../lib/confirmation'
 
 // ---------- Quick add (global hotkey / tray) ----------
 export function QuickAddDialog(): JSX.Element {
@@ -320,8 +321,9 @@ const shortcutGroups: Record<string, [string, string][]> = {
 export function KeybindsPage(): JSX.Element {
   const [query,setQuery]=useState('')
   const [recording, setRecording] = useState<AppCommand | null>(null)
-  const [sequence, setSequence] = useState(false)
-  const [firstStep, setFirstStep] = useState('')
+  const held = useRef(new Set<string>())
+  const [captured, setCaptured] = useState('')
+  const latestChord=useRef('')
   const [status,setStatus]=useState('')
   const settings=useData(d=>d.settings)
   const quick=settings.quickAddKey || 'CommandOrControl+Shift+Space'
@@ -333,42 +335,55 @@ export function KeybindsPage(): JSX.Element {
     ]
   }))
   function assign(id: AppCommand, key: string): void {
-    const error = bindingConflict(settings, id, key)
-    if (error) { setStatus(error); return }
-    setSettings(s => { (s.shortcuts ??= {})[id] = key })
+    const live = getData().settings
+    const error = bindingConflict(live, id, key)
     setRecording(null)
-    setFirstStep('')
-    setStatus('')
+    setCaptured('')
+    held.current.clear()
+    if (error) { setStatus(error); return }
+    const owners = conflictingShortcuts(live,id,key)
+    const apply = (): void => {
+      setSettings(s => {
+        const shortcuts = s.shortcuts ??= {}
+        for (const owner of conflictingShortcuts(s,id,key)) shortcuts[owner] = ''
+        shortcuts[id] = key
+      })
+      setStatus(key ? 'Shortcut saved.' : 'Shortcut cleared.')
+    }
+    if (owners.length) confirmAction({
+      title: 'Move this shortcut?',
+      message: 'Clear ' + owners.map(owner => appCommands[owner][0]).join(', ') + ' and assign ' + key + ' to ' + appCommands[id][0] + '?',
+      action: 'Reassign shortcut', danger: false, confirm: apply
+    })
+    else apply()
   }
   return (
     <section className="page keybinds-page">
       <h1>Keybinds</h1>
       <div className="shortcuts doc-tool-dialog">
         <input className="input" type="search" value={query} onChange={e=>setQuery(e.target.value)} aria-label="Find shortcut" placeholder="Find shortcut"/>
-        <Segmented small value={sequence ? 'sequence' : 'chord'} options={[{value:'chord',label:'Single shortcut'},{value:'sequence',label:'Two-step shortcut'}]}
-          onChange={value=>{setSequence(value==='sequence');setRecording(null);setFirstStep('');setStatus('')}} />
         {groups.map(({ name, keys }) => {
           const matches = keys.filter(({key, label}) => (key + ' ' + label + ' ' + name).toLowerCase().includes(query.trim().toLowerCase()))
           return matches.length > 0 && <section className="keybinds-group" key={name}>
             <h2>{name}</h2>
             {matches.map(({key, label, id}) => <div key={label} className="shortcut"><span>{label}</span>
               {id ? <div className="row gap-xs"><button type="button" className="btn btn-sm shortcut-record" aria-label={'Change ' + label + ' shortcut'}
-                aria-pressed={recording === id} onClick={() => {setRecording(id); setFirstStep(''); setStatus('')}}
-                onBlur={() => { if (recording === id) {setRecording(null);setFirstStep('')} }}
+                aria-pressed={recording === id} onClick={() => { held.current.clear(); latestChord.current=''; setRecording(id); setCaptured(''); setStatus('') }}
+                onBlur={() => { if (recording === id) { held.current.clear(); setRecording(null); setCaptured('') } }}
                 onKeyDown={e => {
                   if (recording !== id) return
-                  if (e.key === 'Tab' && !e.ctrlKey) { setRecording(null); return }
                   e.preventDefault(); e.stopPropagation()
-                  if (e.key === 'Escape') { setRecording(null); setStatus(''); return }
-                  if (e.repeat || ['Control','Alt','Shift','Meta'].includes(e.key)) return
-                  const captured=chord(e)
-                  if (sequence && !firstStep) {
-                    const error=bindingConflict(settings,id,captured,true)
-                    if (error) {setStatus(error);return}
-                    setFirstStep(captured)
-                    setStatus('')
-                  } else assign(id, sequence ? firstStep+', '+captured : captured)
-                }}>{recording === id ? firstStep ? firstStep+' → …' : 'Press shortcut…' : key || 'Unassigned'}</button>
+                  if (e.key === 'Escape') { held.current.clear(); setRecording(null); setCaptured(''); return }
+                  if (e.repeat) return
+                  if (!modifierKeys.includes(e.key)) held.current.add(mainKey(e.nativeEvent))
+                  if (held.current.size) { latestChord.current=chord(e.nativeEvent,held.current);setCaptured(latestChord.current) }
+                }} onKeyUp={e => {
+                  if (recording !== id || !latestChord.current) return
+                  e.preventDefault(); e.stopPropagation()
+                  const next=latestChord.current
+                  latestChord.current=''
+                  assign(id,next)
+                }}>{recording === id ? captured || 'Press keys together…' : key || 'Unassigned'}</button>
                 {!!key && <Button small kind="ghost" icon="x" title={'Clear '+label+' shortcut'} onClick={()=>assign(id,'')}/>}
               </div> : <kbd>{key}</kbd>}
             </div>)}
@@ -380,16 +395,26 @@ export function KeybindsPage(): JSX.Element {
         }}>Restore default app shortcuts</Button>
         {isDesktop && settings.quickAddHotkey && <label>Quick add key<select className="input input-sm" value={quick} onChange={async e=>{
           const value=e.target.value
-          try{
-            const result=await api.setShell({quickAddHotkey:true,quickAddKey:value})
-            if(result.hotkey){
-              setSettings(s=>{s.quickAddKey=value})
-              setStatus('')
-            }else{
-              await api.setShell({quickAddHotkey:true,quickAddKey:quick})
-              setStatus('That key is already in use. Your previous shortcut was kept.')
-            }
-          }catch{setStatus('Could not change the shortcut.')}
+          const key=value.replace('CommandOrControl','Ctrl').replaceAll('+',' ')
+          const owners=commandIds.filter(id=>binding(getData().settings,id)===key)
+          const save=async():Promise<void>=>{
+            try{
+              const result=await api.setShell({quickAddHotkey:true,quickAddKey:value})
+              if(result.hotkey){
+                setSettings(s=>{
+                  for(const owner of commandIds.filter(id=>binding(s,id)===key))(s.shortcuts??={})[owner]=''
+                  s.quickAddKey=value
+                })
+                setStatus('Shortcut saved.')
+              }else{
+                await api.setShell({quickAddHotkey:true,quickAddKey:quick})
+                setStatus('That key is already in use. Your previous shortcut was kept.')
+              }
+            }catch{setStatus('Could not change the shortcut.')}
+          }
+          if(owners.length) confirmAction({title:'Move this shortcut?',message:'Clear '+owners.map(id=>appCommands[id][0]).join(', ')+' and assign '+key+' to Quick add task?',
+            action:'Reassign shortcut',danger:false,confirm:()=>{void save()}})
+          else void save()
         }}>
           {['CommandOrControl+Shift+Space','CommandOrControl+Alt+Q','Alt+Shift+Q'].map(k=><option key={k} value={k}>{k.replace('CommandOrControl','Ctrl')}</option>)}
         </select></label>}

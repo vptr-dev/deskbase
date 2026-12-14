@@ -23,6 +23,7 @@ export type PageType =
 
 export type BlockType =
   | 'date'
+  | 'breadcrumb'
   | 'panel'
   | 'connection'
   | 'studio'
@@ -508,6 +509,9 @@ export interface DeskSpace {
   icon: string
 }
 export interface Desktop {
+  themes?: { name:string; style:WidgetStyle }[]
+  activeTheme?: string
+  hiddenThemePresets?: string[]
   passThrough?: boolean
   hiddenDisplays?: number[]
   animatedWallpaper?: boolean
@@ -841,6 +845,9 @@ export interface Settings {
   confirmDelete: boolean
   reduceMotion: boolean
   efficientPanels?: boolean
+  memoryUndoLimit?: 30 | 80 | 200
+  saveFeedSnapshots?: boolean
+  refreshBackgroundFeeds?: boolean
   spellcheck: boolean
   glassStrength: number
   /** backdrop behind the glass: 'mica' shows the desktop tint, others are gradients from styles.css */
@@ -899,6 +906,9 @@ export interface AssistantChat {
 }
 export interface AssistantPreset { id: string; name: string; icon: string; instructions: string }
 export interface AssistantSettings {
+  sidebarWidth?: number
+  presentation?: 'default' | 'compact' | 'reading'
+  includeCurrentView?: boolean
   /** always sent: who the user is, how to answer */
   instructions: string
   access: AiAccess

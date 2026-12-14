@@ -19,6 +19,12 @@ const fixture = {
   slack: ['C123', { ok: true, messages: [{ ts: '1712345678.001', text: 'Message' }] }],
   raindrop: ['0', { items: [{ _id: 1, title: 'Bookmark', link: 'https://example.com' }] }],
   dropbox: ['', { entries: [{ id: 'id:1', name: 'File', '.tag': 'file', path_display: '/File' }] }],
+  googledrive: ['https://drive.google.com/drive/folders/folder_123', { files: [{ id: '1', name: 'Guide', webViewLink: 'https://drive.google.com/open?id=1' }] }],
+  onedrive: ['', { value: [{ id: '1', name: 'Guide', webUrl: 'https://onedrive.live.com/?id=1' }] }],
+  sharepoint: ['b!fixture', { value: [{ id: '1', name: 'Guide', webUrl: 'https://example.sharepoint.com/guide' }] }],
+  teams: ['', { value: [{ id: '1', displayName: 'Design' }] }],
+  zoom: ['', { meetings: [{ id: 1, topic: 'Design', start_time: '2027-01-13T10:00:00Z' }] }],
+  salesforce: ['https://team.my.salesforce.com', { records: [{ Id: '1', Name: 'Opportunity', StageName: 'New' }] }],
   box: ['0', { entries: [{ id: '1', type: 'file', name: 'File' }] }],
   toggl: ['', [{ id: 1, description: 'Design', duration: 600 }]],
   clockify: ['123', [{ id: '1', name: 'Design' }]],
@@ -57,6 +63,9 @@ try {
       if (id === 'zenodo') assert.ok(Number(new URL(url).searchParams.get('size')) <= 25)
       assert.ok(!url.includes(token))
       if (serviceInfo(id).secret) assert.equal(init.redirect, 'error')
+      if (id === 'googledrive') assert.match(new URL(url).searchParams.get('q'), /'folder_123' in parents/)
+      if (id === 'sharepoint') assert.equal(new URL(url).pathname, '/v1.0/drives/b!fixture/root/children')
+      if (id === 'salesforce') assert.equal(new URL(url).hostname, 'team.my.salesforce.com')
       if (id === 'jira') assert.equal(new URL(url).hostname,'team.atlassian.net')
       return new Response(typeof response === 'string' ? response : JSON.stringify(response))
     }
@@ -68,6 +77,9 @@ try {
   await assert.rejects(serviceFeed('jira','https://team.atlassian.net.evil.example','user@example.com:token',async()=>{
     assert.fail('Jira credentials must stay on the Atlassian Cloud host')
   }),/Atlassian Cloud/)
+  await assert.rejects(serviceFeed('salesforce','https://team.my.salesforce.com.evil.example','token',async()=>{
+    assert.fail('Salesforce credentials must stay on the Salesforce host')
+  }),/salesforce.com/)
   await serviceFeed('youtube','https://www.youtube.com/playlist?list=PL123456789','',async address=>{
     assert.equal(new URL(address).searchParams.get('playlist_id'),'PL123456789')
     return new Response(atom)

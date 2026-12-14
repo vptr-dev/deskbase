@@ -7,7 +7,7 @@ import type { TrelloBoard, TrelloAccess, TrelloEdit } from '../../../shared/trel
 import { type ConnSpec, type FeedResult, feedUrl, githubItems, parseFeed, parseIcs } from '../../../shared/feeds'
 import { download } from './util'
 import { migrate } from '../../../main/migrations'
-import { type AiConfig, type AiProvider, type ChatMessage, type ChatOptions, PROVIDERS, listOpenAiModels, providerInfo, streamOllama, streamOpenAi } from '../../../shared/ai-core'
+import { type AiConfig, type AiProvider, type ChatMessage, type ChatOptions, PROVIDERS, aiServerUrl, listOpenAiModels, providerInfo, sameAiEndpoint, streamOllama, streamOpenAi } from '../../../shared/ai-core'
 import type { ImportResult, NotionPageInfo } from '../../../shared/import-types'
 import type { BrightnessMethod, BrightnessReading } from '../../../shared/brightness'
 import type { AudioDirection, AudioLevel, SystemSetting, WifiState } from '../../../shared/system-controls'
@@ -85,8 +85,9 @@ export interface Bridge {
     read(folder: string, name: string): Promise<string | null>
   }
   screenTime: {
-    read(days: number): Promise<ScreenTimeReading>
+    read(range: import('../../../shared/desktop-media').ScreenTimePeriod | number): Promise<ScreenTimeReading>
     enable(enabled: boolean): Promise<boolean>
+    clear(): Promise<boolean>
   }
   launch(target: string): Promise<boolean>
   /** Title, description, site name and icon of a web page, for bookmarks. */
@@ -96,6 +97,7 @@ export interface Bridge {
     state(): Promise<{ maximized: boolean; fullscreen: boolean }>
     onState(cb: (state: { maximized: boolean; fullscreen: boolean }) => void): () => void
   }
+  memoryUsage(): Promise<{processes:number;workingSet:number;privateBytes:number}>
   performanceReading(gpu:boolean): Promise<PerformanceReading>
   sysStats(drive?: string): Promise<SysStats>
   netStats(): Promise<NetStats>
@@ -234,9 +236,6 @@ const webAi = (() => {
   return {
     getConfig: async () => {
       const w = read()
-      if (!slot(w, w.provider).model) {
-        try { const m = await listOpenAiModels(slot(w, w.provider).baseUrl, undefined, w.provider); if (m[0]) { w.slots[w.provider] = { ...slot(w, w.provider), model: m[0] }; save(w) } } catch { /* none */ }
-      }
       return pub(w)
     },
     setConfig: async (patch: any) => {
@@ -244,8 +243,14 @@ const webAi = (() => {
       if (patch.provider) w.provider = patch.provider
       if (typeof patch.enabled === 'boolean') w.enabled = patch.enabled
       const t: AiProvider = patch.target ?? w.provider
-      const sl = { ...slot(w, t), ...(w.slots[t] ?? {}) }
-      if (typeof patch.baseUrl === 'string') sl.baseUrl = patch.baseUrl
+      const sl = slot(w, t)
+      if (typeof patch.baseUrl === 'string' && !providerInfo(t).fixedUrl) {
+        const next = aiServerUrl(patch.baseUrl).href.replace(/\/$/, '')
+        if (sl.key && !sameAiEndpoint(sl.baseUrl, next) && patch.key !== null && !patch.key?.trim()) {
+          throw new Error('Replace or remove the saved key before using a different server address.')
+        }
+        sl.baseUrl = next
+      }
       if (typeof patch.model === 'string') sl.model = patch.model
       if (patch.key === null) delete sl.key
       else if (typeof patch.key === 'string' && patch.key) sl.key = patch.key
@@ -368,12 +373,13 @@ const browserBridge: Bridge = {
   },
   launcherFiles: {pick:async()=>null,list:async()=>[]},
   photoFolders: { pick: async () => null, list: async () => [], read: async () => null },
-  screenTime: { read: async () => ({ available: false, enabled: false, total: 0, apps: [], days: [] }), enable: async () => false },
+  screenTime: { read: async () => ({ available: false, enabled: false, total: 0, apps: [], days: [] }), enable: async () => false, clear: async () => false },
   launch: async (t) => { if (/^https?:/i.test(t)) window.open(t, '_blank'); return true },
   linkInfo: async (u) => { try { const h = new URL(u).hostname; return { site: h.replace(/^www\./, ''), icon: `https://${h}/favicon.ico` } } catch { return {} } },
   win: { control: async () => {}, state: async () => ({ maximized: false, fullscreen: false }), onState: () => () => {} },
   // Preview stand-ins: fixed numbers, no network.
   netStats: async () => { const t = Date.now() / 1000; return { supported: true, down: 2.4e6 + Math.sin(t) * 1.6e6, up: 1.8e5 + Math.cos(t / 2) * 1.2e5, rx: 8.2e9, tx: 1.1e9, ip: '192.168.1.24', online: true } },
+  memoryUsage: async () => ({processes:0,workingSet:0,privateBytes:0}),
   performanceReading: async () => blankPerformance(),
   sysStats: async () => ({ cpu: 29, ram: 61, ramUsed: 9.8e9, ramTotal: 16e9, disk: 63, diskFree: 180e9, diskTotal: 480e9, uptime: 36000 }),
   places: async (q: string) => (q.trim() ? [{ name: q.trim(), region: '', country: 'Preview', lat: 52.33, lon: -0.18 }] : []),

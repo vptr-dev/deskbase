@@ -223,7 +223,7 @@ if (!process.versions.electron) {
     await evaluate(panel.win,'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
     try {
       await evaluate(panel.win,`document.querySelector('[aria-label="Lower Selected monitors brightness"]').click()`)
-      const layer = await waitFor('software dimming layer',()=>BrowserWindow.getAllWindows().find(w=>w.getTitle()==='Software dimming' && w.isVisible()))
+      const layer = await waitFor('software dimming layer',()=>BrowserWindow.getAllWindows().find(w=>w.getTitle()==='Software brightness' && w.isVisible()))
       assert.equal(layer.isAlwaysOnTop(),true)
       assert.equal(layer.isFocusable(),false)
       assert.ok(layer.getOpacity()>0 && layer.getOpacity()<0.1)
@@ -231,7 +231,7 @@ if (!process.versions.electron) {
       const dimmed = await read('software')
       assert.equal(dimmed.monitors.find(item=>item.id===display.id).percent,95)
       assert.ok(dimmed.monitors.filter(item=>item.id!==display.id).every(item=>item.percent===100))
-      await evaluate(panel.win,`[...document.querySelectorAll('.brightness-panel button')].find(button=>button.textContent==='Clear dimming').click()`)
+      await evaluate(panel.win,`[...document.querySelectorAll('.brightness-panel button')].find(button=>button.textContent==='Reset software brightness').click()`)
       await waitFor('software brightness restored',()=>layer.isDestroyed())
     } finally {
       await evaluate(main,'__desk.api.brightness.resetSoftware()')
@@ -400,20 +400,26 @@ if (!process.versions.electron) {
     const editSearch = 'button[aria-label="Change Search and commands shortcut"]'
     await waitFor('editable keybinds', () => evaluate(main, '!!document.querySelector('+JSON.stringify(editSearch)+')'))
     await evaluate(main, `document.querySelector('${editSearch}').click()`)
-    await evaluate(main, `document.querySelector('${editSearch}').dispatchEvent(new KeyboardEvent('keydown', {key:'F8', bubbles:true, cancelable:true}))`)
+    await evaluate(main, `document.querySelector('${editSearch}').dispatchEvent(new KeyboardEvent('keydown', {key:'F8', bubbles:true, cancelable:true})); document.querySelector('${editSearch}').dispatchEvent(new KeyboardEvent('keyup',{key:'F8',bubbles:true,cancelable:true}))`)
     await waitFor('search binding saved', () => evaluate(main, "__desk.getData().settings.shortcuts?.search === 'F8'"))
     await evaluate(main, `window.dispatchEvent(new KeyboardEvent('keydown', {key:'F8', bubbles:true, cancelable:true}))`)
     await waitFor('rebound shortcut opens search', () => evaluate(main, `!!document.querySelector('input[placeholder="Search pages, tasks, or commands"]')`))
     await evaluate(main, `window.dispatchEvent(new KeyboardEvent('keydown', {key:'F8', bubbles:true, cancelable:true}))`)
-    await evaluate(main, `[...document.querySelectorAll('.keybinds-page button')].find(b => b.textContent === 'Two-step shortcut').click()`)
+    await evaluate(main, `window.dispatchEvent(new KeyboardEvent('keyup', {key:'F8', bubbles:true, cancelable:true}))`)
     await evaluate(main, `document.querySelector('${editSearch}').click()`)
-    await evaluate(main, `document.querySelector('${editSearch}').dispatchEvent(new KeyboardEvent('keydown', {key:'g', ctrlKey:true, bubbles:true, cancelable:true}))`)
-    await waitFor('first shortcut step captured', () => evaluate(main, `document.querySelector('${editSearch}').textContent.includes('Ctrl G')`))
-    await evaluate(main, `document.querySelector('${editSearch}').dispatchEvent(new KeyboardEvent('keydown', {key:'s', bubbles:true, cancelable:true}))`)
-    await waitFor('two-step search binding saved', () => evaluate(main, "__desk.getData().settings.shortcuts?.search === 'Ctrl G, S'"))
-    await evaluate(main, `window.dispatchEvent(new KeyboardEvent('keydown', {key:'g', ctrlKey:true, cancelable:true})); window.dispatchEvent(new KeyboardEvent('keydown', {key:'s', cancelable:true}))`)
-    await waitFor('two-step shortcut opens search', () => evaluate(main, `!!document.querySelector('input[placeholder="Search pages, tasks, or commands"]')`))
-    await evaluate(main, `window.dispatchEvent(new KeyboardEvent('keydown', {key:'g', ctrlKey:true, cancelable:true})); window.dispatchEvent(new KeyboardEvent('keydown', {key:'s', cancelable:true}))`)
+    await evaluate(main, `(() => {
+      const button=document.querySelector('${editSearch}')
+      for(const [type,key] of [['keydown','g'],['keydown','h'],['keyup','h']])
+        button.dispatchEvent(new KeyboardEvent(type,{key,ctrlKey:true,bubbles:true,cancelable:true}))
+    })()`)
+    await waitFor('three-key search binding saved', () => evaluate(main, "__desk.getData().settings.shortcuts?.search === 'Ctrl G H'"))
+    const runSearchChord=`(() => {
+      for(const [type,key] of [['keydown','g'],['keydown','h'],['keyup','h'],['keyup','g']])
+        window.dispatchEvent(new KeyboardEvent(type,{key,ctrlKey:true,bubbles:true,cancelable:true}))
+    })()`
+    await evaluate(main,runSearchChord)
+    await waitFor('three-key shortcut opens search', () => evaluate(main, `!!document.querySelector('input[placeholder="Search pages, tasks, or commands"]')`))
+    await evaluate(main,runSearchChord)
     await evaluate(main, `[...document.querySelectorAll('.keybinds-page button')].find(b => b.textContent === 'Restore default app shortcuts').click()`)
     const created = await evaluate(main, `(async () => {
       const previous = __desk.getData().assistant.settings.access
@@ -989,13 +995,11 @@ if (!process.versions.electron) {
     await evaluate(main, `document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`)
     await evaluate(main, `document.querySelector('.desk-entry:not(.open) .desk-item')?.click()`)
     await waitFor('desktop preview', () => evaluate(main, '!!document.querySelector(".desk-entry.open .desk-preview-frame")'))
-    await evaluate(main, `[...document.querySelectorAll('.desk-entry.open .segmented button')].find(b=>b.textContent==='Compact').click()`)
-    await waitFor('compact preview centered on a neutral surface', () => evaluate(main, `(() => {
-      const preview = document.querySelector('.desk-entry.open .desk-preview')
+    await evaluate(main, `Object.assign(document.querySelector('.desk-entry.open .resize-preview-box').style,{width:'170px',height:'130px'})`)
+    await waitFor('resized desktop preview uses the new dimensions', () => evaluate(main, `(() => {
+      const preview = document.querySelector('.desk-entry.open .resize-preview-box')
       const card = preview?.querySelector('.dw.preview')?.getBoundingClientRect()
-      const frame = preview?.getBoundingClientRect()
-      return card && Math.abs((card.left+card.right)-(frame.left+frame.right))<3 &&
-        Math.abs((card.top+card.bottom)-(frame.top+frame.bottom))<3 && getComputedStyle(preview).backgroundImage==='none'
+      return card && Math.abs(card.width-170)<3 && Math.abs(card.height-130)<3
     })()`))
     const gridPicker = '.desktop-grid-toolbar select'
     await waitFor('Windows grid settings', () => evaluate(main, `!!document.querySelector('${gridPicker}')`))

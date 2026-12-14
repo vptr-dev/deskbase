@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- View Screen Time for the last 30 days, the last 365 days, or all time. Keep recorded history until it is cleared from Settings.
+- Boost brightness up to 125% in software. Hardware brightness can use a separate boost for a chosen display, and the Software dimming method offers the extended range directly.
+- Save separate Desktop and App themes. Resize panel previews, drag brightness and volume dials, and scroll over Edit and View controls.
+- Check process memory and manage undo history, background refresh and cleanup from Settings.
+- Record up to three simultaneous shortcut keys and confirm reassignment when a shortcut is in use. Filter pages by type, tags or activity, and customize Value presets before creating them.
+- Resize the Assistant and choose its chat layout and current-view context. Set up local or cloud models with model discovery and a test reply.
+- Insert media, breadcrumbs, synced text, meeting notes or a database with a chosen view. Connect Drive, OneDrive, SharePoint, Teams, Zoom and Salesforce, and select Notion pages in batches.
+
 ## 1.17.0 — 2026-12-14
 
 - Open Basic appearance to edit one desktop panel with the same controls as shared Desktop Appearance. Reset returns the panel to the shared style and keeps its source and panel-specific settings.

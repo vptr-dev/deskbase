@@ -125,7 +125,7 @@ export const WIDGETS: { type: WidgetType; name: string; icon: string; desc: stri
   { type: 'moon', name: 'Moon', icon: 'moonStar', desc: "Tonight's moon phase and the next full moon", w: 3, h: 2, group: 'More', config: {} },
   { type: 'quote', name: 'Quotes', icon: 'quote', desc: 'Rotate through built-in quotes or your own collection', w: 4, h: 2, group: 'More', config: { every: 'day', look: 'plain' } },
   { type: 'word-definition', name: 'Words & definitions', icon: 'book-open', desc: 'Daily definitions or a custom word list', w: 4, h: 2, group: 'More', config: { wordEvery: 'day' } },
-  { type: 'screen-time', name: 'Screen time', icon: 'clock', desc: 'App usage today or this week', w: 4, h: 3, group: 'More', config: { screenPeriod: 'day', screenAuto: false } },
+  { type: 'screen-time', name: 'Screen time', icon: 'clock', desc: 'App usage from today to all time', w: 4, h: 3, group: 'More', config: { screenPeriod: 'day', screenAuto: false } },
   { type: 'weather', name: 'Weather', icon: 'cloudSun', desc: 'Now and the next days where you are', w: 5, h: 3, group: 'More', config: { days: 4 } },
   { type: 'daylight', name: 'Daylight', icon: 'sunrise', desc: "The sun's path today, with sunrise and sunset", w: 3, h: 2, group: 'More', config: {} },
   { type: 'recent', name: 'Recent pages', icon: 'history', desc: 'Favorites and the pages you opened last', w: 3, h: 3, group: 'Work', config: { count: 8, favorites: true } },
@@ -659,7 +659,7 @@ function Missing({ text, action, actionLabel }: { text: string; action?: () => v
 function DesktopModePanel({ cfg }: { cfg: Record<string, any> }): JSX.Element {
   const editing = useDesk(state => state.editing)
   return <div className="desktop-mode-panel" data-switch-bg={cfg.switchBackground}><ModeSwitch scope="Desktop" editing={editing} onChange={setDeskEditing}
-    compact={!!cfg.modeCompact} wheelSwitch={!!cfg.modeWheel} /></div>
+    compact={!!cfg.modeCompact} wheelSwitch={cfg.modeWheel!==false} /></div>
 }
 
 type WidgetBodyProps = {
@@ -743,7 +743,7 @@ function WidgetContent({ w, setConfig, locked, desktop, preview, databaseDisplay
     case 'search': return <SearchWidget cfg={c} />
     case 'quote': return <QuoteWidget cfg={c} setConfig={setConfig} />
     case 'word-definition': return <WordPanel config={c} set={setConfig} />
-    case 'screen-time': return <ScreenTimePanel config={c} preview={preview} />
+    case 'screen-time': return <ScreenTimePanel config={c} preview={preview} set={locked ? undefined : setConfig} />
     case 'battery': return <BatteryWidget cfg={c} />
     case 'network': return <NetworkWidget cfg={c} />
     case 'dbchart': return <DbChartWidget cfg={c} />

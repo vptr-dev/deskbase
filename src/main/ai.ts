@@ -5,7 +5,7 @@ import { app, ipcMain, safeStorage, type WebContents } from 'electron'
 import fs from 'fs'
 import path from 'path'
 import Anthropic from '@anthropic-ai/sdk'
-import { type AiConfig, type AiProvider, type ChatMessage, type ChatOptions, PROVIDERS, listOpenAiModels, providerInfo, streamOllama, streamOpenAi } from '../shared/ai-core'
+import { type AiConfig, type AiProvider, type ChatMessage, type ChatOptions, PROVIDERS, aiServerUrl, listOpenAiModels, providerInfo, sameAiEndpoint, streamOllama, streamOpenAi } from '../shared/ai-core'
 
 interface Slot { baseUrl: string; model: string; key?: string }
 interface Stored { provider: AiProvider; enabled: boolean; autodetected?: boolean; slots: Partial<Record<AiProvider, Slot>> }
@@ -52,20 +52,27 @@ function publicConfig(s: Stored): AiConfig {
 }
 
 /** First run: if Ollama or LM Studio is running locally, use it with its first model. */
+async function detectLocal(): Promise<{provider:AiProvider;models:string[]}[]> {
+  const candidates = ['ollama','lmstudio'] as const
+  const found = await Promise.allSettled(candidates.map(async provider=>({
+    provider, models:await listOpenAiModels(providerInfo(provider).baseUrl,undefined,provider)
+  })))
+  return found.flatMap(result=>result.status==='fulfilled' ? [result.value] : [])
+}
+
 async function autodetect(): Promise<void> {
-  const s = read()
-  if (slot(s, s.provider).model || s.autodetected) return
-  for (const p of ['ollama', 'lmstudio'] as const) {
-    try {
-      const models = await listOpenAiModels(providerInfo(p).baseUrl, undefined, p)
-      const chat = models.filter((m) => !/embed/i.test(m))
-      if (chat.length) {
-        write({ ...s, provider: p, autodetected: true, slots: { ...s.slots, [p]: { baseUrl: providerInfo(p).baseUrl, model: chat[0] } } })
-        return
-      }
-    } catch { /* not running */ }
+  const before=read()
+  if (before.autodetected || !providerInfo(before.provider).local || Object.keys(before.slots).length) return
+  const found=await detectLocal()
+  const live=read()
+  if (live.autodetected || live.provider!==before.provider || Object.keys(live.slots).length) return
+  const match=found.find(item=>item.models.length)
+  if (match) {
+    live.provider=match.provider
+    live.slots[match.provider]={baseUrl:providerInfo(match.provider).baseUrl,model:match.models[0]}
   }
-  write({ ...s, autodetected: true })
+  live.autodetected=true
+  write(live)
 }
 
 async function listModels(s: Stored, p: AiProvider): Promise<string[]> {
@@ -73,14 +80,16 @@ async function listModels(s: Stored, p: AiProvider): Promise<string[]> {
   if (p === 'anthropic') {
     const key = getKey(sl)
     if (!key) throw new Error('Add your Anthropic API key first.')
-    const client = new Anthropic({ apiKey: key })
+    const client = new Anthropic({ apiKey:key, maxRetries:0, timeout:8000 })
     const ids: string[] = []
-    for await (const m of client.models.list()) ids.push(m.id)
+    for await (const m of client.models.list()) {
+      ids.push(m.id)
+      if (ids.length>=300) break
+    }
     return ids
   }
   if (providerInfo(p).needsKey && !getKey(sl)) throw new Error(`Add your ${providerInfo(p).short} API key first.`)
-  const list = await listOpenAiModels(sl.baseUrl, getKey(sl), p)
-  return list.filter((m) => !/embed|whisper|tts|dall-e|moderation|image|audio|transcribe/i.test(m))
+  return listOpenAiModels(sl.baseUrl, getKey(sl), p)
 }
 
 async function chat(wc: WebContents, id: string, system: string, messages: ChatMessage[], opts: ChatOptions & { effort?: 'low' | 'medium' | 'high' } = {}): Promise<string> {
@@ -98,29 +107,31 @@ async function chat(wc: WebContents, id: string, system: string, messages: ChatM
       const key = getKey(sl)
       if (!key) throw new Error('Add your Anthropic API key in Settings → Assistant.')
       const client = new Anthropic({ apiKey: key })
-      // Newer Claude models take no temperature; length and effort are what can be set.
-      const stream = client.beta.messages.stream(
-        {
-          model,
-          max_tokens: opts.maxTokens || 64000,
-          system,
-          messages,
-          output_config: { effort: opts.effort ?? 'medium' },
-          betas: ['server-side-fallback-2026-07-01'],
-          fallbacks: 'default'
-        },
-        { signal: ctrl.signal }
-      )
-      stream.on('text', (t) => onText(t))
-      let thought = false
-      stream.on('thinking', () => { if (!thought) { thought = true; onThinking() } })
-      const msg = await stream.finalMessage()
+      let started = false
+      const effort = opts.effort ?? 'medium'
+      const run = async (withEffort: boolean) => {
+        const stream = client.messages.stream({
+          model, max_tokens: opts.maxTokens || 4096, ...(system ? { system } : {}), messages,
+          ...(withEffort ? { output_config: { effort } } : {})
+        }, { signal: ctrl.signal })
+        stream.on('text', (t) => { started = true; onText(t) })
+        stream.on('thinking', () => { if (!started) { started = true; onThinking() } })
+        return stream.finalMessage()
+      }
+      const msg = await run(true).catch(error => {
+        if (!started && error instanceof Anthropic.BadRequestError && /effort|output_config/i.test(error.message)) {
+          return run(false)
+        }
+        throw error
+      })
       if (msg.stop_reason === 'refusal') onText('\n\n_The model declined this request._')
       return msg.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
     }
     const common = { model, system, messages, signal: ctrl.signal, onText, onThinking, temperature: opts.temperature, maxTokens: opts.maxTokens }
     if (p === 'ollama') return await streamOllama({ baseUrl: sl.baseUrl, ...common })
-    return await streamOpenAi({ baseUrl: sl.baseUrl, key: getKey(sl), ...common })
+    const key=getKey(sl)
+    if (providerInfo(p).needsKey && !key) throw new Error('Add the provider API key first.')
+    return await streamOpenAi({ baseUrl: sl.baseUrl, key, ...common })
   } catch (e: any) {
     if (ctrl.signal.aborted) return ''
     if (e instanceof Anthropic.AuthenticationError) throw new Error('The Anthropic API key was rejected. Check it in Settings → Assistant.')
@@ -146,23 +157,27 @@ export function registerAi(): void {
     if (patch.provider && PROVIDERS.some((p) => p.id === patch.provider)) s.provider = patch.provider
     if (typeof patch.enabled === 'boolean') s.enabled = patch.enabled
     const t = patch.target ?? s.provider
-    const sl = { ...slot(s, t), ...(s.slots[t] ?? {}) }
-    if (typeof patch.baseUrl === 'string' && !providerInfo(t).fixedUrl) sl.baseUrl = patch.baseUrl.trim()
+    if (!PROVIDERS.some(p=>p.id===t)) throw new Error('Unknown AI provider.')
+    const sl = slot(s, t)
+    if (typeof patch.baseUrl === 'string' && !providerInfo(t).fixedUrl) {
+      const next = aiServerUrl(patch.baseUrl).href.replace(/\/$/, '')
+      if (sl.key && !sameAiEndpoint(sl.baseUrl, next) && patch.key !== null && !patch.key?.trim()) {
+        throw new Error('Replace or remove the saved key before using a different server address.')
+      }
+      sl.baseUrl = next
+    }
     if (typeof patch.model === 'string') sl.model = patch.model.trim()
     if (patch.key === null) delete sl.key
-    else if (typeof patch.key === 'string' && patch.key.trim()) sl.key = sealKey(patch.key.trim())
+    else if (typeof patch.key === 'string' && patch.key.trim()) {
+      if (!safeStorage.isEncryptionAvailable()) throw new Error('Secure API key storage is unavailable on this device.')
+      sl.key = sealKey(patch.key.trim())
+    }
     s.slots[t] = sl
     write(s)
     return publicConfig(s)
   })
   ipcMain.handle('ai:models', async (_e, p?: AiProvider) => listModels(read(), p ?? read().provider))
-  ipcMain.handle('ai:detect', async () => {
-    const found: { provider: AiProvider; models: string[] }[] = []
-    for (const p of ['ollama', 'lmstudio'] as const) {
-      try { found.push({ provider: p, models: await listOpenAiModels(providerInfo(p).baseUrl, undefined, p) }) } catch { /* not running */ }
-    }
-    return found
-  })
+  ipcMain.handle('ai:detect', detectLocal)
   ipcMain.handle('ai:chat', (e, id: string, system: string, messages: ChatMessage[], opts?: ChatOptions) => chat(e.sender, id, system, messages, opts ?? {}))
   ipcMain.handle('ai:abort', (_e, id: string) => { running.get(id)?.abort() })
 }

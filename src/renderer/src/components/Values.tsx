@@ -224,6 +224,15 @@ function ValueDetail({ v }: { v: TrackedValue }): JSX.Element {
 }
 
 /** Manager for the user's own numbers: points, money, streaks, anything. */
+type ValueStart = Pick<TrackedValue,'unit'|'reset'|'decimals'>
+const VALUE_PRESETS: {name:string; description:string; settings:ValueStart}[] = [
+  {name:'Custom', description:'Choose the unit, precision and reset schedule yourself.', settings:{unit:'',reset:'never',decimals:0}},
+  {name:'Stock count', description:'Track how many items you have as you add or use them.', settings:{unit:'items',reset:'never',decimals:0}},
+  {name:'Daily tally', description:'Count events or repetitions from zero each day.', settings:{unit:'',reset:'day',decimals:0}},
+  {name:'Points total', description:'Keep a running whole-number score that carries forward.', settings:{unit:'pts',reset:'never',decimals:0}},
+  {name:'Running balance', description:'Record increases and decreases with two decimal places.', settings:{unit:'',reset:'never',decimals:2}}
+]
+
 export function ValuesPage(): JSX.Element {
   const values = useData((d) => Object.values(d.values).sort((a, b) => a.order - b.order))
   const weekStart = useData((d) => d.settings.weekStart)
@@ -232,15 +241,10 @@ export function ValuesPage(): JSX.Element {
   const [search, setSearch] = useState('')
   const [name, setName] = useState('')
   const [kind, setKind] = useState('Custom')
+  const [options,setOptions]=useState<ValueStart>(()=>({...VALUE_PRESETS[0].settings}))
   const [adding, setAdding] = useState(false)
   const visible = values.filter(value => nameKey(value.name + ' ' + value.unit).includes(nameKey(search)))
   const cur = visible.find(value => value.id === sel) ?? visible[0]
-  const presets: Record<string, Pick<TrackedValue, 'unit'|'reset'|'decimals'>> = {
-    Points: { unit: 'pts', reset: 'never', decimals: 0 },
-    Inventory: { unit: 'items', reset: 'never', decimals: 0 },
-    'Daily tally': { unit: '', reset: 'day', decimals: 0 },
-    Balance: { unit: '', reset: 'never', decimals: 2 }
-  }
 
   return (
     <section className="values-page" aria-label="Values">
@@ -262,14 +266,28 @@ export function ValuesPage(): JSX.Element {
             event.preventDefault()
             const title = name.trim()
             if (!title) return
-            setSel(createValue(title, presets[kind]))
+            setSel(createValue(title, options))
             setAdding(false)
             setSearch('')
             setName('')
           }}>
             <h3>New value</h3>
             <label>Name<input className="input" autoFocus placeholder="e.g. Reading points" value={name} onChange={event => setName(event.target.value)} required /></label>
-            <label>Start with<select className="input" value={kind} onChange={event => setKind(event.target.value)}>{['Custom', ...Object.keys(presets)].map(option => <option key={option}>{option}</option>)}</select></label>
+            <fieldset className="value-preset-options">
+              <legend>Start with</legend>
+              {VALUE_PRESETS.map(preset=><label key={preset.name} className="value-preset-option">
+                <input type="radio" name="value-preset" checked={kind===preset.name} onChange={()=>{setKind(preset.name);setOptions({...preset.settings})}}/>
+                <span><strong>{preset.name}</strong><small>{preset.description}</small></span>
+              </label>)}
+            </fieldset>
+            <div className="value-start-fields">
+              <label>Unit<input className="input" value={options.unit} onChange={event=>setOptions({...options,unit:event.target.value})}/></label>
+              <label>Reset<select className="input" value={options.reset} onChange={event=>setOptions({...options,reset:event.target.value as ValueStart['reset']})}>
+                <option value="never">Never</option><option value="day">Daily</option><option value="week">Weekly</option><option value="month">Monthly</option>
+              </select></label>
+              <label>Decimals<input className="input" type="number" min="0" max="6" value={options.decimals}
+                onChange={event=>setOptions({...options,decimals:Math.max(0,Math.min(6,Math.round(Number(event.target.value))))})}/></label>
+            </div>
             <div className="row gap-sm"><Button onClick={() => setAdding(false)}>Cancel</Button><Button type="submit" kind="primary" disabled={!name.trim()}>Create value</Button></div>
           </form> : cur ? <ValueDetail key={cur.id} v={cur} /> : (
             <div className="empty"><div className="empty-icon"><Icon name="gem" size={26} /></div><div className="empty-title">{search ? "No matching values" : "No values yet"}</div><Button kind="primary" small icon="plus" onClick={() => setAdding(true)}>New value</Button></div>

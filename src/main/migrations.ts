@@ -11,7 +11,7 @@ import { emojiToIcon, isEmoji } from '../shared/emoji-icons'
 import { migratePagePanels } from '../shared/page-panel-sources'
 import type { AppData } from '../renderer/src/types'
 
-export const CURRENT_SCHEMA = 70
+export const CURRENT_SCHEMA = 73
 
 type Raw = Record<string, any>
 
@@ -423,6 +423,30 @@ migrations[67] = d => d
 migrations[68] = d => d
 // Optional desktop shadows and wallpaper filters.
 migrations[69] = d => d
+// Breadcrumb blocks and typed media embeds use the existing block records.
+migrations[70] = d => d
+
+// Move a copy of each saved desktop look into its own library, and freeze inherited app defaults.
+migrations[71] = d => {
+  const desktop = d.desktop ??= {}
+  const settings = d.settings ?? {}
+  const style = desktop.style ??= {}
+  if (!style.theme || style.theme === 'auto') style.theme = settings.theme === 'light' ? 'light' : 'dark'
+  if (!style.accent) style.accent = typeof settings.accent === 'string' && settings.accent.startsWith('#') ? settings.accent : '#0a84ff'
+  const look = settings.look ?? {}
+  if (!style.material || style.material === 'auto') {
+    const surface = look.panelSurface && look.panelSurface !== 'same' ? look.panelSurface : look.surface
+    style.material = surface === 'solid' ? 'tint' : surface === 'clear' ? 'blur' : 'acrylic'
+  }
+  if (!Array.isArray(desktop.themes)) desktop.themes = Array.isArray(settings.savedThemes)
+    ? settings.savedThemes.filter((item: any) => item?.panels && typeof item.name === 'string')
+      .map((item: any) => ({ name:item.name, style:{...style,...item.panels} }))
+    : []
+  return d
+}
+
+// Screen Time periods and the optional software boost keep existing panel defaults.
+migrations[72] = d => d
 
 export function migrate(input: Raw): { data: Raw; from: number; changed: boolean } {
   let data: Raw = input && typeof input === 'object' ? input : {}

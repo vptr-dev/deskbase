@@ -65,11 +65,13 @@ const ps = (script: string): ChildProcess => spawn('powershell.exe', ['-NoProfil
 
 let proc: ChildProcess | null = null
 let watchers = 0
+let playbackObserver = false
 let stopTimer: NodeJS.Timeout | null = null
 let state: Record<string, unknown> = { none: true }
 let thumb: { key: string; data: string } | null = null
 
 function send(): void {
+  if (!watchers) return
   const key = `${state.title ?? ''}|${state.artist ?? ''}|${state.app ?? ''}`
   const out = { ...state, ...(thumb && thumb.key === key ? { thumb: thumb.data } : {}) }
   for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('media:state', out)
@@ -96,19 +98,42 @@ function start(): void {
       } catch { /* partial line */ }
     }
   })
-  p.on('exit', () => { if (proc === p) proc = null; if (watchers > 0) setTimeout(start, 5000) })
+  p.on('exit', () => { if (proc === p) proc = null; if (watchers > 0 || playbackObserver) setTimeout(()=>{if(watchers>0||playbackObserver)start()},5000) })
 }
 
 function stop(): void {
   proc?.kill()
   proc = null
+  state = {none:true}
+  thumb = null
+}
+
+function syncObservation():void {
+  if (stopTimer) {clearTimeout(stopTimer);stopTimer=null}
+  if (watchers>0 || playbackObserver) start()
+  else if (proc) {stopTimer=setTimeout(stop,15000);stopTimer.unref()}
+}
+
+export function observePlayback(on:boolean):void {
+  if (playbackObserver===on) return
+  playbackObserver=on
+  syncObservation()
+}
+
+export function hasForegroundPlayback(processName:string, service:string):boolean {
+  if (state.playing!==true || Date.now()-Number(state.at)>15000 || typeof state.app!=='string') return false
+  const app=state.app.toLowerCase()
+  const match=(text:string)=>text.toLowerCase().replace(/[^a-z0-9]/g,'')
+  const source=match(processName).replace(/proxy$/,'')
+  return [source,match(service)].some(key=>key.length>=4 && match(app).includes(key)) ||
+    source==='msedge' && app.includes('edge')
 }
 
 export function registerMedia(): void {
   ipcMain.handle('media:watch', (_e, on: boolean) => {
     watchers = Math.max(0, watchers + (on ? 1 : -1))
-    if (stopTimer) { clearTimeout(stopTimer); stopTimer = null }
-    if (watchers > 0) { start(); send() } else stopTimer = setTimeout(stop, 15000)
+    syncObservation()
+    if (watchers > 0) send()
   })
   ipcMain.handle('media:control', async (_e, cmd: string) => {
     const m = CONTROL[cmd]

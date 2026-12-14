@@ -11,6 +11,7 @@ import { boardKey } from '../../../shared/trello'
 import { normalizeRepeat, validDay } from './recurrence'
 import { normalizeGoalQuantity } from './goalQuantity'
 import { normalizeBrightnessConfig } from '../../../shared/brightness'
+import { screenTimePeriod } from '../../../shared/desktop-media'
 import { normalizePanelModes } from '../../../shared/panel-families'
 import { panelLayout } from '../../../shared/panel-layout'
 import { boardOptions, boardStrings, isMoodBoard } from '../../../shared/mood-board'
@@ -157,7 +158,8 @@ export const DEFAULT_WIDGET_STYLE: WidgetStyle = {
 
 const MAIN_WORKSPACE = { id: 'main', name: 'Main', icon: 'layout' }
 export const MAIN_SPACE = { id: 'main', name: 'Main', icon: 'monitor', workspaceId: MAIN_WORKSPACE.id }
-export const DEFAULT_DESKTOP: Desktop = { enabled: true, workspaces: [MAIN_WORKSPACE], spaces: [MAIN_SPACE], active: 'main', style: { ...DEFAULT_WIDGET_STYLE }, widgets: [], snap: true, grid: 8 }
+export const DEFAULT_DESKTOP_STYLE: WidgetStyle = { ...DEFAULT_WIDGET_STYLE, theme:'dark', accent:'#0a84ff', material:'acrylic' }
+export const DEFAULT_DESKTOP: Desktop = { enabled: true, workspaces: [MAIN_WORKSPACE], spaces: [MAIN_SPACE], active: 'main', style: { ...DEFAULT_DESKTOP_STYLE }, widgets: [], snap: true, grid: 8 }
 
 export const COLORS = ['#0a84ff', '#5e5ce6', '#bf5af2', '#ff375f', '#ff453a', '#ff9f0a', '#e5b000', '#30d158', '#00c7be', '#40c8e0', '#8e8e93', '#a2845e']
 
@@ -289,7 +291,7 @@ export function freshData(): AppData {
     countdowns: [],
     values: {},
     rules: [],
-    desktop: { ...DEFAULT_DESKTOP, workspaces: [{ ...MAIN_WORKSPACE }], spaces: [{ ...MAIN_SPACE }], style: { ...DEFAULT_WIDGET_STYLE }, widgets: [] },
+    desktop: { ...DEFAULT_DESKTOP, workspaces: [{ ...MAIN_WORKSPACE }], spaces: [{ ...MAIN_SPACE }], style: { ...DEFAULT_DESKTOP_STYLE }, widgets: [] },
     connections: []
   }
 }
@@ -309,6 +311,7 @@ function normBlocks(list: any[]): Block[] {
     if (!validBlockWidth(out.layoutWidth)) delete out.layoutWidth
     if (out.panelHeight !== undefined && (!Number.isFinite(out.panelHeight) || out.panelHeight < 48 || out.panelHeight > 4000)) delete out.panelHeight
     if (out.imageAlt !== undefined && typeof out.imageAlt !== 'string') delete out.imageAlt
+    if (out.type === 'embed' && out.url !== undefined && typeof out.url !== 'string') delete out.url
     if (out.embedHeight !== undefined && (!Number.isFinite(out.embedHeight) || out.embedHeight < 180 || out.embedHeight > 1000)) delete out.embedHeight
     if (out.iconColor !== undefined && !optionalColor(out.iconColor)) delete out.iconColor
     if (out.type === 'studio' || out.type === 'mood-board') out.entries = Array.isArray(b.entries) ? b.entries.filter((item:any)=>item && typeof item.id==='string').map((item:any)=>({...item,title:typeof item.title==='string'?item.title:'',notes:typeof item.notes==='string'?item.notes:''})) : []
@@ -317,7 +320,7 @@ function normBlocks(list: any[]): Block[] {
       out.boardStrings=boardStrings(out.boardStrings,out.entries??[])
       out.type='mood-board'
     }
-    if (out.type === 'tool' && typeof out.ref !== 'string') delete out.ref
+    if ((out.type === 'tool' || out.type === 'synced') && typeof out.ref !== 'string') delete out.ref
     if (out.type === 'connection' && typeof out.connectionId !== 'string') delete out.connectionId
     if (out.type === 'panel' && typeof out.panelType !== 'string') delete out.panelType
     if ((out.type === 'connection' || out.type === 'panel' || out.type === 'widget') && out.panelConfig !== undefined) {
@@ -326,6 +329,7 @@ function normBlocks(list: any[]): Block[] {
     if (out.type==='panel' && out.panelType && out.panelConfig) {
       normalizePanelModes(out.panelType,out.panelConfig)
       if (out.panelType==='brightness') normalizeBrightnessConfig(out.panelConfig)
+      if (out.panelType==='screen-time') out.panelConfig.screenPeriod=screenTimePeriod(out.panelConfig.screenPeriod).value
     }
     if (out.linkedTaskId !== undefined && (out.type!=='todo' || typeof out.linkedTaskId!=='string' || !out.linkedTaskId)) delete out.linkedTaskId
     if (out.type === 'widget' && (!out.widgetSource || typeof out.widgetSource.id !== 'string' || (out.widgetSource.page !== null && typeof out.widgetSource.page !== 'string'))) delete out.widgetSource
@@ -387,6 +391,9 @@ function normalizeAssistant(raw: any): AppData['assistant'] {
   const st = obj(r.settings)
   const presets = Array.isArray(st.presets) ? st.presets.filter((p: any) => p && p.id && typeof p.name === 'string').map((p: any) => ({ id: String(p.id), name: p.name, icon: typeof p.icon === 'string' ? p.icon : 'sparkle', instructions: typeof p.instructions === 'string' ? p.instructions : '' })) : DEFAULT_PRESETS.map((p) => ({ ...p }))
   const settings: AssistantSettings = {
+    sidebarWidth: num(st.sidebarWidth,300,600,380),
+    presentation: st.presentation==='compact' || st.presentation==='reading' ? st.presentation : 'default',
+    includeCurrentView: st.includeCurrentView!==false,
     instructions: typeof st.instructions === 'string' ? st.instructions.slice(0, 8000) : '',
     access: ['none', 'read', 'ask', 'auto'].includes(st.access) ? st.access : 'ask',
     temperature: typeof st.temperature === 'number' ? Math.max(0, Math.min(1.5, st.temperature)) : null,
@@ -623,6 +630,7 @@ export function normalize(raw: any): AppData {
     if (p.type === 'dashboard') p.widgets = Array.isArray(p.widgets) ? p.widgets.filter((w) => w && w.id && w.type).map((w) => {
       const config = normalizePanelModes(w.type,normalizePanelLayoutConfig(w.config))
       if (w.type==='brightness') normalizeBrightnessConfig(config)
+      if (w.type==='screen-time') config.screenPeriod=screenTimePeriod(config.screenPeriod).value
       return { ...w, config, style:normalizeStyle(w.style,true) }
     }) : []
     if (p.source && (p.source.kind !== 'notion' || typeof p.source.id !== 'string')) p.source = null
@@ -792,6 +800,9 @@ function normalizeSettings(raw: any): Settings {
   delete s.widget
   delete s.startPage
   s.efficientPanels = s.efficientPanels === true || undefined
+  s.memoryUndoLimit = s.memoryUndoLimit === 30 || s.memoryUndoLimit === 80 ? s.memoryUndoLimit : 200
+  s.saveFeedSnapshots = s.saveFeedSnapshots !== false
+  s.refreshBackgroundFeeds = s.refreshBackgroundFeeds !== false
   s.defaultCurrency = currencyCode(s.defaultCurrency)
   s.catalogTags = normalizeCatalogTags(s.catalogTags)
   s.sidebarSections = normalizeSidebarSections(s.sidebarSections)
@@ -961,6 +972,7 @@ function normalizeDesktopConfig(raw: unknown, type: string): Record<string, any>
     if (isDesktopLauncher(mode)) normalizeLauncher(view as Record<string,any>,mode==='game-launcher')
   }
   if (type === 'brightness') normalizeBrightnessConfig(config)
+  if (type === 'screen-time') config.screenPeriod=screenTimePeriod(config.screenPeriod).value
   if (!config.deskLink) return config
   const link = obj(config.deskLink)
   if (typeof link.page === 'string' && link.page && typeof link.id === 'string' && link.id) {
@@ -1043,7 +1055,11 @@ function normalizeDesktop(raw: any): Desktop {
     animatedWallpaper: r.animatedWallpaper === true,
     gridAppearance: gridAppearance(r.gridAppearance),
     gridOrigin: gridOrigin(r.gridOrigin),
-    style: normalizeStyle(r.style),
+    style: normalizeStyle({ ...DEFAULT_DESKTOP_STYLE, ...r.style }),
+    themes: Array.isArray(r.themes) ? r.themes.filter((theme:any)=>typeof theme?.name==='string' && theme.style)
+      .map((theme:any)=>({name:theme.name,style:normalizeStyle({...DEFAULT_DESKTOP_STYLE,...theme.style})})) : [],
+    hiddenThemePresets: Array.isArray(r.hiddenThemePresets) ? r.hiddenThemePresets.filter((id:unknown)=>typeof id==='string') : [],
+    activeTheme: typeof r.activeTheme==='string' ? r.activeTheme : undefined,
     widgets: (Array.isArray(r.widgets) ? r.widgets : [])
       .filter((w: any) => w && typeof w === 'object' && w.id && w.type)
       .map((w: any) => ({

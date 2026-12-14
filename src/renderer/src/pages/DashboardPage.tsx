@@ -178,7 +178,6 @@ function AddWidgetDialog({ pageId, onClose }: { pageId: string; onClose: () => v
   const d = useData(data => data)
   const [draft, setDraft] = useState<Widget | null>(null)
   const [linking,setLinking] = useState(false)
-  const [previewSize,setPreviewSize] = useState<'compact'|'wide'>('wide')
   const [tab, setTab] = useState<'content'|'layout'|'style'>('content')
   const previewStyle = fullStyle(DASH_STYLE,draft?.style,surfaceMaterial(d.settings.look,false))
   const previewTitle = draft && widgetTitle(draft,d)
@@ -220,11 +219,12 @@ function AddWidgetDialog({ pageId, onClose }: { pageId: string; onClose: () => v
         <aside className="dashboard-panel-setup">
           {draft ? <>
             <strong>{widgetDef(draft.type).name}</strong>
-            <Segmented small value={previewSize} onChange={setPreviewSize} options={[{value:'compact',label:'Compact preview'},{value:'wide',label:'Wide preview'}]}/>
-            <div key={draft.type + previewSize} className="panel-picker-preview" data-preview-size={previewSize} ref={node=>{if(node)node.inert=true}}>
+            <div key={draft.type} className="panel-picker-preview resize-preview-box" aria-label="Resizable panel preview" style={{'--preview-width':'360px','--preview-height':'190px'} as React.CSSProperties}>
+              <div className="resize-preview-body" ref={node=>{if(node)node.inert=true}}>
               <div className={`widget wt-${draft.type} ${widgetClass(previewStyle)}`} data-theme={previewStyle.theme === 'auto' ? undefined : previewStyle.theme} style={widgetVars(previewStyle)}>
                 {previewTitle && previewStyle.header && previewLayout.title !== 'hidden' && <div className="widget-head" data-position={previewLayout.title} data-align={previewLayout.titleAlign}><span className="widget-title ellipsis">{previewTitle}</span></div>}
                 <PanelBody config={draft.config}><WidgetBody w={draft} preview setConfig={()=>{}}/></PanelBody>
+              </div>
               </div>
             </div>
             <PanelSettingsTabs value={tab} onChange={setTab}/>

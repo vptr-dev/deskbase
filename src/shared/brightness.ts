@@ -33,14 +33,21 @@ export const brightnessSizes = [
   { name: 'Tall', width: 150, height: 330 }
 ] as const
 
-export function brightnessPercent(value: number): number {
-  return Math.round(Math.max(0, Math.min(100, value)))
+export const SOFTWARE_BRIGHTNESS_MAX = 125
+
+export function brightnessPercent(value: number, max = 100): number {
+  return Math.round(Math.max(0, Math.min(max, value)))
 }
 
-export function brightnessRequest(ids: unknown, percent: unknown): { ids: string[]; percent: number } | undefined {
+export function softwareBrightnessColor(value: number): {color: string; opacity: number} {
+  const level = brightnessPercent(value,SOFTWARE_BRIGHTNESS_MAX)
+  return { color:level>100?'#ffffff':'#000000',opacity:Math.abs(level-100)*0.008 }
+}
+
+export function brightnessRequest(ids: unknown, percent: unknown, method?:BrightnessMethod): { ids: string[]; percent: number } | undefined {
   if (!Array.isArray(ids) || !ids.length || ids.length > 32 || typeof percent !== 'number' || !Number.isFinite(percent)) return
   if (!ids.every(id => typeof id === 'string' && id.length > 0 && id.length <= 512 && !/[\u0000-\u001f]/.test(id))) return
-  return { ids: [...new Set(ids)], percent: brightnessPercent(percent) }
+  return { ids: [...new Set(ids)], percent: brightnessPercent(percent,method==='software'?SOFTWARE_BRIGHTNESS_MAX:100) }
 }
 
 export function normalizeBrightnessConfig(config: Record<string, any>): void {
@@ -61,4 +68,5 @@ export function normalizeBrightnessConfig(config: Record<string, any>): void {
   config.shape = brightnessShapes.includes(config.shape) ? config.shape : 'rounded'
   config.mode = config.mode === 'group' ? 'group' : 'separate'
   if (config.names !== false) delete config.names
+  if (config.softwareBoost !== true) delete config.softwareBoost
 }

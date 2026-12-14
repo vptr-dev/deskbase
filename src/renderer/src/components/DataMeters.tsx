@@ -11,7 +11,7 @@ export type Reading = {label:string; fraction:number; text:string; detail?:strin
 export function Meter({shape,fraction,text}:Pick<Reading,'fraction'|'text'> & {shape:string}):JSX.Element {
   const id = useId()
   const value = Number.isFinite(fraction) ? Math.max(0,Math.min(1,fraction)) : 0
-  const size = Math.min(28,(shape==='gauge'?103:125)/Math.max(1,text.length))
+  const size = Math.min(25, (shape==='gauge'?94:119) / Math.max(1, text.length))
   const color = 'var(--meter-accent,var(--accent-ink))'
   const disk = shape==='disk'
   const horizontal = ['matrix', 'ridge', 'capsule'].includes(shape)
@@ -49,10 +49,10 @@ export function Meter({shape,fraction,text}:Pick<Reading,'fraction'|'text'> & {s
         <circle cx="56" cy="52" r="44" pathLength="100" strokeDasharray="75 100" opacity=".16"/>
         {value>0 && <circle cx="56" cy="52" r="44" pathLength="100" strokeDasharray={75*value+' 100'}/>}
       </g>
-      {Array.from({length:21},(_,i)=><path key={i} d={i%5===0?'M56 15v6':'M56 15v3'} transform={'rotate('+(i*13.5-135)+' 56 52)'} stroke="currentColor" strokeOpacity=".6" strokeWidth="1.3"/>)}
+      {Array.from({length:11},(_,i)=><path key={i} d={i%2===0?'M56 15v6':'M56 15v3'} transform={'rotate('+(i*27-135)+' 56 52)'} stroke="currentColor" strokeOpacity=".6" strokeWidth="1.3"/>)}
       <path d="M53 24L56 16L59 24Z" fill={color} transform={'rotate('+(value*270-135)+' 56 52)'}/>
     </>}
-    <text x={column ? 79 : 56} y={horizontal ? 82 : disk || segmented || column ? 51 : 55} dominantBaseline="middle" textAnchor="middle" fontSize={column ? Math.min(25, 56/Math.max(1,text.length)*1.5) : size} fontWeight="650" fill="currentColor" letterSpacing="-.6"
+    <text x={column ? 79 : 56} y={horizontal ? 82 : disk || segmented || column ? 51 : 55} dominantBaseline="central" textAnchor="middle" fontSize={column ? Math.min(24, 80/Math.max(1,text.length)) : size} fontWeight="650" fill="currentColor" letterSpacing="-.6"
       stroke={disk?'var(--bg)':'none'} strokeWidth=".6" paintOrder="stroke">{text}</text>
   </svg>
 }

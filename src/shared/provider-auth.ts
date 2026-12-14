@@ -1,5 +1,11 @@
 export interface ProviderAuth { authorize:string; token:string; scope?:string; basic?:boolean; json?:boolean; extra?:Record<string,string> }
 export const AUTH_PROVIDERS:Record<string,ProviderAuth>={
+ googledrive:{authorize:'https://accounts.google.com/o/oauth2/v2/auth',token:'https://oauth2.googleapis.com/token',
+   scope:'https://www.googleapis.com/auth/drive.metadata.readonly',extra:{access_type:'offline',prompt:'consent'}},
+ onedrive:{authorize:'https://login.microsoftonline.com/common/oauth2/v2.0/authorize',token:'https://login.microsoftonline.com/common/oauth2/v2.0/token',scope:'offline_access Files.Read'},
+ teams:{authorize:'https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize',token:'https://login.microsoftonline.com/organizations/oauth2/v2.0/token',scope:'offline_access Team.ReadBasic.All'},
+ zoom:{authorize:'https://zoom.us/oauth/authorize',token:'https://zoom.us/oauth/token',basic:true},
+ sharepoint:{authorize:'https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize',token:'https://login.microsoftonline.com/organizations/oauth2/v2.0/token',scope:'offline_access Files.Read.All'},
  github:{authorize:'https://github.com/login/oauth/authorize',token:'https://github.com/login/oauth/access_token',scope:'read:user'},
  gitlab:{authorize:'https://gitlab.com/oauth/authorize',token:'https://gitlab.com/oauth/token',scope:'read_api'},
  asana:{authorize:'https://app.asana.com/-/oauth_authorize',token:'https://app.asana.com/-/oauth_token',scope:'tasks:read projects:read'},
@@ -17,4 +23,7 @@ export const AUTH_PROVIDERS:Record<string,ProviderAuth>={
  todoist:{authorize:'https://todoist.com/oauth/authorize',token:'https://todoist.com/oauth/access_token',scope:'data:read_write'}
 }
 export const supportsBrowserSignIn=(kind:string):boolean=>Object.hasOwn(AUTH_PROVIDERS,kind)
-export const PROVIDER_REDIRECT='http://127.0.0.1:48937/'
+export const PROVIDER_PORT = 48937
+export const providerCallbackHost = (kind: string): 'localhost' | '127.0.0.1' =>
+  kind === 'onedrive' || kind === 'sharepoint' || kind === 'teams' || kind === 'notion' ? 'localhost' : '127.0.0.1'
+export const providerCallback = (kind: string): string => `http://${providerCallbackHost(kind)}:${PROVIDER_PORT}/`

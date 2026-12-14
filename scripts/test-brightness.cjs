@@ -19,10 +19,14 @@ async function test() {
   const entry = new Module('brightness-qa', module)
   entry.require = require
   entry._compile(built.outputFiles[0].text, 'brightness-qa.cjs')
-  const { brightnessRequest, brightnessLooks, normalizeBrightnessConfig, isStandaloneDesktopPanel, BrightnessPanel } = entry.exports
+  const { brightnessRequest, softwareBrightnessColor, brightnessLooks, normalizeBrightnessConfig, isStandaloneDesktopPanel, BrightnessPanel } = entry.exports
   assert.deepEqual(brightnessRequest(['display:one', 'display:two', 'display:one'], 67.5), {ids:['display:one','display:two'],percent:68})
   assert.equal(brightnessRequest(['display:one'], -25).percent, 0)
   assert.equal(brightnessRequest(['display:one'], 160).percent, 100)
+  assert.equal(brightnessRequest(['display:one'], 160, 'software').percent, 125)
+  assert.deepEqual(softwareBrightnessColor(75),{color:'#000000',opacity:.2})
+  assert.deepEqual(softwareBrightnessColor(100),{color:'#000000',opacity:0})
+  assert.deepEqual(softwareBrightnessColor(125),{color:'#ffffff',opacity:.2})
   assert.equal(brightnessRequest(['display:one'], Infinity), undefined)
   assert.equal(brightnessRequest(['invalid\nline'], 50), undefined)
   assert.equal(brightnessRequest([], 50), undefined)
@@ -39,10 +43,47 @@ async function test() {
     const controls = html.match(/<(?:button|input)\b[^>]*>/g) ?? []
     assert.ok(controls.length > 0 && controls.every(control => control.includes('disabled=""')))
   }
+  const boost=renderToStaticMarkup(React.createElement(BrightnessPanel,{cfg:{method:'software',softwareBoost:true},preview:true}))
+  assert.match(boost,/max="125"/)
+  assert.match(boost,/Boost brightness/)
   const group = renderToStaticMarkup(React.createElement(BrightnessPanel,{ cfg:{mode:'group'}, preview:true }))
   assert.match(group, /Selected monitors.*Mixed/)
   assert.equal((group.match(/type="range"/g) ?? []).length,1)
-  console.log('Brightness input validation, desktop catalog, saved settings, six layouts and grouped controls passed.')
+  if (process.platform==='win32') {
+    const display={id:12,label:'Mock monitor',bounds:{x:0,y:0,width:640,height:480}}
+    const layers=[]
+    class FakeWindow {
+      constructor(options){ this.options=options; this.color=options.backgroundColor; this.opacity=options.opacity; layers.push(this) }
+      isDestroyed(){return Boolean(this.destroyed)}
+      destroy(){this.destroyed=true}
+      setBackgroundColor(value){this.color=value}
+      setOpacity(value){this.opacity=value}
+      setIgnoreMouseEvents(value){this.clickThrough=value}
+      setAlwaysOnTop(){}
+      on(){}
+      async loadURL(){}
+      showInactive(){this.visible=true}
+    }
+    const displayApi={getPrimaryDisplay:()=>display,getAllDisplays:()=>[display],on(){}}
+    const native=await esbuild.build({entryPoints:['src/main/software-brightness.ts'],bundle:true,platform:'node',write:false,external:['electron']})
+    const overlayEntry=new Module('software-brightness-qa',module)
+    overlayEntry.require=id=>id==='electron'?{BrowserWindow:FakeWindow,screen:displayApi}:require(id)
+    overlayEntry._compile(native.outputFiles[0].text,'software-brightness-qa.cjs')
+    const {setSoftwareBrightness,readSoftwareBrightness}=overlayEntry.exports
+    await setSoftwareBrightness(['software:12'],75)
+    const [layer]=layers
+    assert.ok(layer.visible && layer.clickThrough)
+    assert.equal(layer.color,'#000000')
+    assert.equal(layer.opacity,.2)
+    assert.equal((await setSoftwareBrightness(['software:12'],125)).monitors[0].percent,125)
+    assert.equal(layer.color,'#ffffff')
+    assert.equal(layer.opacity,.2)
+    assert.equal(layers.length,1)
+    await setSoftwareBrightness(['software:12'],100)
+    assert.equal(layer.destroyed,true)
+    assert.equal(readSoftwareBrightness().monitors[0].percent,100)
+  }
+  console.log('Brightness input, panel layouts, boost and software overlay restoration passed.')
 }
 
 test().catch(error => { console.error(error); process.exitCode = 1 })

@@ -290,7 +290,7 @@ async function applyTray(): Promise<void> {
       ...(deskSpaces.length ? [{ type: 'separator' as const }] : []),
       { label: 'Show panels on the desktop', type: 'checkbox' as const, checked: p.desktop, click: () => mainWindow?.webContents.send('desk:command', '', 'toggle') },
       { label: 'Switch desktop Edit / View', enabled: p.desktop, click: () => mainWindow?.webContents.send('desk:command', '', 'arrange') },
-      ...(process.platform==='win32' ? [{ label:'Clear software dimming', click:()=>{void resetSoftwareBrightness()} }] : []),
+      ...(process.platform==='win32' ? [{ label:'Reset software brightness', click:()=>{void resetSoftwareBrightness()} }] : []),
       { label: 'Delete current desktop workspace…', enabled: deskSpaces.length > 0, click: () => {
         showWindow()
         mainWindow?.webContents.send('desk:command', '', 'delete-space')
@@ -390,6 +390,11 @@ function registerIpc(): void {
   ipcMain.handle('app:loginItem', (_e, on?: boolean) => {
     if (typeof on === 'boolean' && app.isPackaged && !testBuild) { app.setLoginItemSettings({ openAtLogin: on, args: ['--hidden'] }); writePrefs({ autostartSet: true }) }
     return app.getLoginItemSettings({ args: ['--hidden'] }).openAtLogin
+  })
+  ipcMain.handle('sys:memory', () => {
+    const metrics=app.getAppMetrics()
+    return {processes:metrics.length, workingSet:metrics.reduce((total,item)=>total+item.memory.workingSetSize*1024,0),
+      privateBytes:metrics.reduce((total,item)=>total+(item.memory.privateBytes??0)*1024,0)}
   })
   ipcMain.handle('sys:performance', (_e, gpu: boolean) => performanceReading(gpu === true))
   ipcMain.handle('sys:stats', (_e, drive?: string) => sysStats(drive))

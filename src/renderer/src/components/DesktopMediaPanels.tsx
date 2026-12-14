@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { photoOrder, type PhotoFile, type PhotoFolder, type ScreenTimeReading } from '../../../shared/desktop-media'
+import { photoOrder, screenTimePeriod, screenTimePeriods, type PhotoFile, type PhotoFolder, type ScreenTimeReading } from '../../../shared/desktop-media'
 import { api } from '../lib/api'
 import { Button } from './ui'
 import { Icon } from './Icon'
@@ -117,36 +117,57 @@ const formatUsage = (seconds: number): string => {
   return minutes >= 60 ? `${Math.floor(minutes / 60)} hr ${minutes % 60} min` : `${minutes} min`
 }
 
-export function ScreenTimePanel({ config, preview }: { config: Config; preview?: boolean }): JSX.Element {
-  const [reading, setReading] = useState<ScreenTimeReading>()
-  const [error, setError] = useState(false)
-  const days = config.screenPeriod === 'week' ? 7 : 1
-  useEffect(() => {
-    let active = true
-    const read = async (): Promise<void> => {
-      const state = await api.screenTime.read(days).catch(() => ({ available: false, enabled: false, total: 0, apps: [], days: [] }))
-      if (active) setReading(state)
+export function ScreenTimePanel({ config, preview, set }: { config: Config; preview?: boolean; set?: SetConfig }): JSX.Element {
+  const period=screenTimePeriod(config.screenPeriod)
+  const [result,setResult]=useState<{range:string;reading:ScreenTimeReading}>()
+  const [enabled,setTracking]=useState<boolean>()
+  const [error,setError]=useState(false)
+  const range=period.value
+  useEffect(()=>{
+    if (preview) return
+    let active=true
+    let busy=false
+    const read=async ():Promise<void>=>{
+      if(busy)return
+      busy=true
+      const reading=await api.screenTime.read(range).catch(()=>({available:false,enabled:false,total:0,apps:[],days:[]}))
+      if(active){setResult({range,reading});setTracking(reading.enabled)}
+      busy=false
     }
     void read()
-    const timer = setInterval(read, 8000)
-    return () => { active = false; clearInterval(timer) }
-  }, [days])
-  if (!reading?.available) return <div className="w-missing">{reading ? 'Screen time is unavailable.' : 'Loading screen time…'}</div>
-  const setEnabled = async (enabled: boolean): Promise<void> => {
-    const changed = await api.screenTime.enable(enabled).catch(() => false)
+    const timer=setInterval(()=>void read(),range==='all'||range==='year'?30000:8000)
+    return ()=>{active=false;clearInterval(timer)}
+  },[range,preview])
+  const reading=preview
+    ? { available:true, enabled:true, total:5400, apps:[{name:'Browser',seconds:3300},{name:'Editor',seconds:2100}], days:[] }
+    : result?.range===range?result.reading:undefined
+  const tracking=enabled??reading?.enabled??false
+  const setEnabled=async (value:boolean):Promise<void>=>{
+    const changed=await api.screenTime.enable(value).catch(()=>false)
     setError(!changed)
-    if (changed) setReading(await api.screenTime.read(days).catch(() => reading))
+    if(changed)setTracking(value)
   }
   return <div className="screen-time-panel">
-    <div className="row gap-xs between"><div className="screen-time-total"><span>{days === 7 ? 'Last 7 days' : 'Today'}</span><strong>{formatUsage(reading.total)}</strong></div>
-      {!preview && <Button small kind="ghost" icon={reading.enabled ? 'pause' : 'play'} title={reading.enabled ? 'Pause screen time' : 'Start screen time'}
-        onClick={() => void setEnabled(!reading.enabled)}>{reading.enabled ? 'Pause' : 'Start'}</Button>}
+    <div className="row gap-xs between wrap">
+      {set && !preview ? <select className="input input-sm" aria-label="Screen time range" value={range}
+        onChange={event=>set('screenPeriod',screenTimePeriod(event.target.value).value)}>
+        {screenTimePeriods.map(item=><option value={item.value} key={item.value}>{item.label}</option>)}
+      </select> : <small className="muted">{period.label}</small>}
+      {!preview && reading?.available && <Button small kind="ghost" icon={tracking?'pause':'play'}
+        title={tracking?'Pause screen time':'Start screen time'} onClick={()=>void setEnabled(!tracking)}>
+        {tracking?'Pause':'Start'}
+      </Button>}
     </div>
-    {error && <small role="status">Couldn’t change tracking.</small>}
-    {!reading.enabled && <small className="muted">{preview ? 'Available on your desktop.' : 'Tracking is paused.'}</small>}
-    {config.screenLook !== 'total' && reading.apps.slice(0, Math.max(1, Math.min(12, Number(config.screenApps) || 8))).map(app => <div className="screen-app" key={app.name}>
-      <span className="ellipsis" title={app.name}>{app.name}</span><span>{formatUsage(app.seconds)}</span>
-      {config.screenBars !== false && <progress max={reading.total || 1} value={app.seconds} aria-label={app.name} />}
-    </div>)}
+    {!reading?.available ? <div className="w-missing">{reading?'Screen time is unavailable.':'Loading screen time…'}</div> : <>
+      <div className="screen-time-total"><strong>{formatUsage(reading.total)}</strong></div>
+      {error && <small role="status">Couldn’t change tracking.</small>}
+      {!tracking && <small className="muted">Tracking is paused.</small>}
+      {config.screenLook!=='total' && reading.apps.slice(0,Math.max(1,Math.min(12,Number(config.screenApps)||8))).map(app=>
+        <div className="screen-app" key={app.name}>
+          <span className="ellipsis" title={app.name}>{app.name}</span>
+          <span>{formatUsage(app.seconds)}</span>
+          {config.screenBars!==false && <progress max={reading.total||1} value={app.seconds} aria-label={app.name}/>}
+        </div>)}
+    </>}
   </div>
 }

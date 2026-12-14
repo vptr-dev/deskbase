@@ -16,21 +16,42 @@ export function localDay(date: Date): string {
   return `${date.getFullYear()}-${part(date.getMonth() + 1)}-${part(date.getDate())}`
 }
 
-export function screenTimeSummary(history: ScreenTimeDays, count: number, now = new Date()): Pick<ScreenTimeReading, 'days' | 'apps' | 'total'> {
-  const apps = new Map<string, number>()
-  const days = Array.from({ length: count }, (_, index) => {
-    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (count - 1 - index), 12)
-    const day = localDay(date)
-    let seconds = 0
-    for (const [name, value] of Object.entries(history[day] ?? {})) {
-      if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) continue
-      apps.set(name, (apps.get(name) ?? 0) + value)
-      seconds += value
+export const screenTimePeriods = [
+  {value:'day',label:'Today',days:1},
+  {value:'week',label:'Last 7 days',days:7},
+  {value:'month',label:'Last 30 days',days:30},
+  {value:'year',label:'Last 365 days',days:365},
+  {value:'all',label:'All time',days:0}
+] as const
+export type ScreenTimePeriod = (typeof screenTimePeriods)[number]['value']
+
+export function screenTimePeriod(value: unknown): (typeof screenTimePeriods)[number] {
+  return screenTimePeriods.find(period=>period.value===value || period.days>0 && period.days===value) ?? screenTimePeriods[0]
+}
+
+export function screenTimeSummary(history: ScreenTimeDays, count: number | ScreenTimePeriod, now = new Date(), includeDays = true):
+  Pick<ScreenTimeReading, 'days' | 'apps' | 'total'> {
+  const period = screenTimePeriod(count)
+  const length = typeof count==='number' && Number.isInteger(count) && count>0 && count<=365 ? count : period.days
+  const last = localDay(now)
+  const keys = period.value==='all'
+    ? Object.keys(history).filter(day=>/^\d{4}-\d{2}-\d{2}$/.test(day) && day<=last).sort()
+    : Array.from({length},(_,i)=>localDay(new Date(now.getFullYear(),now.getMonth(),now.getDate()-length+1+i,12)))
+  const apps = new Map<string,number>()
+  const days: ScreenTimeReading['days'] = []
+  let total = 0
+  for (const day of keys) {
+    let seconds=0
+    for (const [name,value] of Object.entries(history[day] ?? {})) {
+      if (typeof value!=='number' || !Number.isFinite(value) || value<=0) continue
+      apps.set(name,(apps.get(name)??0)+value)
+      seconds+=value
     }
-    return { day, seconds }
-  })
-  return { days, total: days.reduce((sum, day) => sum + day.seconds, 0),
-    apps: [...apps].map(([name, seconds]) => ({ name, seconds })).sort((a, b) => b.seconds - a.seconds || a.name.localeCompare(b.name)) }
+    total+=seconds
+    if (includeDays) days.push({day,seconds})
+  }
+  return { days, total, apps:[...apps].map(([name,seconds])=>({name,seconds}))
+    .sort((a,b)=>b.seconds-a.seconds||a.name.localeCompare(b.name)) }
 }
 
 export function photoOrder<T>(items: readonly T[], shuffle: boolean, previous?: T): T[] {

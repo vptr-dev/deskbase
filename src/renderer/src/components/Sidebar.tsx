@@ -1,5 +1,5 @@
 import { binding } from '../lib/keybinds'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { act, createSidebarPage, duplicatePage, movePage, openPage, openView, openSettings, renamePageTitle, setOverlay, setSettings, toast, trashPage, updatePage, useApp, useData } from '../store'
 import { newTab, openFromClick } from '../lib/tabs'
 import { typeInfo } from '../lib/defaults'
@@ -289,6 +289,8 @@ export function Sidebar({ pageSettings }: { pageSettings?: React.ReactNode }): J
   const roots = rootIds ? rootIds.split(',') : []
   const favs = favIds ? favIds.split(',') : []
   const [filter, setFilter] = useState<string | null>(null)
+  const [filterScope,setFilterScope]=useState<'All'|'Pinned'|'Recent'|'Tagged'>('All')
+  const [filterType,setFilterType]=useState('')
   const [sectionEditor, setSectionEditor] = useState<{ id?: string | null; title: string } | null>(null)
   const [sidebarMenu, setSidebarMenu] = useState<{ x: number; y: number } | null>(null)
   const [editActions, setEditActions] = useState(false)
@@ -432,7 +434,18 @@ export function Sidebar({ pageSettings }: { pageSettings?: React.ReactNode }): J
       document.removeEventListener('keydown', close)
     }
   }, [collapsed])
-  const matches = fq ? Object.values(pages).filter((p) => !p.deletedAt && !p.rowOf && !p.inlineTool && (p.title || 'Untitled').toLowerCase().includes(fq)).sort((a, b) => (a.title || '').localeCompare(b.title || '')) : []
+  const filterable = useMemo(()=>filter===null ? [] : Object.values(pages).filter(p=>!p.deletedAt && !p.rowOf && !p.inlineTool && !p.view?.desktopPanelSources),[pages,filter===null])
+  const kindOf=(p:typeof filterable[number])=>p.view?.folder?'folder' as const:p.type
+  const filterTypes = [...new Set(filterable.map(kindOf))].sort()
+  const words = fq.split(/\s+/).filter(Boolean)
+  const matches = filterable.filter(p=>{
+    if (filterType && kindOf(p)!==filterType) return false
+    if (filterScope==='Pinned' && !p.favorite || filterScope==='Tagged' && !p.tags?.length) return false
+    if (filterScope==='Recent' && p.updatedAt < Date.now()-7*86400000) return false
+    if (!words.length) return true
+    const text=[p.title,pagePath(data,p.id),...p.tags??[]].join(' ').toLowerCase()
+    return words.every(word=>text.includes(word))
+  }).sort((a,b)=>filterScope==='Recent' ? b.updatedAt-a.updatedAt : (a.title||'').localeCompare(b.title||''))
 
   const drag = useRef<{ x: number; width: number; next: number } | null>(null)
   const [resizing, setResizing] = useState(false)
@@ -505,14 +518,24 @@ export function Sidebar({ pageSettings }: { pageSettings?: React.ReactNode }): J
           </>
         )}
         {filter !== null && (
-          <input id="sidebar-filter" autoFocus className="input input-sm sidebar-filter" placeholder="Filter pages" value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') setFilter(null)
-              if (e.key === 'Enter' && matches[0]) openPage(matches[0].id)
-            }} />
+          <div className="sidebar-filter-tools">
+            <input id="sidebar-filter" autoFocus type="search" className="input input-sm" placeholder="Find by name, path or tag" aria-label="Filter pages" value={filter}
+              onChange={e=>setFilter(e.target.value)} onKeyDown={e=>{
+                if (e.key==='Escape') { e.stopPropagation(); setFilter(null) }
+                if (e.key==='Enter' && matches[0]) openPage(matches[0].id)
+              }}/>
+            <div className="row gap-xs wrap" aria-label="Suggested page filters">
+              {(['All','Pinned','Recent','Tagged'] as const).map(scope=><button type="button" key={scope} className="btn btn-sm"
+                aria-pressed={filterScope===scope} onClick={()=>setFilterScope(scope)}>{scope}</button>)}
+            </div>
+            <select className="input input-sm" aria-label="Page type" value={filterType} onChange={e=>setFilterType(e.target.value)}>
+              <option value="">All page types</option>
+              {filterTypes.map(type=><option value={type} key={type}>{type==='folder'?'Folder':typeInfo(type as import('../types').PageType).name}</option>)}
+            </select>
+            <span className="muted small" role="status">{matches.length} {matches.length===1?'page':'pages'}</span>
+          </div>
         )}
-        {fq ? (
+        {filter !== null ? (
           matches.length ? matches.map((p) => (
             <button key={p.id} className={`tree-row ${current === p.id ? 'active' : ''}`} style={{ paddingLeft: 8 }} onClick={() => openPage(p.id)}
               title={pagePath(data, p.id)} onKeyDown={event => {
@@ -608,7 +631,8 @@ export function Sidebar({ pageSettings }: { pageSettings?: React.ReactNode }): J
   )
 }
 
-function WorkspaceBadge({ workspace }: { workspace: ReturnType<typeof currentAppWorkspace> }): JSX.Element {
+function WorkspaceBadge({ workspace }: { workspace: ReturnType<typeof currentAppWorkspace> }): JSX.Element | null {
+  if (!workspace.icon) return null
   return <span className="space-icon" data-empty={!workspace.icon || undefined} aria-hidden="true"
     style={{ backgroundColor: workspace.iconBackground }}>
     {workspace.icon && <Glyph value={workspace.icon} size={14} color={workspace.iconColor} />}

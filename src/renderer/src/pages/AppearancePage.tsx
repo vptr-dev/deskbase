@@ -5,7 +5,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 're
 import { create } from 'zustand'
 import { act, openView, setAppearance, setSettings, toast, useData } from '../store'
 import type { Look, Settings, Surface } from '../types'
-import { BACKDROPS, DEFAULT_LOOK, DEFAULT_WIDGET_STYLE, normalizeStyle, normalizeLook } from '../lib/defaults'
+import { BACKDROPS, DEFAULT_LOOK, DEFAULT_DESKTOP_STYLE, DEFAULT_WIDGET_STYLE, normalizeStyle, normalizeLook } from '../lib/defaults'
 import { FONT_CHOICES, PRESETS, TEXT_TONES, exportTheme, parseTheme, type ThemePreset } from '../lib/look'
 import { api } from '../lib/api'
 import { pickImageData } from '../lib/image'
@@ -145,8 +145,7 @@ type DesktopStyleProps = {
 }
 
 function DesktopAppearanceSections({ style, own, set, scoped }: DesktopStyleProps): JSX.Element {
-  const look = useData(d => d.settings.look)
-  const effective = style.material === 'auto' ? surfaceMaterial(look, true) : style.material
+  const effective = style.material === 'auto' ? 'acrylic' : style.material
   const surface = effective === 'clear' ? 'none' : effective === 'tint' ? 'solid' : effective === 'acrylic' ? 'glass' : 'clear'
   return <>
     <Section id="d-background" title="Surface" icon="layers">
@@ -182,18 +181,61 @@ function SurfacePresets({ style, set }: DesktopStyleProps): JSX.Element {
   </Section>
 }
 
+function DesktopThemeLibrary(): JSX.Element {
+  const desktop=useData(d=>d.desktop)
+  const [name,setName]=useState('')
+  const title=name.trim()
+  const themes=desktop.themes ?? []
+  const matching=themes.find(theme=>theme.name.toLowerCase()===title.toLowerCase())
+  const save = ():void => {
+    if (!title) return
+    act(d=>{
+      const list=d.desktop.themes ??= []
+      const at=list.findIndex(theme=>theme.name.toLowerCase()===title.toLowerCase())
+      const theme={name:matching?.name ?? title,style:{...d.desktop.style}}
+      if (at>=0) list[at]=theme
+      else list.push(theme)
+      d.desktop.activeTheme=theme.name
+    })
+  }
+  return <Section id="themes" title="Desktop panel themes" icon="palette">
+    <Row label="Color mode"><Segmented small value={desktop.style.theme==='light'?'light':'dark'}
+      options={[{value:'light',label:'Light'},{value:'dark',label:'Dark'}]}
+      onChange={theme=>act(d=>{d.desktop.style.theme=theme;delete d.desktop.activeTheme})}/></Row>
+    {themes.map(theme=><div className="theme-library-row" key={theme.name}>
+      <button className="btn btn-sm" aria-pressed={desktop.activeTheme===theme.name} onClick={()=>{
+        act(d=>{d.desktop.style=normalizeStyle(theme.style);d.desktop.activeTheme=theme.name})
+        setName(theme.name)
+      }}>{theme.name}</button>
+      <Button small kind="ghost" icon="trash" title={'Delete '+theme.name} onClick={()=>confirmAction({
+        title:'Delete this saved desktop theme?',message:theme.name,action:'Delete saved theme',
+        confirm:()=>act(d=>{d.desktop.themes=d.desktop.themes?.filter(item=>item.name!==theme.name);if(d.desktop.activeTheme===theme.name)delete d.desktop.activeTheme})
+      })}/>
+    </div>)}
+    <form className="theme-save" onSubmit={event=>{
+      event.preventDefault()
+      if (matching) confirmAction({title:'Update the saved desktop theme?',message:matching.name,action:'Update theme',danger:false,confirm:save})
+      else save()
+    }}>
+      <input className="input" maxLength={80} value={name} onChange={event=>setName(event.target.value)} aria-label="Desktop theme name" placeholder="Desktop theme name"/>
+      <Button small kind="primary" type="submit" disabled={!title}>{matching?'Update theme':'Save theme'}</Button>
+    </form>
+  </Section>
+}
+
 function DesktopPlace(): JSX.Element {
   const desk = useData(d=>d.desktop)
   const style = fullStyle(undefined, desk.style, 'auto')
   const own = desk.widgets.filter(w=>Object.keys(w.style ?? {}).length>0).length
-  const set = (changes: Partial<WidgetStyle>): void => act(d=>{Object.assign(d.desktop.style, changes)}, {key:'deskstyle'})
+  const set = (changes: Partial<WidgetStyle>): void => act(d=>{Object.assign(d.desktop.style, changes);delete d.desktop.activeTheme}, {key:'deskstyle'})
   return <>
+    <DesktopThemeLibrary />
     <SurfacePresets style={style} set={set}/>
     <DesktopAppearanceSections style={style} set={set}/>
     <Section id="d-reset" title="Reset" icon="restore">
       <Row label="Panel style" sub="Restore the shared desktop style">
         <Button small kind="ghost" icon="restore" onClick={()=>confirmAction({title:'Reset the desktop panel style?',message:'This restores the default shared look for your panels.',action:'Reset style',
-          confirm:()=>act(d=>{d.desktop.style={...DEFAULT_WIDGET_STYLE}})})}>Reset</Button>
+          confirm:()=>act(d=>{d.desktop.style={...DEFAULT_DESKTOP_STYLE};delete d.desktop.activeTheme})})}>Reset</Button>
       </Row>
       <Row label="Panels with their own style" sub={own ? `${own} panel${own === 1 ? '' : 's'} look different from the rest` : 'None'}>
         <Button small kind="ghost" icon="layers" disabled={!own} onClick={()=>confirmAction({title:'Use the shared style for all panels?',message:'This clears individual appearance overrides on all desktop panels.',action:'Clear overrides',
@@ -247,8 +289,6 @@ export function AppearancePage(): JSX.Element {
   const isDark = document.documentElement.dataset.theme === 'dark'
   const blurs = l.surface !== 'solid'
   const set = setAppearance
-  const panelStyle=useData(d=>d.desktop.style)
-  const [includePanels,setIncludePanels]=useState(true)
   const [subtitleDraft, setSubtitleDraft] = useState<string | null>(null)
   const [themeName,setThemeName]=useState('')
   const [selectedTheme, selectTheme] = useState<string | undefined>(s.activeTheme)
@@ -268,7 +308,7 @@ export function AppearancePage(): JSX.Element {
     })
   }
   const saveTheme = (nameToSave: string): void => {
-    const snapshot = { name: nameToSave, json: exportTheme(s), ...(includePanels || place === 'desktop' ? { panels: { ...panelStyle } } : {}) }
+    const snapshot = { name: nameToSave, json: exportTheme(s) }
     setSettings(x => {
       x.savedThemes = [...(x.savedThemes ?? []).filter(theme => theme.name !== nameToSave), snapshot]
       if (place === 'app') { x.look.preset = 'custom'; x.activeTheme = nameToSave; x.themeDirty = false }
@@ -289,21 +329,7 @@ export function AppearancePage(): JSX.Element {
   }
   const [cssDraft, setCssDraft] = useState<string | null>(null)
   const place = useLookPlace((x) => x.place)
-  const [desktopPreset, setDesktopPreset] = useState<string>()
-  const applyTheme = (p: ThemePreset): void => {
-    if (place === 'app') { applyPreset(p); setCssDraft(null); return }
-    const surface = p.look.surface ?? (p.id === 'clear' ? 'clear' : 'glass')
-    act(d => {
-      Object.assign(d.desktop.style, {
-        material: surface === 'solid' ? 'tint' : surface === 'clear' ? 'blur' : 'acrylic',
-        opacity: surface === 'solid' ? 100 : surface === 'clear' ? 25 : p.glassStrength,
-        radius: p.look.radius ?? DEFAULT_WIDGET_STYLE.radius,
-        theme: p.theme === 'system' ? 'auto' : p.theme,
-        accent: p.accent, font: '', tint: '', text: ''
-      })
-    })
-    setDesktopPreset(p.id)
-  }
+  const applyTheme = (p:ThemePreset):void => { applyPreset(p); setCssDraft(null) }
   const items = place === 'app' ? APP_INDEX : DESK_INDEX
   const { body, active, go } = useSectionIndex(items.map((x) => x.id), useLookPlace.getState().section)
   useEffect(() => { const sec = useLookPlace.getState().section; if (sec) requestAnimationFrame(() => go(sec)) }, [place])
@@ -335,14 +361,14 @@ export function AppearancePage(): JSX.Element {
       <div className="look-layout">
         <SideIndex className="look-index" items={items} active={active} go={go} />
         <div className="look-main" ref={body} key={place}>
-          <Section id="themes" title="Themes" icon="palette" aside={<>
-            {place === 'app' && <Button small kind="ghost" icon="upload" onClick={importTheme}>Import</Button>}
-            {place === 'app' && <Button small kind="ghost" icon="download" onClick={() => api.exportFile(exportTheme(s), 'theme.json')}>Export</Button>}
+          {place === 'app' && <Section id="themes" title="Themes" icon="palette" aside={<>
+            <Button small kind="ghost" icon="upload" onClick={importTheme}>Import</Button>
+            <Button small kind="ghost" icon="download" onClick={() => api.exportFile(exportTheme(s), 'theme.json')}>Export</Button>
           </>}>
-            <div className="theme-current"><Icon name="palette" size={16} /> <strong>{place === 'desktop' ? 'Desktop panel themes' : activeName}</strong>{place === 'app' && s.themeDirty && <span className="muted small">Unsaved theme edits</span>}</div>
+            <div className="theme-current"><Icon name="palette" size={16} /> <strong>{activeName}</strong>{s.themeDirty && <span className="muted small">Unsaved theme edits</span>}</div>
             <div className="preset-grid">
               {PRESETS.filter(p => !hidden.includes(p.id)).map(p => <div className="theme-preset" key={p.id}>
-                <PresetCard p={p} active={(place === 'desktop' ? desktopPreset : l.preset) === p.id} select={() => switchTheme(() => applyTheme(p))} />
+                <PresetCard p={p} active={l.preset === p.id} select={() => switchTheme(() => applyTheme(p))} />
                 <Button small kind="ghost" icon="x" title={'Remove ' + p.name + ' preset'} onClick={() => confirmAction({
                   title: 'Remove preset from the picker?',
                   message: 'Hide "' + p.name + '" from Appearance. You can restore it later.',
@@ -367,31 +393,12 @@ export function AppearancePage(): JSX.Element {
                   if (!settings) { toast('Could not open this theme', { kind: 'error' }); return }
                   selectTheme(t.name)
                   setThemeName(t.name)
-                  setIncludePanels(!!t.panels)
                   setCssDraft(null)
-                  if (place === 'desktop') {
-                    act(d => {
-                      if (t.panels) d.desktop.style = normalizeStyle(t.panels)
-                      else {
-                        const look = normalizeLook(settings.look)
-                        d.desktop.style = normalizeStyle({
-                          ...DEFAULT_WIDGET_STYLE,
-                          material: look.surface === 'solid' ? 'tint' : look.surface === 'clear' ? 'blur' : 'acrylic',
-                          opacity: look.surface === 'solid' ? 100 : settings.glassStrength,
-                          radius: look.radius, accent: settings.accent === 'windows' ? '' : settings.accent,
-                          theme: settings.theme === 'system' ? 'auto' : settings.theme, font: look.fontFamily
-                        })
-                      }
-                    })
-                    setDesktopPreset(undefined)
-                    return
-                  }
                   act(d => {
                     Object.assign(d.settings, settings)
                     d.settings.look = normalizeLook({ ...d.settings.look, ...settings.look, preset: 'custom' })
                     d.settings.activeTheme = t.name
                     d.settings.themeDirty = false
-                    if (t.panels) d.desktop.style = normalizeStyle(t.panels)
                   })
                 })}>{t.name}</button>
                 <Button small kind="ghost" icon="trash" title={'Delete ' + t.name + ' theme'} onClick={() => confirmAction({
@@ -417,10 +424,9 @@ export function AppearancePage(): JSX.Element {
                   confirm: () => saveTheme(match.name)
                 })}>Update {match.name}</Button>}
                 {selectedTheme && name && !match && <Button small kind="ghost" onClick={renameTheme}>Rename {selectedTheme}</Button>}
-                {place === 'app' && <label className="row gap-xs"><input type="checkbox" checked={includePanels} onChange={e => setIncludePanels(e.target.checked)} />Include desktop panel style</label>}
               </form>
             </div>
-          </Section>
+          </Section>}
 
           {place === 'desktop' ? <DesktopPlace /> : <>
           <Section id="color" title="Color" icon="droplet">

@@ -1,10 +1,8 @@
 import { BrowserWindow, screen, type Display } from 'electron'
-import type { BrightnessReading, MonitorBrightness } from '../shared/brightness'
+import { softwareBrightnessColor, type BrightnessReading, type MonitorBrightness } from '../shared/brightness'
 
 const overlays = new Map<string, { window: BrowserWindow; level: number }>()
 const displayKey = (display: Display): string => `software:${display.id}`
-// Keep the screen readable at the bottom of the slider. At 100% there is no window.
-const opacity = (level: number): number => (100-level)*0.008
 let tracking = false
 
 function monitor(display: Display): MonitorBrightness {
@@ -29,7 +27,7 @@ function syncDisplays(): void {
 }
 
 export function readSoftwareBrightness(): BrightnessReading {
-  if (process.platform!=='win32') return { monitors:[], error:'Software dimming requires the Windows app.' }
+  if (process.platform!=='win32') return { monitors:[], error:'Software brightness requires the Windows app.' }
   return { monitors:screen.getAllDisplays().map(monitor) }
 }
 
@@ -49,22 +47,25 @@ export async function setSoftwareBrightness(ids: string[], level: number): Promi
   const results = await Promise.allSettled(selected.map(async display=>{
     const id = displayKey(display)
     if (level===100) { remove(id); return monitor(display) }
+    const {color,opacity} = softwareBrightnessColor(level)
     const overlay = overlays.get(id)
     if (overlay && !overlay.window.isDestroyed()) {
-      overlay.window.setOpacity(opacity(level))
+      if ((overlay.level>100)!==(level>100)) overlay.window.setBackgroundColor(color)
+      overlay.window.setOpacity(opacity)
       overlay.level = level
       return monitor(display)
     }
     const window = new BrowserWindow({ ...display.bounds, show:false, frame:false, focusable:false, skipTaskbar:true,
-      hasShadow:false, resizable:false, movable:false, fullscreenable:false, backgroundColor:'#000000', opacity:opacity(level),
+      hasShadow:false, resizable:false, movable:false, fullscreenable:false, backgroundColor:color, opacity,
       webPreferences:{ sandbox:true, contextIsolation:true, nodeIntegration:false, backgroundThrottling:true } })
     overlays.set(id,{window,level})
     try {
       window.setIgnoreMouseEvents(true)
       window.setAlwaysOnTop(true,'screen-saver')
       window.on('closed',()=>{if (overlays.get(id)?.window===window) overlays.delete(id)})
-      await window.loadURL('data:text/html,<!doctype html><title>Software dimming</title><body style="background:black"></body>')
-      if (!window.isDestroyed()) window.showInactive()
+      await window.loadURL('data:text/html,<!doctype html><title>Software brightness</title>')
+      if (window.isDestroyed()) throw Error('The display disconnected.')
+      window.showInactive()
       return monitor(display)
     } catch (error) {
       if (overlays.get(id)?.window===window) remove(id)
@@ -72,5 +73,5 @@ export async function setSoftwareBrightness(ids: string[], level: number): Promi
     }
   }))
   const monitors = results.flatMap(result=>result.status==='fulfilled' ? [result.value] : [])
-  return { monitors, error:monitors.length<ids.length ? 'Could not dim every selected display.' : undefined }
+  return { monitors, error:monitors.length<ids.length ? 'Could not adjust software brightness on every selected display.' : undefined }
 }

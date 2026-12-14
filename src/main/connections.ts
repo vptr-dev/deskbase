@@ -294,14 +294,28 @@ export function registerConnections(): void {
       }finally{lock.release()}
     }finally{await client.logout().catch(()=>{})}
   })
-  ipcMain.handle('conn:authorizeProvider',async(_e,id:string,kind:string,client:string,key:string)=>{
-    if(!/^[a-zA-Z0-9_-]{1,128}$/.test(id)||!safeStorage.isEncryptionAvailable())throw Error('Secure connection storage unavailable')
-    const attempt=Symbol();attempts.set(id,attempt)
-    try{const grant=await connectProvider(kind,client,key)
-      if(attempts.get(id)!==attempt)throw Error('Connection changed during sign-in')
-      writeSecrets({...readSecrets(providerFile()),[id]:seal(JSON.stringify(grant))},providerFile())
+  ipcMain.handle('conn:authorizeProvider', async (_e, id: string, kind: string, client: string, key: string) => {
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id) || !safeStorage.isEncryptionAvailable()) {
+      throw Error('Secure connection storage is unavailable.')
+    }
+    if (typeof client !== 'string' || typeof key !== 'string' || client.length > 256 || key.length > 512) {
+      throw Error('Check the client ID and client secret.')
+    }
+    managedAttempts.get(id)?.abort()
+    const controller = new AbortController()
+    managedAttempts.set(id, controller)
+    const attempt = Symbol()
+    attempts.set(id, attempt)
+    try {
+      const grant = await connectProvider(kind, client.trim(), key.trim(), controller.signal)
+      if (attempts.get(id) !== attempt) throw Error('Connection changed during sign-in.')
+      writeSecrets({ ...readSecrets(providerFile()), [id]: seal(JSON.stringify(grant)) }, providerFile())
+      for (const key of cache.keys()) if (key.startsWith(JSON.stringify([id]).slice(0, -1))) cache.delete(key)
       return savedConnectionIds()
-    }finally{if(attempts.get(id)===attempt)attempts.delete(id)}
+    } finally {
+      if (attempts.get(id) === attempt) attempts.delete(id)
+      if (managedAttempts.get(id) === controller) managedAttempts.delete(id)
+    }
   })
   ipcMain.handle('conn:browserAvailability', () => ({
     secure: safeStorage.isEncryptionAvailable(),

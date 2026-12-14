@@ -9,6 +9,12 @@ export interface ServiceInfo {
 }
 
 export const SERVICES = {
+  googledrive: { name:'Google Drive', icon:'folder', desc:'Recently updated files and folders', field:'Drive folder ID or link (optional)', example:'Leave blank for recent files', secret:'Google access token', setup:'https://console.cloud.google.com/apis/credentials' },
+  onedrive: { name:'OneDrive', icon:'folder', desc:'Files and folders in your OneDrive', field:'Folder item ID (optional)', example:'Leave blank for the root', secret:'Microsoft Graph access token', setup:'https://entra.microsoft.com/' },
+  sharepoint: { name:'SharePoint', icon:'folder', desc:'Files from a SharePoint document library', field:'Document library drive ID', secret:'Microsoft Graph access token', setup:'https://entra.microsoft.com/' },
+  teams: { name:'Microsoft Teams', icon:'users', desc:'Teams you belong to in your organisation', secret:'Microsoft Graph access token', setup:'https://entra.microsoft.com/' },
+  zoom: { name:'Zoom', icon:'video', desc:'Upcoming meetings from your Zoom account', secret:'Zoom access token', setup:'https://marketplace.zoom.us/develop/create' },
+  salesforce: { name:'Salesforce', icon:'briefcase', desc:'Recently changed opportunities in your organisation', field:'Salesforce My Domain URL', example:'https://your-org.my.salesforce.com', secret:'Salesforce access token', setup:'https://developer.salesforce.com/docs/platform/api-rest/guide/quickstart-oauth.html' },
   trello: { name: 'Trello', icon: 'square-kanban', desc: 'Cards and lists on a board', field: 'Board link', example: 'https://trello.com/b/…', secret: 'API key and token, separated by a colon', setup: 'https://trello.com/power-ups/admin' },
   asana: { name: 'Asana', icon: 'list-todo', desc: 'Tasks in a project', field: 'Project ID', secret: 'Personal access token', setup: 'https://app.asana.com/0/my-apps' },
   clickup: { name: 'ClickUp', icon: 'checkSquare', desc: 'Tasks and statuses in a list', field: 'List ID', secret: 'Personal API token', setup: 'https://app.clickup.com/settings/apps' },

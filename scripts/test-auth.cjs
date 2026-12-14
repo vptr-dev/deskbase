@@ -8,12 +8,15 @@ async function test() {
     stdin: { contents: "export * from './src/main/provider-auth'; export * from './src/main/mail-auth'; export * from './src/shared/provider-auth'", resolveDir: process.cwd() },
     bundle: true, write: false, platform: 'node', external: ['electron']
   })
-  let challenge, cancel = false
+  let challenge, cancel = false, abortBrowser
   const shell = { async openExternal(address) {
     const params = new URL(address).searchParams
     challenge = params.get('code_challenge')
+    if (abortBrowser) { abortBrowser.abort(); return }
     const callback = new URL(params.get('redirect_uri'))
     if (params.get('scope')?.includes('IMAP.AccessAsUser.All')) assert.equal(callback.hostname, 'localhost')
+    if (params.get('scope')?.includes('Team.ReadBasic.All')) assert.equal(callback.hostname, 'localhost')
+    if (new URL(address).hostname === 'zoom.us') { assert.equal(callback.hostname, '127.0.0.1'); assert.ok(challenge) }
     if (params.get('scope')?.includes('calendar.events.readonly')) assert.equal(callback.hostname, '127.0.0.1')
     callback.searchParams.set('state', 'wrong-state')
     assert.equal((await fetch(callback)).status, 404)
@@ -57,6 +60,9 @@ async function test() {
   const calendar = await auth.authorizeMail('calendar', '', 'calendar-client', 'desktop-only')
   assert.equal(calendar.user, 'fixture@example.com')
   assert.equal((await auth.renewMail(calendar)).refresh, 'refresh')
+  abortBrowser = new AbortController()
+  await assert.rejects(auth.connectProvider('googledrive', 'client', 'secret', abortBrowser.signal), /cancelled/)
+  abortBrowser = undefined
   cancel = true
   await assert.rejects(auth.connectProvider('github', 'client', ''), /cancelled/)
   console.log('Provider and mail callback, cancellation and refresh checks passed')

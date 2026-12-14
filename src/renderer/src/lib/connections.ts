@@ -38,6 +38,7 @@ export const specOf = (c: Connection,folder?:string): ConnSpec => ({
 const signature=(conn:Connection,folder?:string)=>JSON.stringify(specOf(conn,folder))
 export const pausedFeed=(c:Connection):boolean=>!!c.pauseUntil && c.pauseUntil>=today()
 function offlineResult(c:Connection,folder?:string):FeedResult|undefined {
+  if (getData().settings.saveFeedSnapshots===false) return
   const entry=c.offline?.[feedKey(c.id,folder)]
   return entry?.signature===signature(c,folder)?entry.result:undefined
 }
@@ -59,7 +60,7 @@ export async function loadFeed(c: Connection, force = false, folder?:string): Pr
     return result
   }
   const prior=offlineResult(current,folder)
-  if(result.ok && !['codex','claude','notion'].includes(c.kind)){
+  if(result.ok && getData().settings.saveFeedSnapshots!==false && !['codex','claude','notion'].includes(c.kind)){
     const cached={...result,items:result.items?.slice(0,60),events:result.events?.slice(0,350),cancelledEvents:result.cancelledEvents?.slice(0,100)}
     if(JSON.stringify(cached).length<260000 && prior?.at!==cached.at)act(d=>{
       const conn=d.connections.find(x=>x.id===c.id)
@@ -238,7 +239,7 @@ export function startConnections(): () => void {
   const offWatch = watchNotionChecks()
   const tick = (): void => {
     const d = getData()
-    if (workspaceQuiet(d)) return
+    if (workspaceQuiet(d) || d.settings.refreshBackgroundFeeds===false) return
     for (const c of d.connections) {
       const r = useFeeds.getState().results[c.id]
       if (!c.off && !pausedFeed(c) && c.kind !== 'notion' && r && Date.now() - r.at >= (MAX_AGE[c.kind] ?? 14 * 60 * 1000)) void loadFeed(c, true)
@@ -251,7 +252,7 @@ export function startConnections(): () => void {
   let notionTicks = 0
   const first = setTimeout(() => {
     const d = getData()
-    if (workspaceQuiet(d)) return
+    if (workspaceQuiet(d) || d.settings.refreshBackgroundFeeds===false) return
     const ids = Object.values(d.pages).filter((p) => p.source?.via && !p.deletedAt && !p.rowOf && (!p.parentId || !d.pages[p.parentId]?.source)).map((p) => p.id)
     if (ids.length && isDesktop) refreshFromNotion(ids, true).catch(() => {})
   }, 6000)

@@ -50,8 +50,9 @@ const api = {
     read: (folder: string, name: string) => ipcRenderer.invoke('photo-folders:read', { folder, name })
   },
   screenTime: {
-    read: (days: number) => ipcRenderer.invoke('screen-time:read', days),
-    enable: (enabled: boolean) => ipcRenderer.invoke('screen-time:enable', enabled)
+    read: (range: import('../shared/desktop-media').ScreenTimePeriod | number) => ipcRenderer.invoke('screen-time:read', range),
+    enable: (enabled: boolean) => ipcRenderer.invoke('screen-time:enable', enabled),
+    clear: () => ipcRenderer.invoke('screen-time:clear')
   },
   launch: (target: string) => ipcRenderer.invoke('app:launch', target),
   linkInfo: (url: string) => ipcRenderer.invoke('net:linkInfo', url),
@@ -81,6 +82,7 @@ const api = {
       return () => ipcRenderer.removeListener('win:state', fn)
     }
   },
+  memoryUsage: () => ipcRenderer.invoke('sys:memory'),
   performanceReading: (gpu:boolean) => ipcRenderer.invoke('sys:performance', gpu),
   sysStats: (drive?: string) => ipcRenderer.invoke('sys:stats', drive),
   netStats: () => ipcRenderer.invoke('sys:net'),

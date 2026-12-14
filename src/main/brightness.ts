@@ -81,9 +81,9 @@ export function readBrightness(force = false, value?: unknown): Promise<Brightne
 }
 
 export function setBrightness(ids: unknown, percent: unknown, value?: unknown): Promise<BrightnessReading> {
-  const request = brightnessRequest(ids, percent)
-  if (!request) return Promise.resolve({ monitors: [], error: 'Choose a monitor and a valid brightness level.' })
   const method = brightnessMethod(value)
+  const request = brightnessRequest(ids, percent, method)
+  if (!request) return Promise.resolve({ monitors: [], error: 'Choose a monitor and a valid brightness level.' })
   if (method==='software') return queueSoftware(()=>setSoftwareBrightness(request.ids,request.percent))
   return queued(async () => {
     const reading = await run(method,request.ids,request.percent)

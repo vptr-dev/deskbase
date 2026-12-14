@@ -17,7 +17,7 @@ function item(id: string | number, title: string, link?: string, summary?: strin
 export async function serviceFeed(kind: ServiceId, value: string, token: string, request: Request, oauth=false): Promise<FeedResult> {
   const info = serviceInfo(kind)
   const v = value.trim()
-  if (info.field && !v && kind !== 'dropbox') throw new Error('Enter ' + info.field.toLowerCase() + ' in Connections.')
+  if (info.field && !v && !['dropbox','googledrive','onedrive'].includes(kind)) throw new Error('Enter ' + info.field.toLowerCase() + ' in Connections.')
   if (info.secret && !token && kind !== 'gitlab') throw new Error('Save the credential in Connections first.')
   const q = enc(v)
   const path = v.split('/').map(enc).join('/')
@@ -34,6 +34,45 @@ export async function serviceFeed(kind: ServiceId, value: string, token: string,
   const json = async (url: string, headers?: Record<string, string>, body?: object): Promise<any> => (await fetchData(url, headers, body)).json()
   async function read(): Promise<FeedItem[]> {
     switch (kind) {
+      case 'googledrive': {
+        const folder = v.match(/^https:\/\/drive\.google\.com\/drive\/(?:u\/\d+\/)?folders\/([a-zA-Z0-9_-]+)(?:[/?#]|$)/)?.[1] ?? v
+        if (folder && !/^[a-zA-Z0-9_-]{1,200}$/.test(folder)) throw Error('Enter a Google Drive folder ID or folder link.')
+        const params = new URLSearchParams({
+          q:'trashed = false'+(folder ? " and '"+folder+"' in parents" : ''),
+          orderBy:'modifiedTime desc',pageSize:'40',fields:'files(id,name,webViewLink,mimeType,modifiedTime,description)',
+          supportsAllDrives:'true',includeItemsFromAllDrives:'true'
+        })
+        const data=await json('https://www.googleapis.com/drive/v3/files?'+params,bearer)
+        return (data.files ?? []).map((f:Row)=>item(f.id,f.name,f.webViewLink,
+          f.description ?? (f.mimeType==='application/vnd.google-apps.folder'?'Folder':undefined),f.modifiedTime))
+      }
+      case 'onedrive': case 'sharepoint': {
+        if (v && !/^[a-zA-Z0-9_.!~-]{1,400}$/.test(v)) throw Error(info.field+' must be a Microsoft Graph ID.')
+        const root=kind==='sharepoint' ? '/drives/'+q+'/root' : v ? '/me/drive/items/'+q : '/me/drive/root'
+        const data=await json('https://graph.microsoft.com/v1.0'+root+'/children?$select=id,name,webUrl,lastModifiedDateTime,folder&$top=40',bearer)
+        return (data.value ?? []).map((f:Row)=>item(f.id,f.name,f.webUrl,f.folder?'Folder':undefined,f.lastModifiedDateTime))
+      }
+      case 'teams': {
+        const data = await json('https://graph.microsoft.com/v1.0/me/joinedTeams', bearer)
+        return (data.value ?? []).slice(0, 40).map((team: Row) => item(team.id, team.displayName,
+          'https://teams.microsoft.com/l/team/' + enc(team.id) + '/conversations', team.description))
+      }
+      case 'zoom': {
+        const data = await json('https://api.zoom.us/v2/users/me/meetings?type=upcoming&page_size=40', bearer)
+        return (data.meetings ?? []).map((meeting: Row) => item(meeting.uuid ?? meeting.id, meeting.topic,
+          'https://zoom.us/meeting/' + enc(meeting.id), meeting.duration ? meeting.duration + ' min' : undefined, meeting.start_time))
+      }
+      case 'salesforce': {
+        let org: URL
+        try { org=new URL(/^https:\/\//i.test(v) ? v : 'https://'+v) } catch { throw Error('Enter your Salesforce My Domain URL.') }
+        if (org.protocol!=='https:' || !/^[a-z0-9.-]+\.my\.salesforce\.com$/i.test(org.hostname) ||
+            org.username || org.password || org.port || org.search || org.hash || org.pathname!=='/') {
+          throw Error('Enter the secure *.my.salesforce.com address for your organisation.')
+        }
+        const soql='SELECT Id, Name, StageName, LastModifiedDate FROM Opportunity ORDER BY LastModifiedDate DESC LIMIT 40'
+        const data=await json(org.origin+'/services/data/v65.0/query?q='+enc(soql),bearer)
+        return (data.records ?? []).map((row:Row)=>item(row.Id,row.Name,org.origin+'/lightning/r/Opportunity/'+enc(row.Id)+'/view',row.StageName,row.LastModifiedDate))
+      }
       case 'trello': {
         const board = boardKey(v)
         if (!board) throw new Error('Enter a Trello board link.')
