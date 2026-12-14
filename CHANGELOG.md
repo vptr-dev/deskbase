@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.18.0 — 2026-12-14
+
 - View Screen Time for the last 30 days, the last 365 days, or all time. Keep recorded history until it is cleared from Settings.
 - Boost brightness up to 125% in software. Hardware brightness can use a separate boost for a chosen display, and the Software dimming method offers the extended range directly.
 - Save separate Desktop and App themes. Resize panel previews, drag brightness and volume dials, and scroll over Edit and View controls.
