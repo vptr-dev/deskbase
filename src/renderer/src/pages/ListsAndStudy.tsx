@@ -1,3 +1,4 @@
+import { dueStudyCards, gradeStudyCard } from '../lib/studyReview'
 import { confirmAction } from '../lib/confirmation'
 import { pickImageData } from '../lib/image'
 import { StudyDiagram, StudyPlan, saveStudySheet } from '../components/StudyTools'
@@ -6,7 +7,7 @@ import { Collection } from '../components/Collection'
 import { useState } from 'react'
 import type { DiagramMask, Page, StudyCard } from '../types'
 import { toast, updatePage, useData } from '../store'
-import { addDays, today, uid } from '../lib/util'
+import { today, uid } from '../lib/util'
 import { Button, Segmented } from '../components/ui'
 
 export function ListTracker({ page }: { page: Page }): JSX.Element {
@@ -30,24 +31,19 @@ export function StudyDeck({page}: {page:Page}): JSX.Element {
   const [paste,setPaste]=useState('')
   const date=today()
   const cards=page.cards??[]
-  const due=cards.filter(c=>!c.due||c.due<=date).sort((a,b)=>a.due.localeCompare(b.due))
+  const {due,paused,card:dueCard}=dueStudyCards(page,date)
   const study=page.study || {}
   const reviews=study.reviews || []
   const last=reviews.filter(r=>!r.practice).at(-1)?.session
   const missed=[...new Set(reviews.filter(r=>!r.practice && !r.remembered && r.session===last).map(r=>r.card))].filter(id=>cards.some(c=>c.id===id))
-  const paused=!!study.queueLimit && due.filter(c=>c.interval>0).length>=study.queueLimit
-  const card=practice ? cards.find(c=>c.id===practice[0]) : due.find(c=>!paused || c.interval>0)
+  const card=practice ? cards.find(c=>c.id===practice[0]) : dueCard
   const formula=study.formulaPage ? pages[study.formulaPage] : undefined
   const clear=():void=>{setFront('');setBack('');setEdit(null);setDiagram(undefined);setMasks([])}
   const reset=()=>{setShown(null);setConfidence(0);setMistake('')}
   const grade=(current:StudyCard,remembered:boolean):void=>{
-    updatePage(page.id,p=>{
-      const c=p.cards?.find(x=>x.id===current.id)
-      if(!c)return
-      if(!practice){c.interval=remembered?Math.min(365,Math.max(2,2*c.interval)):1;c.due=addDays(date,c.interval)}
-      const profile=(p.study??={})
-      profile.reviews=[...profile.reviews??[],{id:uid(),card:c.id,session,date,confidence:confidence || undefined,remembered,mistake:remembered?undefined:mistake||undefined,practice:!!practice}].slice(-300)
-    })
+    updatePage(page.id,p=>gradeStudyCard(p,current.id,{
+      session,date,confidence:confidence || undefined,remembered,mistake:remembered ? undefined : mistake || undefined,practice:!!practice
+    }))
     if(practice)setPractice(practice.slice(1))
     reset()
   }

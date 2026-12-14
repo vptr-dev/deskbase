@@ -5,16 +5,22 @@ import { isSystemPanel } from './system-controls'
 export interface WidgetSource { page: string | null; id: string; block?: boolean; pageView?: boolean; whole?: boolean }
 
 // These settings belong to the desktop placement, even when content moves to a page.
+export function resetDesktopPanelAppearance(panel: DeskWidget): void {
+  const { desktopDetails } = panel.style
+  panel.style = desktopDetails ? { desktopDetails } : {}
+  panel.config.followDesktopAppearance = true
+}
+
 export const desktopPointerKeys = ['pointerAway','awayOpacity','awayDelay','middleAction','middlePage'] as const
 
 const standalone = new Set<WidgetType>([
-  'desktop-mode','clock','worldclock','timeleft','moon','weather','daylight','system','battery','brightness','network','media',
+  'desktop-mode','clock','worldclock','timeleft','moon','weather','daylight','system','app-usage','gpu','battery','brightness','network','media',
   'focus','timer','stopwatch','search','launcher','game-launcher','app-launcher','workspaces','text','panel-toggle','image','quote','countdown','volume','wifi','accessibility','button',
   'screen-time','word-definition','agenda'
 ])
 export const isStandaloneDesktopPanel = (type: WidgetType): boolean => standalone.has(type)
 export const requiresWindowsPanel = (type: WidgetType): boolean =>
-  ['desktop-mode','screen-time','panel-toggle','system','network','battery','media'].includes(type) || isDesktopLauncher(type) || isSystemPanel(type)
+  ['desktop-mode','screen-time','panel-toggle','system','app-usage','gpu','network','battery','media'].includes(type) || isDesktopLauncher(type) || isSystemPanel(type)
 
 export function pagePanel(page: Page, whole = false): Widget | undefined {
   const map: Partial<Record<Page['type'], WidgetType>> = {
@@ -48,7 +54,7 @@ export function ensureDesktopPanelSource(data: Pick<AppData,'pages'|'rootOrder'>
   for(let index=2;widgets.some(widget=>widget.title===title);index++)title=base+' '+index
   const content = { ...panel.config }
   const placement: Record<string, any> = {}
-  for (const key of ['pinnedEverywhere','visibleInSpaces','displayId','clickThrough','databaseDisplay',...desktopPointerKeys]) {
+  for (const key of ['pinnedEverywhere','visibleInSpaces','displayId','clickThrough','databaseDisplay','followDesktopAppearance',...desktopPointerKeys]) {
     if (Object.hasOwn(content,key)) placement[key] = content[key]
     delete content[key]
   }

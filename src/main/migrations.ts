@@ -11,7 +11,7 @@ import { emojiToIcon, isEmoji } from '../shared/emoji-icons'
 import { migratePagePanels } from '../shared/page-panel-sources'
 import type { AppData } from '../renderer/src/types'
 
-export const CURRENT_SCHEMA = 69
+export const CURRENT_SCHEMA = 70
 
 type Raw = Record<string, any>
 
@@ -421,6 +421,8 @@ migrations[66] = d => d
 migrations[67] = d => d
 // Panel-specific appearance settings are opt-in.
 migrations[68] = d => d
+// Optional desktop shadows and wallpaper filters.
+migrations[69] = d => d
 
 export function migrate(input: Raw): { data: Raw; from: number; changed: boolean } {
   let data: Raw = input && typeof input === 'object' ? input : {}

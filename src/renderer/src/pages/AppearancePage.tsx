@@ -1,7 +1,7 @@
 import { AccentPicker } from '../components/AccentPicker'
 import { sidebarHeadingTaken } from '../lib/sidebarSections'
 import { confirmAction } from '../lib/confirmation'
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { act, openView, setAppearance, setSettings, toast, useData } from '../store'
 import type { Look, Settings, Surface } from '../types'
@@ -11,16 +11,17 @@ import { api } from '../lib/api'
 import { pickImageData } from '../lib/image'
 import { Button, OptionalColor, PreferenceGroup, Segmented, SideIndex, Toggle, useSectionIndex } from '../components/ui'
 import { Icon } from '../components/Icon'
-import { DesktopFinishFields, Field, StyleFields } from '../components/WidgetConfig'
-import { fullStyle } from '../lib/widgetStyle'
+import { DeskLookPicker, DesktopFinishFields, Field, StyleFields } from '../components/WidgetConfig'
+import { fullStyle, surfaceMaterial } from '../lib/widgetStyle'
 import type { WidgetStyle } from '../types'
 
 function Section({ id, title, icon, children, aside }: { id: string; title: string; icon: string; children: ReactNode; aside?: ReactNode }): JSX.Element {
   return (
-    <section className="look-section glass" data-section={id}>
-      <div className="look-section-head"><Icon name={icon} size={16} /><h3>{title}</h3><div className="spacer" />{aside}</div>
+    <details open className="look-section glass settings-disclosure" data-section={id}>
+      <summary><h3>{title}</h3></summary>
+      {aside && <div className="row wrap gap-sm">{aside}</div>}
       <div className="look-rows">{children}</div>
-    </section>
+    </details>
   )
 }
 
@@ -132,41 +133,112 @@ const APP_INDEX = [
   { id: 'text', label: 'Text', icon: 'type' }, { id: 'motion', label: 'Motion', icon: 'activity' }, { id: 'advanced', label: 'Advanced', icon: 'sliders-horizontal' }
 ]
 const DESK_INDEX = [
-  { id: 'themes', label: 'Themes', icon: 'palette' }, { id: 'd-background', label: 'Background', icon: 'layers' }, { id: 'd-edges', label: 'Edges', icon: 'shapes' },
+  { id: 'themes', label: 'Themes', icon: 'palette' }, { id: 'd-presets', label: 'Presets', icon: 'palette' }, { id: 'd-background', label: 'Surface', icon: 'layers' }, { id: 'd-edges', label: 'Edges', icon: 'shapes' },
   { id: 'd-text', label: 'Text and titles', icon: 'type' }, { id: 'd-spacing', label: 'Spacing', icon: 'move' }, { id: 'd-reset', label: 'Reset', icon: 'restore' }
 ]
 
-/** Everything about how the desktop panels look. Edits the style every panel shares. */
-function DesktopPlace(): JSX.Element {
-  const desk = useData((d) => d.desktop)
-  const surface = useData(d => d.settings.look.surface)
-  const st = fullStyle(undefined, desk.style, 'auto')
-  const own = desk.widgets.filter((w) => Object.keys(w.style ?? {}).length > 0).length
-  const set = (p: Partial<WidgetStyle>): void => act(d => { Object.assign(d.desktop.style, p) }, { key: 'deskstyle' })
+type DesktopStyleProps = {
+  style: WidgetStyle
+  own?: Partial<WidgetStyle>
+  set: (changes: Partial<WidgetStyle>) => void
+  scoped?: boolean
+}
+
+function DesktopAppearanceSections({ style, own, set, scoped }: DesktopStyleProps): JSX.Element {
+  const look = useData(d => d.settings.look)
+  const effective = style.material === 'auto' ? surfaceMaterial(look, true) : style.material
+  const surface = effective === 'clear' ? 'none' : effective === 'tint' ? 'solid' : effective === 'acrylic' ? 'glass' : 'clear'
   return <>
     <Section id="d-background" title="Surface" icon="layers">
-      <SurfacePick desktop value={st.material === 'clear' ? 'none' : st.material === 'tint' ? 'solid' : st.material === 'acrylic' ? 'glass' : st.material === 'auto' ? surface : 'clear'}
-        onChange={value => set({ material: { clear: 'blur', glass: 'acrylic', solid: 'tint', none: 'clear' }[value] as WidgetStyle['material'],
-          opacity: value === 'solid' ? 100 : value === 'glass' ? 56 : value === 'clear' ? 25 : 0 })}
-      />
-      <DesktopFinishFields style={st} set={set} />
-      <PreferenceGroup label="Panel finish"><StyleFields desktop part="background" hideMaterial style={st} set={set} /></PreferenceGroup>
+      <SurfacePick desktop value={surface} onChange={value=>{
+        set({
+          material: { clear:'blur', glass:'acrylic', solid:'tint', none:'clear' }[value] as WidgetStyle['material'],
+          opacity: { clear:25, glass:56, solid:100, none:0 }[value]
+        })
+      }}/>
+      <DesktopFinishFields style={style} set={set}/>
+      <PreferenceGroup label="Tint and transparency">
+        <StyleFields desktop part="background" hideMaterial showTint style={style} inherit={own} set={set}/>
+      </PreferenceGroup>
     </Section>
-    <Section id="d-edges" title="Edges" icon="shapes">
-      <Row label="Square UI" sub="Give every desktop panel and its controls sharp corners."><Toggle checked={!!st.squareUI} onChange={squareUI => set({ squareUI })} /></Row>
-      <StyleFields desktop part="edges" style={st} set={set} />
+    <Section id="d-edges" title="Borders and corners" icon="shapes">
+      <Row label="Square corners" sub={scoped ? undefined : 'Use sharp corners as the default for desktop panels.'}>
+        <Toggle checked={!!style.squareUI} onChange={squareUI=>set({squareUI})}/>
+      </Row>
+      <StyleFields desktop part="edges" style={style} inherit={own} set={set}/>
     </Section>
-    <Section id="d-text" title="Text and titles" icon="type"><StyleFields desktop part="text" style={st} set={set} /></Section>
+    <Section id="d-text" title="Text and titles" icon="type">
+      <StyleFields desktop part="text" style={style} inherit={own} set={set}/>
+    </Section>
     <Section id="d-spacing" title="Spacing" icon="move">
-      <StyleFields desktop part="spacing" style={st} set={set} />
+      <StyleFields desktop part="spacing" style={style} inherit={own} set={set}/>
     </Section>
+  </>
+}
+
+function SurfacePresets({ style, set }: DesktopStyleProps): JSX.Element {
+  return <Section id="d-presets" title="Surface presets" icon="palette">
+    <DeskLookPicker compact style={style} onPick={set}/>
+  </Section>
+}
+
+function DesktopPlace(): JSX.Element {
+  const desk = useData(d=>d.desktop)
+  const style = fullStyle(undefined, desk.style, 'auto')
+  const own = desk.widgets.filter(w=>Object.keys(w.style ?? {}).length>0).length
+  const set = (changes: Partial<WidgetStyle>): void => act(d=>{Object.assign(d.desktop.style, changes)}, {key:'deskstyle'})
+  return <>
+    <SurfacePresets style={style} set={set}/>
+    <DesktopAppearanceSections style={style} set={set}/>
     <Section id="d-reset" title="Reset" icon="restore">
-      <Row label="Panel style" sub="Restore the shared desktop style"><Button small kind="ghost" icon="restore" onClick={() => confirmAction({ title: 'Reset the desktop panel style?', message: 'This restores the default shared look for your panels.', action: 'Reset style', confirm: () => act(d => { d.desktop.style = { ...DEFAULT_WIDGET_STYLE } }) })}>Reset</Button></Row>
+      <Row label="Panel style" sub="Restore the shared desktop style">
+        <Button small kind="ghost" icon="restore" onClick={()=>confirmAction({title:'Reset the desktop panel style?',message:'This restores the default shared look for your panels.',action:'Reset style',
+          confirm:()=>act(d=>{d.desktop.style={...DEFAULT_WIDGET_STYLE}})})}>Reset</Button>
+      </Row>
       <Row label="Panels with their own style" sub={own ? `${own} panel${own === 1 ? '' : 's'} look different from the rest` : 'None'}>
-        <Button small kind="ghost" icon="layers" disabled={!own} onClick={() => confirmAction({ title: 'Use the shared style for all panels?', message: 'This clears individual appearance overrides on all desktop panels.', action: 'Clear overrides', confirm: () => act(d => { for (const w of d.desktop.widgets) w.style = {} }) })}>Use this style for all</Button>
+        <Button small kind="ghost" icon="layers" disabled={!own} onClick={()=>confirmAction({title:'Use the shared style for all panels?',message:'This clears individual appearance overrides on all desktop panels.',action:'Clear overrides',
+          confirm:()=>act(d=>{for (const w of d.desktop.widgets) w.style={}})})}>Use this style for all</Button>
       </Row>
     </Section>
   </>
+}
+
+const PANEL_STYLE_INDEX = DESK_INDEX.filter(item=>item.id!=='themes' && item.id!=='d-reset')
+
+export function DesktopPanelAppearancePage({name, style, own, set, onBack, onReset, preview, draft, canReset}: DesktopStyleProps & {
+  name: string
+  onBack: () => void
+  onReset: () => void
+  canReset: boolean
+  preview: ReactNode
+  draft?: boolean
+}): JSX.Element {
+  const {body,active,go} = useSectionIndex(PANEL_STYLE_INDEX.map(item=>item.id))
+  const heading = useRef<HTMLHeadingElement>(null)
+  useLayoutEffect(()=>{
+    heading.current?.focus({preventScroll:true})
+  },[])
+  return <section className={`page page-appearance preferences-page scoped-panel-appearance${draft?' draft-panel-appearance':''}`}>
+    <header className="scoped-appearance-header">
+      <Button small kind="ghost" icon="left" title={draft?'Back to add panel':'Back to panel settings'} onClick={onBack}/>
+      <div className="scoped-appearance-title">
+        <h1 ref={heading} tabIndex={-1}>Appearance <span>· {name}</span></h1>
+        <p className="muted small">{draft?'Applies to this new panel.':'Applies to this desktop panel only.'}</p>
+      </div>
+      <Button small kind="ghost" icon="restore" disabled={!canReset} onClick={onReset}>Reset to shared appearance</Button>
+    </header>
+    <div className="look-layout scoped-appearance-layout">
+      <SideIndex items={PANEL_STYLE_INDEX} active={active} go={go} className="look-index"/>
+      <div className="look-main" ref={body}>
+        <SurfacePresets style={style} set={set}/>
+        <DesktopAppearanceSections style={style} own={own} set={set} scoped/>
+      </div>
+      <aside className="scoped-appearance-preview">
+        <strong>Preview</strong>
+        {preview}
+      </aside>
+    </div>
+  </section>
 }
 
 export function AppearancePage(): JSX.Element {
@@ -403,7 +475,7 @@ export function AppearancePage(): JSX.Element {
             </div>
             {s.backdrop === 'mica' && l.surface === 'glass' && <p className="muted small">Shows your desktop through the window (Windows 11).</p>}
 
-            {s.backdrop === 'custom' && <>
+            {s.backdrop === 'custom' && <div className="dependent-fields">
               <Row label="Colors">
                 <div className="row gap-sm">
                   {(['a', 'b', 'c'] as const).map((k) => (
@@ -414,15 +486,17 @@ export function AppearancePage(): JSX.Element {
                 </div>
               </Row>
               <Row label="Angle"><Slider value={l.gradient.angle} min={0} max={360} unit="°" onChange={(v) => setLook({ gradient: { ...l.gradient, angle: v } }, 'gangle')} /></Row>
-            </>}
-            {s.backdrop === 'image' && <>
+            </div>}
+            {s.backdrop === 'image' && <div className="dependent-fields">
               <Row label="Picture">
                 <Button small icon="image" onClick={async () => { const src = await pickImageData(2560, 1600, 0.82); if (src) setLook({ backdropImage: src }) }}>Replace…</Button>
                 <Button small kind="ghost" onClick={() => set(x => { x.look.backdropImage = null; x.backdrop = 'sky' })}>Remove</Button>
               </Row>
+              <Row label="Wallpaper contrast"><Slider value={l.backdropContrast ?? 100} min={25} max={175} unit="%" onChange={v=>setLook({backdropContrast:v},'wallContrast')}/></Row>
+              <Row label="Wallpaper saturation"><Slider value={l.backdropColor ?? 100} min={0} max={250} unit="%" onChange={v=>setLook({backdropColor:v},'wallColor')}/></Row>
               <Row label="Blur"><Slider value={l.backdropBlur} min={0} max={60} unit="px" onChange={(v) => setLook({ backdropBlur: v }, 'bblur')} /></Row>
               <Row label="Dim" sub="Left lightens, right darkens"><Slider value={l.backdropDim} min={-60} max={60} onChange={(v) => setLook({ backdropDim: v }, 'bdim')} /></Row>
-            </>}
+            </div>}
             </> : <p className="small">{l.surface === 'clear' ? 'Clear shows a softly blurred desktop where supported.' : 'Solid uses the system Mica background where supported.'} Choose Glass to use a color or picture backdrop.</p>}
           </Section>
 

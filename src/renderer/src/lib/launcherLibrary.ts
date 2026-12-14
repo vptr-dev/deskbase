@@ -9,7 +9,8 @@ export type LauncherConfig = {
   hiddenIds?: string[]
   launchStats?: LauncherHistory
   shortcuts?: CustomShortcut[]
-  launcherView?: 'grid' | 'list'
+  launcherView?: 'grid' | 'list' | 'dock'
+  launcherDockCount?: number
   startTab?: 'library' | 'favorites' | 'recent'
   categories?: string[]
   defaultCategory?: string

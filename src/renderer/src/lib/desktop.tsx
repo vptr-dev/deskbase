@@ -1,7 +1,7 @@
 import { PanelResizeEdges } from '../components/PanelResizeEdges'
 import { LayoutViewContext } from '../components/ModeSwitch'
 import { canonicalPanelSource, desktopPanelConfig, editLinkedPanel, linkedPanel, openPanelSource, type WidgetSource } from './widgetSources'
-import { desktopPointerKeys, ensureDesktopPanelSource, pagePanel } from '../../../shared/page-panel-sources'
+import { desktopPointerKeys, ensureDesktopPanelSource, pagePanel, resetDesktopPanelAppearance } from '../../../shared/page-panel-sources'
 import { scheduledSwitch } from './workspaceSchedule'
 import { confirmAction } from './confirmation'
 import { rememberWorkspaceNavigation, showWorkspaceNavigation } from './tabs'
@@ -105,7 +105,7 @@ function useScreenPos(doc: Document, x: number, y: number): { x: number; y: numb
   return pos
 }
 
-function Frost({ doc, w, material, radius, amount: blur, squircle }: { doc: Document; w: DeskWidget; material: string; radius: number|string; amount: number; squircle?:boolean }): JSX.Element | null {
+function Frost({ doc, w, material, radius, amount: blur, squircle, style }: { style: WidgetStyle; doc: Document; w: DeskWidget; material: string; radius: number|string; amount: number; squircle?:boolean }): JSX.Element | null {
   const wp = useWall((s) => s.wp)
   const displays = useWall((s) => s.displays)
   const sat = useData((d) => d.settings.look.saturation)
@@ -118,12 +118,12 @@ function Frost({ doc, w, material, radius, amount: blur, squircle }: { doc: Docu
   const amount = Math.round((blur ?? 28) * (material === 'acrylic' ? 1.8 : 1))
   const margin = Math.min(48, Math.max(8, amount))
   return (
-    <div className={squircle ? 'dw-frost panel-squircle' : 'dw-frost'} style={{ borderRadius: radius }} aria-hidden>
+    <div className={squircle ? 'dw-frost panel-squircle' : 'dw-frost'} style={{ borderRadius: radius, clipPath: 'inset(var(--shadow-gutter, 0px) round ' + radius + ')' }} aria-hidden>
       <div className="dw-frost-img" style={{
         inset: -margin,
         backgroundImage: `url("${img.url}")`, backgroundSize: `${d.bounds.width}px ${d.bounds.height}px`,
         backgroundPosition: `${d.bounds.x - pos.x + margin}px ${d.bounds.y - pos.y + margin}px`,
-        filter: `blur(${amount}px) saturate(${(sat || 160) / 100})`
+        filter: `blur(${amount}px) saturate(${(sat || 160) * (style.wallpaperColor ?? 100) / 10000}) brightness(${style.wallpaperBrightness ?? 100}%) contrast(${style.wallpaperContrast ?? 100}%)`
       }} />
     </div>
   )
@@ -500,7 +500,7 @@ const SIZE: Partial<Record<WidgetType, [number, number]>> = {
   volume: [265, 164], wifi: [310, 155], accessibility: [360, 215], 'mood-board': [480, 335],
   clock: [260, 260], countdown: [220, 170], stat: [220, 170], progress: [220, 220], value: [300, 190], quickadd: [360, 178], page: [260, 80],
   focus: [300, 170], text: [420, 150], 'panel-toggle': [200, 64], image: [320, 320], week: [560, 150], calendar: [560, 270], chart: [380, 260],
-  weather: [560, 270], daylight: [260, 260], system: [260, 260], timer: [128, 128], sections: [320, 420], table: [440, 260], tasks: [320, 300],
+  weather: [560, 270], daylight: [260, 260], system: [260, 260], 'app-usage':[362,272], gpu:[344,240], timer: [128, 128], sections: [320, 420], table: [440, 260], tasks: [320, 300],
   worldclock: [300, 240], stopwatch: [260, 220], timeleft: [300, 230], moon: [300, 150], launcher: [360, 130], search: [420, 64], quote: [420, 140], battery: [180, 180],
   dbchart: [320, 260], activity: [440, 200], deadlines: [300, 320], events: [300, 340], feed: [320, 380], github: [380, 360], mail: [320, 380], todoist: [300, 360], media: [380, 150]
 }
@@ -605,7 +605,7 @@ export function runCommand(id: string, cmd: string): void {
       setDeskEditing(true); useDesk.setState({ selected: id, customizing: true }); openView('@desktop')
       break
     }
-    case 'look:shared': patchDesk(id, (x) => { x.style = {} }); break
+    case 'look:shared': patchDesk(id, resetDesktopPanelAppearance); break
     case 'header': {
       const on = fullStyle(getData().desktop.style, w.style).header
       patchDesk(id, (x) => { x.style = { ...x.style, header: !on } })
@@ -725,11 +725,16 @@ function deskAppearance(w:DeskWidget,data:AppData) {
     borderColor:shared.borderColor,borderWidth:shared.borderWidth},edges,joined}
 }
 
-export function desktopPanelStyle(w: DeskWidget, data: AppData): WidgetStyle {
+export function desktopPanelStyle(w: DeskWidget, data: AppData, forEditing = false): WidgetStyle {
   const link = w.config.deskLink as WidgetSource | undefined
-  const shared = link ? linkedPanel(data, link)?.style : undefined
-  const style = fullStyle(shared ? { ...data.desktop.style, ...shared } : data.desktop.style, w.style, surfaceMaterial(data.settings.look, true))
-  if (data.desktop.style.squareUI) { style.radius = 0; style.cornerShape = 'round' }
+  const sourceStyle = link ? linkedPanel(data, link)?.style : undefined
+  const inherited = w.config.followDesktopAppearance === true
+    ? (sourceStyle?.desktopDetails ? { desktopDetails: sourceStyle.desktopDetails } : undefined)
+    : sourceStyle
+  const base = { ...data.desktop.style, ...inherited }
+  const style = fullStyle(base, w.style, forEditing ? 'auto' : surfaceMaterial(data.settings.look,true))
+  if (forEditing) return style
+  if (style.squareUI) { style.radius = 0; style.cornerShape = 'round' }
   if (data.settings.efficientPanels && frosted(style.material)) style.material = 'tint'
   return style
 }
@@ -760,7 +765,7 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
   const stack = stackMembers(w, activePanels(data.desktop).filter(panel => !panel.hidden))
   const stackIndex = stack.findIndex(member => member.id === w.id)
   const switchStackBy = (step: number): void => showStackPanel(stack[(stackIndex + step + stack.length) % stack.length].id)
-  const title = link ? desktopPanelName(w,data) : widgetTitle(widget,data,true)
+  const title = (link ? desktopPanelName(w,data) : widgetTitle(widget,data,true)) || (st.desktopDetails?.headerMark ? widgetDef(widget.type).name : '')
   const setContent = (edit: (config: Record<string, any>) => void, key?: string): void => {
     if (link) act(d => editLinkedPanel(d, link, edit), { key })
     else patchDesk(id, x => edit(x.config), key)
@@ -828,7 +833,7 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
 
   return (
     <DocContext.Provider value={doc}>
-      {frosted(st.material) && <Frost doc={doc} w={w} material={st.material} radius={String(joinStyle?.borderRadius ?? st.radius+'px')} amount={st.blur} squircle={st.cornerShape==='squircle'} />}
+      {frosted(st.material) && <Frost style={st} doc={doc} w={w} material={st.material} radius={String(joinStyle?.borderRadius ?? st.radius+'px')} amount={st.blur} squircle={st.cornerShape==='squircle'} />}
       <WidgetActionHost widget={widget} name={title || widgetDef(widget.type).name} source={{page:null,id}}
         namedSource={origin} desktopId={id} patchConfig={!link || (source && !origin?.pageView) ? setContent : undefined}
         resetTimer={() => setContent(config => { config.endsAt = null; config.left = null })}
@@ -911,6 +916,7 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
         }} />}
         {st.header && title && heading.title !== 'hidden' && (
           <div className="dw-head" data-position={heading.title} data-align={heading.titleAlign}>
+            {st.desktopDetails?.headerMark==='icon' && <Icon name={widgetDef(widget.type).icon} size={14}/>}
             <span className="widget-title ellipsis">{title}</span>
           </div>
         )}

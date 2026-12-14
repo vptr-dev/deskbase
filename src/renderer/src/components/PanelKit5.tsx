@@ -254,7 +254,7 @@ export function MediaWidget({ cfg }: { cfg: Cfg }): JSX.Element {
   const look = cfg.look ?? 'card'
   return (
     <div className={`media-panel look-${look}`} data-controls-position={cfg.mediaPosition} data-cover-position={cfg.mediaArtPosition}>
-      {look !== 'line' && (m.thumb ? <img className="media-art" src={m.thumb} alt="" /> : <span className="media-art none"><Icon name="music" size={22} /></span>)}
+      {look !== 'line' && look !== 'transport' && (m.thumb ? <img className="media-art" src={m.thumb} alt="" /> : <span className="media-art none"><Icon name="music" size={22} /></span>)}
       <div className="media-info min0">
         <div className="media-title ellipsis" title={m.title}>{m.title}</div>
         {(cfg.mediaArtist !== false || cfg.app !== false) && <div className="media-artist muted ellipsis">{[cfg.mediaArtist !== false ? m.artist : '', cfg.app !== false ? appName(m.app) : ''].filter(Boolean).join(' · ')}</div>}

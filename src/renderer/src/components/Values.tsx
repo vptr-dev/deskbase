@@ -224,7 +224,7 @@ function ValueDetail({ v }: { v: TrackedValue }): JSX.Element {
 }
 
 /** Manager for the user's own numbers: points, money, streaks, anything. */
-export function ValuesDialog(): JSX.Element {
+export function ValuesPage(): JSX.Element {
   const values = useData((d) => Object.values(d.values).sort((a, b) => a.order - b.order))
   const weekStart = useData((d) => d.settings.weekStart)
   const arg = useApp((s) => s.overlayArg)
@@ -243,7 +243,7 @@ export function ValuesDialog(): JSX.Element {
   }
 
   return (
-    <Modal onClose={() => setOverlay(null)} width={860} className="values-modal">
+    <section className="values-page" aria-label="Values">
       <div className="values-layout">
         <nav className="values-nav">
           <div className="section-label">Values</div>
@@ -276,6 +276,6 @@ export function ValuesDialog(): JSX.Element {
           )}
         </div>
       </div>
-    </Modal>
+    </section>
   )
 }

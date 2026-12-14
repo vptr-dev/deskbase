@@ -19,15 +19,25 @@ function cpuTimes(): { idle: number; total: number } {
   return { idle, total }
 }
 
-export async function sysStats(drive?: string): Promise<SysStats> {
+// Panels can request different disks at the same instant. Reuse one CPU interval.
+let lastReading = 0
+let cpuPercent = 0
+function cpuUsage(): number {
+  const stamp = Date.now()
+  if (lastCpu && stamp - lastReading < 500) return cpuPercent
   const now = cpuTimes()
-  let cpu = 0
   if (lastCpu) {
     const di = now.idle - lastCpu.idle
     const dt = now.total - lastCpu.total
-    cpu = dt > 0 ? Math.max(0, Math.min(100, Math.round((1 - di / dt) * 100))) : 0
+    if (dt > 0) cpuPercent = Math.max(0, Math.min(100, Math.round((1 - di / dt) * 100)))
   }
   lastCpu = now
+  lastReading = stamp
+  return cpuPercent
+}
+
+export async function sysStats(drive?: string): Promise<SysStats> {
+  const cpu = cpuUsage()
   const total = os.totalmem()
   const free = os.freemem()
   let disk = 0

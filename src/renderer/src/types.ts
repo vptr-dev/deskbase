@@ -388,7 +388,7 @@ export type WidgetType =
   | 'value' | 'chart' | 'progress' | 'tasks' | 'habits' | 'database' | 'calendar' | 'clock'
   | 'note' | 'countdown' | 'focus' | 'quickadd' | 'stat' | 'page' | 'goals'
   | 'pageview' | 'checklist' | 'dashboard' | 'image' | 'text' | 'panel-toggle' | 'agenda' | 'week'
-  | 'weather' | 'daylight' | 'system' | 'brightness' | 'volume' | 'wifi' | 'accessibility' | 'mood-board' | 'timer' | 'sections' | 'table'
+  | 'weather' | 'daylight' | 'app-usage' | 'gpu' | 'system' | 'brightness' | 'volume' | 'wifi' | 'accessibility' | 'mood-board' | 'timer' | 'sections' | 'table'
   | 'game-launcher' | 'app-launcher' | 'desktop-mode' | 'worldclock' | 'stopwatch' | 'timeleft' | 'moon' | 'workspaces' | 'launcher' | 'search' | 'quote' | 'battery'
   | 'tracker' | 'wishlist' | 'button' | 'list' | 'study' | 'reading' | 'workout'
   | 'network' | 'recent' | 'dbchart' | 'activity' | 'deadlines' | 'events' | 'feed' | 'github' | 'mail' | 'todoist' | 'media'
@@ -412,13 +412,20 @@ export type DeskMaterial = 'auto' | 'glass' | 'blur' | 'acrylic' | 'tint' | 'cle
 /** The look of every window, card and panel: clear glass, blurred glass, heavily frosted glass or solid. */
 export type Surface = 'clear' | 'glass' | 'solid'
 export interface WidgetStyle {
+  shadowKind?: 'inner' | 'outer'
+  shadowDepth?: number
+  shadowSpread?: number
+  shadowOffset?: number
+  wallpaperBrightness?: number
+  wallpaperContrast?: number
+  wallpaperColor?: number
   desktopDetails?: Record<string, string>
-  texture?: 'none' | 'dots' | 'grid' | 'lines'
+  texture?: 'none' | 'dots' | 'grid' | 'lines' | 'weave' | 'pinstripe'
   textureStrength?: number
   textureSize?: number
   accentEdge?: 'none' | 'left' | 'top' | 'right' | 'bottom'
   accentWidth?: number
-  lighting?: 'none' | 'top' | 'side' | 'spot'
+  lighting?: 'none' | 'top' | 'side' | 'spot' | 'metallic' | 'smooth' | 'ceramic' | 'satin' | 'smoked'
   lightStrength?: number
   titleSize?: number
   titleWeight?: number
@@ -566,6 +573,8 @@ export interface Look {
   iconStroke: number
   /** picture behind the glass (data URL) */
   backdropImage: string | null
+  backdropContrast?: number
+  backdropColor?: number
   backdropBlur: number
   /** -60 (lighter) to 60 (darker) */
   backdropDim: number

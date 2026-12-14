@@ -1,6 +1,7 @@
 // Panels: network speed and recent pages.
 import { useSyncExternalStore } from 'react'
-import { openPage, useData } from '../store'
+import { useData } from '../store'
+import { openPanelSource } from '../lib/widgetSources'
 import { api, type NetStats } from '../lib/api'
 import { typeInfo } from '../lib/defaults'
 import { Glyph, Icon } from './Icon'
@@ -120,17 +121,20 @@ export function RecentWidget({ cfg }: { cfg: Cfg }): JSX.Element {
   const favs = cfg.favorites !== false ? Object.values(pages).filter((p) => p.favorite && !p.deletedAt) : []
   const list = recent.map((id) => pages[id]).filter((p) => p && !p.deletedAt && !favs.includes(p)).slice(0, n)
   const row = (p: (typeof list)[number], star = false): JSX.Element => (
-    <button data-widget-item={p.title} data-item-action="Go to page" key={p.id} className="pk-recent-row" onClick={() => openPage(p.id)}>
+    <button data-widget-item={p.title} data-item-action="Go to page" key={p.id} className="pk-recent-row" onClick={() => openPanelSource({page:p.id,id:p.id,pageView:true},true)}>
       {cfg.recentIcons !== false && <Glyph value={p.icon || typeInfo(p.type).icon} size={15} color={p.iconColor || undefined} />}
       <span className="ellipsis">{p.title || 'Untitled'}</span>
+      {cfg.recentLayout==='groups' && cfg.recentKind!==false && <small className="muted ellipsis">{typeInfo(p.type).name}</small>}
       {star && cfg.recentStars !== false && <Icon name="star" size={12} className="pk-recent-star" />}
     </button>
   )
   if (!favs.length && !list.length) return <div className="pk pk-empty"><span className="muted small">Pages you open show up here.</span></div>
   return (
-    <div className="pk pk-recent w-scroll">
+    <div className="pk pk-recent w-scroll" data-recent-layout={cfg.recentLayout}>
+      {cfg.recentLayout==='groups' && favs.length>0 && <strong className="recent-group-label">Favourites</strong>}
       {favs.map((p) => row(p, true))}
       {favs.length > 0 && list.length > 0 && <div className="pk-recent-sep" />}
+      {cfg.recentLayout==='groups' && list.length>0 && <strong className="recent-group-label">Recently opened</strong>}
       {list.map((p) => row(p))}
     </div>
   )

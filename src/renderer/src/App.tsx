@@ -33,7 +33,7 @@ import { AppearancePage } from './pages/AppearancePage'
 import type { Page } from './types'
 import { AssistantPage, AssistantPanel, toggleAssistant, useAssistant } from './components/Assistant'
 import { NotionImportDialog } from './components/NotionImport'
-import { ValuesDialog } from './components/Values'
+import { ValuesPage } from './components/Values'
 import { HistoryDialog } from './components/History'
 import { applyImport, refreshFromNotion } from './lib/importer'
 import { loadFeed, startConnections, useFeeds, useMedia } from './lib/connections'
@@ -553,7 +553,7 @@ function TabPane({ tab, current, active, split, positions }: {
       }}>
       {view === '@settings' ? <SettingsPage /> : view === '@desktop' ? <DesktopPage key="desktop" /> : view === '@keybinds' ? <KeybindsPage /> :
         view === '@habits' || view === '@since' ? <SincePage /> : view === '@time' ? <TimePage /> :
-        view === '@appearance' ? <AppearancePage key="appearance" /> : view === '@assistant' ? <AssistantPage key="assistant" /> :
+        view === '@values' ? <ValuesPage /> : view === '@appearance' ? <AppearancePage key="appearance" /> : view === '@assistant' ? <AssistantPage key="assistant" /> :
         view === '@connections' ? <ConnectionsPage key="connections" /> : view === '@trash' ? <TrashPage /> :
         page && !page.deletedAt ? <PageView key={page.id} id={page.id} active={active} /> : <StartView />}
     </div>
@@ -655,7 +655,6 @@ function MainApp(): JSX.Element {
       {overlay === 'newPage' && <NewPageDialog />}
       {overlay === 'movePage' && <MovePageDialog />}
       {overlay === 'quickAdd' && <QuickAddDialog />}
-      {overlay === 'values' && <ValuesDialog />}
       {overlay === 'history' && <HistoryDialog />}
       {overlay === 'databasePreview' && <DatabasePreviewDialog />}
       {pageArt && page && page.id === pageArt.id && <Modal title={pageArt.kind === 'icon' ? 'Page icon' : 'Page cover'} width={380} onClose={() => setPageArt(null)}>

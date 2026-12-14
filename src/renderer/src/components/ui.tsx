@@ -554,6 +554,7 @@ export function useSectionIndex(ids: string[], initial?: string): { body: React.
     const sc = scroller()
     const el = find(id)
     if (!sc || !el) return
+    if (el instanceof HTMLDetailsElement) el.open = true
     setActive(id)
     sc.scrollTop += el.getBoundingClientRect().top - sc.getBoundingClientRect().top - 8
   }

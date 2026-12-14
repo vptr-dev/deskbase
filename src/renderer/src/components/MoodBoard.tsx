@@ -15,14 +15,43 @@ const cardKinds = ['note','image','swatch','link','heading'] as const
 const label = (value:string):string => value[0].toUpperCase()+value.slice(1)
 const kindOf = (entry:StudioEntry): NonNullable<StudioEntry['kind']> => cardKinds.find(kind=>kind===entry.kind) ?? (entry.image?'image':entry.color?'swatch':'note')
 
-export function MoodBoardPanel({ pageId, blockId, preview, layout, openButton = true }: {
-  pageId:string; blockId:string; preview?:boolean; layout?:string; openButton?:boolean
+export function MoodBoardPanel({ pageId, blockId, preview, layout, notes = true, openButton = true }: {
+  pageId:string; blockId:string; preview?:boolean; layout?:string; notes?:boolean; openButton?:boolean
 }): JSX.Element {
   const page=useData(data=>data.pages[pageId])
   const block=page&&!page.deletedAt?findBlock(page.blocks,blockId):undefined
   if(!block||!isMoodBoard(block))return <Empty icon="layout-grid" title="Mood board unavailable" />
+  const openSource = preview || !openButton ? undefined : () => openPanelSource({page:pageId,id:blockId,block:true},true)
+  if (layout==='strip') return <BoardStrip key={block.id} block={block} openSource={openSource} notes={notes}/>
   const display: Block = layout === 'canvas' || layout === 'gallery' ? { ...block, moodBoard: { ...boardOptions(block), layout } } : block
-  return <MoodBoard block={display} locked compact openSource={preview || !openButton ? undefined : () => openPanelSource({page:pageId,id:blockId,block:true},true)} />
+  return <MoodBoard block={display} locked compact openSource={openSource} />
+}
+
+function BoardStrip({block,openSource,notes}:{block:Block;openSource?:()=>void;notes:boolean}):JSX.Element {
+  const [selection,select]=useState('')
+  const entries=block.entries ?? []
+  const active=entries.find(entry=>entry.id===selection) ?? entries[0]
+  if (!active) return <Empty icon="layout-grid" title="No cards on this board"/>
+  const url=boardUrl(active.url)
+  return <div className="board-strip">
+    <div className="board-strip-picks" role="group" aria-label="Board cards">
+      {entries.map((entry,index)=><button type="button" key={entry.id} aria-pressed={entry===active}
+        aria-label={entry.title || 'Card '+(index+1)} onClick={()=>select(entry.id)}>
+        {entry.image ? <img src={entry.image} alt="" loading="lazy"/> :
+          accentHex(entry.color) ? <span style={{backgroundColor:entry.color}}/> : <Icon name={entry.url?'link':'file-text'} size={15}/>}
+      </button>)}
+    </div>
+    <article className="board-strip-preview">
+      {active.image && <img src={active.image} alt=""/>}
+      <div>
+        {active.title && <strong>{active.title}</strong>}
+        {active.tag && <small className="muted">{active.tag}</small>}
+        {notes && active.notes && <p>{active.notes}</p>}
+        {url && <button type="button" className="link small" onClick={()=>void api.openExternal(url)}>Open link</button>}
+      </div>
+    </article>
+    {openSource && <Button small kind="ghost" icon="external" onClick={openSource}>Open board</Button>}
+  </div>
 }
 
 const presets: Record<string,MoodBoardSettings> = {

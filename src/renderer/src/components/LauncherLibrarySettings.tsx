@@ -115,7 +115,7 @@ export function LauncherLibrarySettings({ kind, config, set, patch, hideLayout }
       {!hideLayout && <div className="launcher-setting-field">
         <span>Layout</span>
         <Segmented small value={config.launcherView ?? (games ? 'grid' : 'list')} onChange={value => set('launcherView', value)}
-          options={[{ value: 'grid', label: 'Grid' }, { value: 'list', label: 'List' }]} />
+          options={[{ value: 'grid', label: 'Grid' }, { value: 'list', label: 'List' }, { value: 'dock', label: 'Favourites dock' }]} />
       </div>}
       <div className="launcher-setting-field">
         <span>Open on</span>

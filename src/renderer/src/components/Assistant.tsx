@@ -331,7 +331,7 @@ function SidePanel(): JSX.Element {
     <aside className="assistant" aria-label="Assistant">
       <div className="assistant-head">
         <button className="chat-title no-drag" title="Chats" onClick={(e) => setListEl(e.currentTarget)}>
-          <Icon name="sparkle" size={15} className="accent" /><span className="strong ellipsis">{title && title !== 'New chat' ? title : 'Assistant'}</span><Icon name="down" size={12} />
+          <span className="strong ellipsis">{title && title !== 'New chat' ? title : 'Assistant'}</span><Icon name="down" size={12} />
         </button>
         <div className="spacer" />
         <button className="icon-btn no-drag" title="New chat" onClick={() => newChat()}><Icon name="edit" size={14} /></button>

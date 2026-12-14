@@ -1,5 +1,6 @@
+import { isMeter, Meter } from './DataMeters'
 import { useWidgetData } from '../lib/widgetScope'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { openPage, setSettings, updatePage, useData } from '../store'
 import type { Block, Place } from '../types'
 import { api, type SysStats } from '../lib/api'
@@ -282,38 +283,52 @@ export function useWeatherUnits(cfg: Cfg): boolean {
 }
 
 // ---------- system ----------
-let sysLast: SysStats | null = null
-const sysSubs = new Set<() => void>()
-let sysTimer: ReturnType<typeof setInterval> | null = null
-let sysDrive = ''
-/** The last two minutes of samples, for the graph style. */
-export const sysHistory: SysStats[] = []
-async function pollSys(): Promise<void> {
-  try {
-    sysLast = await api.sysStats(sysDrive || undefined)
-    sysHistory.push(sysLast)
-    if (sysHistory.length > 60) sysHistory.shift()
-  } catch { /* keep the last numbers */ }
-  for (const f of sysSubs) f()
-}
-// One shared poll for every System panel; it stops when the last one closes.
-function subscribeSys(cb: () => void): () => void {
-  sysSubs.add(cb)
-  if (!sysTimer) { pollSys(); sysTimer = setInterval(pollSys, 2000) }
-  return () => {
-    sysSubs.delete(cb)
-    if (!sysSubs.size && sysTimer) { clearInterval(sysTimer); sysTimer = null }
+// Share readings between views of the same drive. Release the history when the last view closes.
+type SystemSample = { current: SysStats | null; history: SysStats[] }
+const emptySample: SystemSample = {current:null, history:[]}
+function createSampler(drive: string) {
+  let sample = emptySample
+  const listeners = new Set<() => void>()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  async function poll(): Promise<void> {
+    try {
+      const current = await api.sysStats(drive || undefined)
+      if (!listeners.size) return
+      sample = { current, history: [...sample.history.slice(-59), current] }
+      for (const listener of listeners) listener()
+    } catch { /* Keep the last successful reading until the next poll. */ }
+    if (listeners.size) timer = setTimeout(poll, 2000)
+  }
+  return {
+    snapshot: () => sample,
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      if (listeners.size === 1) void poll()
+      return () => {
+        listeners.delete(listener)
+        if (!listeners.size) {
+          clearTimeout(timer)
+          samplers.delete(drive)
+        }
+      }
+    }
   }
 }
-export function useSys(drive: string): SysStats | null {
-  useEffect(() => { sysDrive = drive }, [drive])
-  return useSyncExternalStore(subscribeSys, () => sysLast)
+const samplers = new Map<string, ReturnType<typeof createSampler>>()
+export function useSys(drive: string): SystemSample {
+  const key = drive.toUpperCase()
+  const subscribe = useCallback((listener: () => void) => {
+    const sampler = samplers.get(key) ?? createSampler(key)
+    samplers.set(key, sampler)
+    return sampler.subscribe(listener)
+  }, [key])
+  return useSyncExternalStore(subscribe, () => samplers.get(key)?.snapshot() ?? emptySample, () => emptySample)
 }
 
 export const GB = (n: number): string => (n / 1024 ** 3).toFixed(n > 100 * 1024 ** 3 ? 0 : 1)
 
 export function SystemWidget({ cfg }: { cfg: Cfg }): JSX.Element {
-  const s = useSys(cfg.drive ?? '')
+  const { current: s } = useSys(cfg.drive ?? '')
   const meters = [
     cfg.cpu !== false && { id: 'cpu', label: 'CPU', value: s?.cpu ?? 0, sub: '' },
     cfg.ram !== false && { id: 'ram', label: 'RAM', value: s?.ram ?? 0, sub: s ? `${GB(s.ramUsed)} / ${GB(s.ramTotal)} GB` : '' },
@@ -371,6 +386,10 @@ export function TimerWidget({ cfg, setConfig }: { cfg: Cfg; setConfig: SetConfig
   const state = `${running ? 'running' : ''} ${paused ? 'paused' : ''} ${finished ? 'done' : ''}`
   const tip = running ? 'Pause' : paused ? 'Resume' : finished ? cfg.timerRestart ? 'Restart' : 'Reset' : 'Start'
   const text = active ? (finished ? cfg.timerDoneText || 'Done' : `${Math.floor(secs / 60)}:${pad(secs % 60)}`) : `${minutes} min`
+  if (isMeter(cfg.look)) return <button type="button" className="pk meter-timer" data-widget-action={tip+' timer'} onClick={click} title={tip}>
+    <Meter shape={cfg.look} fraction={cfg.timerFill==='elapsed'?frac:1-frac} text={text}/>
+    <span>{cfg.label || tip}</span>
+  </button>
   if (cfg.look === 'bar' || cfg.look === 'minimal') {
     return (
       <button className={`pk pk-timer-${cfg.look} ${state}`} data-widget-action={tip + ' timer'} onClick={click} title={tip}>

@@ -23,7 +23,7 @@ export function brightnessMonitorIds(config: Record<string, any>, method: Bright
   return Array.isArray(ids) ? ids.filter(id=>typeof id==='string') : null
 }
 
-export const brightnessLooks = ['slider', 'vertical', 'dial', 'segments', 'stepper', 'presets'] as const
+export const brightnessLooks = ['slider', 'vertical', 'dial', 'segments', 'stepper', 'presets', 'disk', 'gauge', 'matrix', 'ridge', 'capsule', 'column', 'segment-ring'] as const
 export const brightnessShapes = ['square', 'rounded', 'pill'] as const
 export type BrightnessLook = typeof brightnessLooks[number]
 export const brightnessSizes = [

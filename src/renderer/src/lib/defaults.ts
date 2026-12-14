@@ -25,7 +25,7 @@ import { normalizeSidebarSections } from './sidebarSections'
 import { blockAlignments, validBlockWidth } from './blockLayout'
 
 /** Matches CURRENT_SCHEMA in src/main/migrations.ts (saving stamps that value anyway). */
-export const SCHEMA = 69
+export const SCHEMA = 70
 
 export const PAGE_TYPES: { type: PageType; name: string; icon: string; desc: string }[] = [
   { type: 'doc', name: 'Page', icon: 'file-text', desc: 'Notes and documents' },
@@ -774,6 +774,8 @@ export function normalizeLook(raw: any): Look {
     pagesSubtitle: typeof l.pagesSubtitle === 'string' ? l.pagesSubtitle.slice(0, 60) : undefined,
     iconStroke: num(l.iconStroke, 1, 2.75, D.iconStroke),
     backdropImage: typeof l.backdropImage === 'string' && l.backdropImage.startsWith('data:image/') ? l.backdropImage : null,
+    backdropContrast: num(l.backdropContrast,25,175,100),
+    backdropColor: num(l.backdropColor,0,250,100),
     backdropBlur: num(l.backdropBlur, 0, 60, 0),
     backdropDim: num(l.backdropDim, -60, 60, 0),
     gradient: { a: color(g.a, D.gradient.a) || D.gradient.a, b: color(g.b, D.gradient.b) || D.gradient.b, c: color(g.c, D.gradient.c) || D.gradient.c, angle: num(g.angle, 0, 360, 135) },
@@ -845,15 +847,22 @@ export function normalizeStyle(raw: any, partial = false): Partial<WidgetStyle> 
   const r = obj(raw)
   const d = DEFAULT_WIDGET_STYLE
   const out: Partial<WidgetStyle> = {}
+  if (r.shadowKind === 'inner' || r.shadowKind === 'outer') out.shadowKind = r.shadowKind
+  if (r.shadowDepth != null) out.shadowDepth = num(r.shadowDepth,0,90,25)
+  if (r.shadowSpread != null) out.shadowSpread = num(r.shadowSpread,1,50,12)
+  if (r.shadowOffset != null) out.shadowOffset = num(r.shadowOffset,-16,16,3)
+  if (r.wallpaperBrightness != null) out.wallpaperBrightness = num(r.wallpaperBrightness,25,175,100)
+  if (r.wallpaperContrast != null) out.wallpaperContrast = num(r.wallpaperContrast,25,175,100)
+  if (r.wallpaperColor != null) out.wallpaperColor = num(r.wallpaperColor,0,250,100)
   const desktopDetails = normalizeDesktopDetails(r.desktopDetails)
   if (desktopDetails) out.desktopDetails = desktopDetails
   const has = (k: string): boolean => !partial || r[k] !== undefined
-  if (['none','dots','grid','lines'].includes(r.texture)) out.texture = r.texture
+  if (['none','dots','grid','lines','weave','pinstripe'].includes(r.texture)) out.texture = r.texture
   if (r.textureStrength != null) out.textureStrength = num(r.textureStrength, 1, 30, 8)
   if (r.textureSize != null) out.textureSize = num(r.textureSize, 6, 32, 14)
   if (['none','left','top','right','bottom'].includes(r.accentEdge)) out.accentEdge = r.accentEdge
   if (r.accentWidth != null) out.accentWidth = num(r.accentWidth, 1, 6, 3)
-  if (['none','top','side','spot'].includes(r.lighting)) out.lighting = r.lighting
+  if (['none','top','side','spot','metallic','smooth','ceramic','satin','smoked'].includes(r.lighting)) out.lighting = r.lighting
   if (r.lightStrength != null) out.lightStrength = num(r.lightStrength, 1, 45, 18)
   if (has('titleSize') && r.titleSize!=null) out.titleSize=num(r.titleSize,10,32,13)
   if (has('titleWeight') && r.titleWeight!=null) out.titleWeight=num(r.titleWeight,400,800,600)
@@ -901,7 +910,7 @@ function normalizeLauncher(config: Record<string, any>, game: boolean): void {
     }))
   }
   if (!['library', 'favorites', 'recent'].includes(config.startTab)) delete config.startTab
-  if (!['grid', 'list'].includes(config.launcherView)) delete config.launcherView
+  if (!['grid', 'list', 'dock'].includes(config.launcherView)) delete config.launcherView
   if (typeof config.detect !== 'boolean') delete config.detect
   if (!Array.isArray(config.shortcuts)) { delete config.shortcuts; return }
   const kinds = game ? ['exe', 'shortcut'] : ['exe', 'shortcut', 'folder', 'web']

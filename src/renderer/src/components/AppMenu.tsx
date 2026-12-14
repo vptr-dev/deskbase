@@ -71,7 +71,7 @@ export function AppMenu(): JSX.Element {
   return <>
     <button className="app-menu-trigger no-drag" ref={trigger} title="Application menu" aria-label="Application menu"
       aria-haspopup="menu" aria-expanded={open} onMouseDown={e => e.stopPropagation()} onClick={toggle}><img src={logo} alt="" /></button>
-    {open && <Popover anchor={trigger.current} onClose={() => { if (menu.current?.contains(document.activeElement)) trigger.current?.focus(); close() }}>
+    {open && <Popover className="sidebar-popover" anchor={trigger.current} onClose={() => { if (menu.current?.contains(document.activeElement)) trigger.current?.focus(); close() }}>
       <div className={"app-menu"+(left?" app-menu-left":"")} ref={menu} onKeyDown={e => {
         const button = (e.target as HTMLElement).closest<HTMLButtonElement>('button')
         if (!button) return

@@ -81,6 +81,7 @@ const api = {
       return () => ipcRenderer.removeListener('win:state', fn)
     }
   },
+  performanceReading: (gpu:boolean) => ipcRenderer.invoke('sys:performance', gpu),
   sysStats: (drive?: string) => ipcRenderer.invoke('sys:stats', drive),
   netStats: () => ipcRenderer.invoke('sys:net'),
   places: (q: string) => ipcRenderer.invoke('net:places', q),

@@ -1,3 +1,7 @@
+import { useSourceChoice } from '../components/PanelSourceChoice'
+import { connectionGroup } from '../lib/pickerConnections'
+import { desktopAvailability, missingPanelHint } from '../lib/panelAvailability'
+import { initialConfig } from './DashboardPage'
 import { insertPanelCategory } from '../components/NamedSources'
 import { linkedPanel } from '../lib/widgetSources'
 import { askAboutBlocks, BLOCK_SKILLS } from '../lib/assistant'
@@ -26,7 +30,7 @@ import { blockDropAt, placeBeside } from '../lib/columnLayout'
 import { ResizableColumns } from '../components/ResizableColumns'
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { act, batchButtonEdits, getData, openPage, toast, updatePage, useApp, useData } from '../store'
+import { act, batchButtonEdits, getData, openPage, openView, toast, updatePage, useApp, useData } from '../store'
 import { blocksToText, clearSelection, useSelection, type ColumnRef } from '../lib/selection'
 import type { Block, BlockType, Page, PageType, WidgetType } from '../types'
 import { uid } from '../lib/util'
@@ -111,12 +115,12 @@ const PANEL_BLOCKS: SlashItem[] = [
     if (item.creative) return [{ type: item.name === 'Mood board' ? 'mood-board' : 'studio', creative: item.name,
       label: item.name, icon: item.icon, hint: item.desc, category: item.group==='Creative'?'Creativity':item.group, keywords: item.keywords, tagKey: item.tagKey }]
     if (item.type === 'doc') return []
-    return [{ type: 'tool', tool: item.type, label: item.type === 'calendar' ? 'Calendar planner' : item.name,
+    return [{ type: 'tool', tool: item.type, label: item.name,
       icon: item.icon, hint: item.desc, category: item.group, keywords: item.keywords, tagKey: item.tagKey }]
   }),
   { type: 'panel', panel: 'custom-tracker', label: 'Custom tracker', icon: 'activity', hint: 'Build a workflow from your own fields', category: 'Workflow presets', keywords: 'workflow', tagKey: 'panel-type:custom-tracker' },
   { type: 'database', label: 'Existing database', icon: 'database', hint: 'Show a database you already use', category: 'Data and sources' },
-  { type: 'widget', label: 'Linked panel', icon: 'layout', hint: 'Show a named panel from another page', category: 'Data and sources', keywords: 'source embed widget' },
+  { type: 'widget', label: 'Linked view', icon: 'layout', hint: 'Show a named panel from another page', category: 'Data and sources', keywords: 'source embed widget' },
   { type: 'tool', label: 'Existing tool', icon: 'pageLink', hint: 'Use a live copy of a planner, list or other tool', category: 'Data and sources', keywords: 'embed link source' },
   ...databaseStarters.map<SlashItem>(preset => ({
     type: 'tool', tool: 'database', databaseStarter: preset.id, label: preset.name, icon: preset.icon,
@@ -134,7 +138,7 @@ function inlinePanelBlocks(): SlashItem[] {
   return inlineWidgetChoices().filter(({ type }) => type !== 'custom-tracker').map(panel => {
     const starter = pageCatalog.find(item => !item.creative && item.type === panel.type)
     return {
-      type: 'panel', panel: panel.type, label: panel.type === 'database' ? 'Database view' : panel.type === 'calendar' ? 'Calendar' : starter ? panel.name + ' panel' : panel.name,
+      type: 'panel', panel: panel.type, label: panel.name,
       icon: panel.icon, hint: panel.desc,
       category: insertPanelCategory(panel),
       tagKey: starter?.tagKey ?? 'panel-type:' + panel.type,
@@ -144,9 +148,30 @@ function inlinePanelBlocks(): SlashItem[] {
 }
 
 
+// Keep creation and live views together, including in the empty-block chooser.
+export function documentPanelCatalog(): SlashItem[] {
+  const catalog = [...PANEL_BLOCKS]
+  const key = (name: string) => name.toLowerCase().replace(/\bpanels?\b|[^a-z0-9]/g, '')
+  for (const view of inlinePanelBlocks()) {
+    const index = catalog.findIndex(item => key(item.label) === key(view.label))
+    if (index < 0) { catalog.push(view); continue }
+    const starter = catalog[index]
+    const liveLabel = view.panel === 'mood-board' ? 'Link existing board'
+      : view.panel === 'calendar' ? 'Compact calendar' : 'Live view'
+    catalog[index] = {
+      ...view, hint: view.panel === 'mood-board' ? 'Create a board or link an existing one' : 'Create new or add a ' + liveLabel.toLowerCase(),
+      choices: [
+        { ...starter, category: view.label, label: 'Create new' },
+        { ...view, category: view.label, label: liveLabel }
+      ]
+    }
+  }
+  return catalog
+}
+
 function blockMatches(item: SlashItem, query: string): boolean {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  const searchable = (block: SlashItem): string => [block.label, block.type, block.hint, block.keywords, block.category].join(' ').toLowerCase()
+  const searchable = (block: SlashItem): string => [block.label, block.label.replace(/\s/g, ''), block.type, block.hint, block.keywords, block.category].join(' ').toLowerCase()
   const text = searchable(item)
   return terms.every(term => text.includes(term)) || !!item.choices?.some(choice =>
     terms.every(term => `${text} ${searchable(choice)}`.includes(term)))
@@ -158,40 +183,70 @@ function exactBlockChoice(item: SlashItem, query: string): SlashItem | undefined
 }
 
 function BlockLibrary({ catalog, panelsOnly, close, choose, templates }: {
-  catalog: SlashItem[]; panelsOnly?: boolean; close: () => void; choose: (item: SlashItem, query: string) => void; templates?: () => void
+  catalog: SlashItem[]; panelsOnly?: boolean; close: () => void; choose: (item: SlashItem, query: string, config?:Record<string,unknown>) => void; templates?: () => void
 }): JSX.Element {
+  const sourceChoice=useSourceChoice()
+  const [section, setSection] = useState('Panels')
+  const data = useData(d => d)
+  const eligible = useMemo(() => panelsOnly ? desktopAvailability(data) : undefined, [data, panelsOnly])
   const pins = useData(d => d.settings.blockPins)
   const [family, setFamily] = useState<SlashItem | null>(null)
+  const keyOf = (item: SlashItem) =>
+    [item.type, item.initial && item.label, item.tool, item.panel, item.creative, item.cols, item.databaseStarter, item.sectionStart].filter(Boolean).join(':')
   const entry = (item: SlashItem, group = blockCategory(item)): CatalogEntry => {
-    const key = [item.type, item.initial && item.label, item.tool, item.panel, item.creative, item.cols, item.databaseStarter, item.sectionStart].filter(Boolean).join(':')
+    const key = keyOf(item)
     const id = item.choices ? `family:${key}` : key
+    const aliases = item.panel && item.choices ? [id, ...item.choices.map(keyOf)] : [id]
+    const pinned = panelsOnly && aliases.some(alias => pins?.includes(alias))
     return {
       tags: item.databaseStarter || (item.panel && isWorkflowType(item.panel)) || item.label==='Workflow templates' ? ['Workflow'] : undefined,
-      id, label: item.label, icon: item.icon, group, description: item.hint || undefined, tagKey: panelsOnly ? item.tagKey : undefined,
+      id, label: item.label, icon: item.icon, group, description: item.panel && eligible && !eligible(item.panel) ? item.choices?.[0].hint ?? (item.category === 'Connections' ? 'Set up connection' : item.hint) : item.hint || undefined, tagKey: panelsOnly ? item.tagKey : undefined,
       matchesQuery: query => blockMatches(item, query),
       choose: query => {
+        if (item.panel && eligible && !eligible(item.panel)) {
+          if (item.category === 'Connections') { close(); openView('@connections'); return }
+          if (item.choices) { choose(item.choices[0], query); return }
+        }
         const exact = exactBlockChoice(item, query)
         if (item.choices && !exact) setFamily(item)
-        else choose(exact ?? item, query)
-      }, pinned: panelsOnly && pins?.includes(id),
-      togglePin: panelsOnly ? () => act(d => {
+        else {
+          const selected = exact ?? item
+          if (selected.panel && panelsOnly) sourceChoice.request(selected.panel,config=>choose(selected,query,config))
+          else choose(selected,query)
+        }
+      }, pinned,
+      togglePin: panelsOnly && !family?.panel ? () => act(d => {
         const current = d.settings.blockPins ?? []
-        d.settings.blockPins = current.includes(id) ? current.filter(key => key !== id) : [...current, id]
+        d.settings.blockPins = current.some(key => aliases.includes(key)) ? current.filter(key => !aliases.includes(key)) : [...current, id]
       }, { history: false }) : undefined
     }
   }
-  const entries = family?.choices ? family.choices.map(item => entry(item, item.category ?? family.label)) : catalog.map(item => entry(item))
-  const pinned = !panelsOnly || family ? [] : [...entries, ...catalog.flatMap(item => item.choices ?? []).map(item => entry(item))]
+  const split = panelsOnly && catalog.some(item => item.category === 'Connections')
+  const tabFor = (item: SlashItem) => item.category === 'Connections' ? 'Connections'
+    : item.type === 'tool' && item.tool && item.tool !== 'database' && !item.databaseStarter ? 'Tools' : 'Panels'
+  const current = split ? catalog.filter(item => tabFor(item) === section && (
+    !item.panel || item.choices || item.category === 'Connections' || isWorkflowType(item.panel) || eligible?.(item.panel)
+  )) : catalog
+  const entries = family?.choices ? family.choices.map(item => entry(item, item.category ?? family.label))
+    : current.map(item => entry(item, item.category === 'Connections' ? item.panel && eligible ? connectionGroup(item.panel, eligible) : 'Manage connections' : blockCategory(item)))
+  if (split && !family && section === 'Connections') {
+    const order = ['Connected', 'Not connected', 'Manage connections']
+    entries.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group))
+  }
+  const pinned = !panelsOnly || family ? [] : [...entries, ...current.flatMap(item => item.panel ? [] : item.choices ?? []).map(item => entry(item))]
     .filter(item => item.pinned).map(item => ({ ...item, id: 'pin:' + item.id, group: 'Pinned' }))
-  const items = [...pinned, ...entries]
+  const items = [...pinned, ...entries.filter(item => family || !item.pinned)]
   const groups = [...new Set([...(panelsOnly ? ['Pinned'] : []), ...items.map(item => item.group)])]
   return <Modal title={panelsOnly ? 'Insert a panel' : 'Insert a block'} width={820} className="creation-dialog" onClose={close}>
+    {sourceChoice.dialog}
+    {split && !family && <div className="picker-tabs">{['Panels','Tools','Connections'].map(name =>
+      <button key={name} aria-pressed={section===name} onClick={()=>setSection(name)}>{name}</button>)}</div>}
     {family && <div className="block-picker-path"><Button small kind="ghost" icon="chevron-left" onClick={() => setFamily(null)}>{panelsOnly ? 'All panels' : 'All blocks'}</Button>
       <strong>{family.label}</strong></div>}
-    <CatalogBrowser key={family?.label ?? 'root'} items={items} groups={groups}
+    <CatalogBrowser key={family?.label ?? section} items={items} groups={groups}
       searchLabel={family ? 'Search ' + family.label.toLowerCase() : panelsOnly ? 'Search panels' : 'Search blocks'}
       empty={panelsOnly ? 'No matching panels.' : 'No matching blocks.'}
-      filterTags={panelsOnly} focusSearch />
+      filterTags={panelsOnly} focusSearch searchHint={eligible && !family && section==='Panels' ? q=>missingPanelHint(inlineWidgetChoices(),eligible,q) : undefined} />
     {!panelsOnly && !family && templates && <div className="modal-foot"><Button small kind="ghost" icon="copy" onClick={templates}>Block templates</Button></div>}
   </Modal>
 }
@@ -368,7 +423,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly, sectionBody }
     ? DOCUMENT_BLOCKS.filter(item => TEXT_TYPES.has(item.type) || ['table', 'divider', 'image', 'bookmark', 'link', 'columns', 'section'].includes(item.type))
     : DOCUMENT_BLOCKS
   const panelCatalog = useMemo(() => compatibleOnly ? PANEL_BLOCKS.filter(item => item.type === 'mood-board')
-    : [...PANEL_BLOCKS, ...inlinePanelBlocks()], [compatibleOnly])
+    : documentPanelCatalog(), [compatibleOnly])
   const blocks = useData((d) => listOf(d.pages[pageId], col) ?? EMPTY)
   const spell = useData((d) => d.settings.spellcheck)
   const [move, setMove] = useState<{ids:string[]; index:number; before:boolean; side?: 'left' | 'right'} | null>(null)
@@ -416,7 +471,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly, sectionBody }
     return () => { window.removeEventListener('blur', cancel); cancel() }
   }, [pageId, col?.block, col?.index])
   const selectionAnchor = useRef<string | null>(null)
-  const [insertMenu, setInsertMenu] = useState<{ near?: string; above?: boolean; panelsOnly?: boolean; emptyLine?: string } | null>(null)
+  const [insertMenu, setInsertMenu] = useState<{ replaceId?: string; near?: string; above?: boolean; panelsOnly?: boolean; emptyLine?: string } | null>(null)
   const [insertContext, setInsertContext] = useState<{ anchor: HTMLElement | { x: number; y: number }; emptyLine?: string } | null>(null)
   useEffect(() => {
     if (locked || col) return
@@ -566,7 +621,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly, sectionBody }
   /** The + beside a block: a new line below (or above) with the block menu open. */
   const addNear = (id: string, above: boolean): void => { clearSelection(); openBlockPicker(id, above) }
 
-  const applyInsert = (id: string, s: SlashItem, query = ''): void => {
+  const applyInsert = (id: string, s: SlashItem, query = '', source?:Record<string,unknown>): void => {
     if (locked || ![...slashCatalog, ...panelCatalog].some(item => item === s || item.choices?.includes(s))) return
     if (s.choices) {
       const exact = exactBlockChoice(s, query)
@@ -627,7 +682,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly, sectionBody }
       x.text = x.text.replace(/\/[^/]*$/, '')
       if (s.panel) {
         x.panelType = s.panel
-        x.panelConfig = structuredClone(s.panelConfig ?? {})
+        x.panelConfig = structuredClone({ ...s.panelConfig, ...initialConfig(s.panel, getData()), ...source })
         if (s.panel === 'value') {
           const values = Object.keys(getData().values)
           if (values.length === 1) x.panelConfig.valueId = values[0]
@@ -1002,9 +1057,13 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly, sectionBody }
         </Popover>}
         {insertMenu && !locked && <BlockLibrary key={insertMenu.panelsOnly ? 'panels' : 'blocks'} catalog={insertMenu.panelsOnly ? panelCatalog : slashCatalog}
           panelsOnly={insertMenu.panelsOnly} close={() => setInsertMenu(null)}
-          choose={(item, query) => {
+          choose={(item, query, source) => {
             setInsertMenu(null)
             batchButtonEdits(() => {
+              if (insertMenu.replaceId) {
+                applyInsert(insertMenu.replaceId, item, query, source)
+                return
+              }
               const tail = current().at(-1)
               const emptyLine = current().find(block => block.id === insertMenu.emptyLine && block.type === 'p' && !block.text)
               let id = emptyLine?.id ?? (insertMenu.near || insertMenu.emptyLine ? undefined : tail?.type === 'p' && !tail.text ? tail.id : undefined)
@@ -1016,7 +1075,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly, sectionBody }
                 })
                 id = placeholder.id
               }
-              applyInsert(id, item, query)
+              applyInsert(id, item, query, source)
             })
           }}
           templates={compatibleOnly || insertMenu.above ? undefined : () => {
@@ -1055,10 +1114,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly, sectionBody }
           case 'image': content = <ImageBlock block={b} locked={locked} set={set} />; break
           case 'studio': case 'mood-board': content = <CreativeStudio block={b} locked={locked} set={set}/>; break
           case 'connection': content = <InlineConnection block={b} locked={locked} patch={set} />; break
-          case 'panel': content = <InlinePanel block={b} pageId={pageId} locked={locked} patch={set} createBlock={item => {
-            const choice = panelCatalog.find(entry => item.creative ? entry.creative === item.name : entry.tool === item.type)
-            if (choice) applyInsert(b.id, choice)
-          }} />; break
+          case 'panel': content = <InlinePanel block={b} pageId={pageId} locked={locked} patch={set} choosePanel={() => setInsertMenu({ panelsOnly:true, replaceId:b.id })} />; break
           case 'widget': content = <EmbeddedWidget block={b} pageId={pageId} locked={locked}
             select={source => set(x => { x.widgetSource = source })} patchBlock={set} />; break
           case 'embed': content = <EmbedBlock block={b} locked={locked} set={set} />; break

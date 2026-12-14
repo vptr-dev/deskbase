@@ -194,6 +194,7 @@ export const APP_VIEWS = {
   '@since': { title: 'Progress', icon: 'repeat' },
   '@time': { title: 'Time', icon: 'clock' },
   '@appearance': { title: 'Appearance', icon: 'palette' },
+  '@values': { title: 'Values', icon: 'gem' },
   '@assistant': { title: 'Assistant', icon: 'sparkle' },
   '@connections': { title: 'Connections', icon: 'plug' },
   '@settings': { title: 'Settings', icon: 'settings' },
@@ -242,6 +243,7 @@ export function openPage(id: string): void {
 
 let dismissedOverlay: { overlay: NonNullable<Overlay>; arg: unknown } | null = null
 export function setOverlay(overlay: Overlay, arg: any = null): void {
+  if (overlay === 'values') { useApp.setState({overlayArg:arg}); openView('@values'); return }
   const current=useApp.getState()
   if(!overlay && current.overlay)dismissedOverlay={overlay:current.overlay,arg:current.overlayArg}
   useApp.setState({overlay,overlayArg:arg})

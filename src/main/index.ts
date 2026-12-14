@@ -16,6 +16,7 @@ import { checkForUpdates, getStatus, initUpdater, installUpdate } from './update
 import { linkInfo } from './linkinfo'
 import { registerAi } from './ai'
 import { importNotionExport, importNotionPages, listNotionPages, notionDbPath } from './notion'
+import { performanceReading } from './performance'
 import { findPlace, netStats, sysStats, weather } from './sysinfo'
 import { readBrightness, resetSoftwareBrightness, setBrightness, stopBrightness } from './brightness'
 import { openSystemSetting, readOrSetAudio, readWifi } from './system-controls'
@@ -390,6 +391,7 @@ function registerIpc(): void {
     if (typeof on === 'boolean' && app.isPackaged && !testBuild) { app.setLoginItemSettings({ openAtLogin: on, args: ['--hidden'] }); writePrefs({ autostartSet: true }) }
     return app.getLoginItemSettings({ args: ['--hidden'] }).openAtLogin
   })
+  ipcMain.handle('sys:performance', (_e, gpu: boolean) => performanceReading(gpu === true))
   ipcMain.handle('sys:stats', (_e, drive?: string) => sysStats(drive))
   ipcMain.handle('sys:net', () => netStats())
   ipcMain.handle('brightness:read', (_event, force: unknown, method: unknown) => readBrightness(force === true,method))

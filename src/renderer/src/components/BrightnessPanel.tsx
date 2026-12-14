@@ -1,3 +1,4 @@
+import { Meter, isMeter } from './DataMeters'
 import type { CSSProperties, ReactNode } from 'react'
 import { brightnessLooks, brightnessMethod, brightnessMethods, brightnessMonitorIds, brightnessPercent, brightnessShapes, type BrightnessLook, type BrightnessMethod, type MonitorBrightness } from '../../../shared/brightness'
 import { changeBrightness, clearDimming, refreshBrightness, useBrightnessMonitors } from '../lib/brightness'
@@ -6,7 +7,7 @@ import { Icon } from './Icon'
 import { api } from '../lib/api'
 
 export const controlStyleLabels: Record<BrightnessLook, string> = {
-  slider: 'Horizontal slider', vertical: 'Vertical slider', dial: 'Dial', segments: 'Segments', stepper: 'Step buttons', presets: 'Presets'
+  slider: 'Horizontal slider', vertical: 'Vertical slider', dial: 'Dial', segments: 'Segments', stepper: 'Step buttons', presets: 'Presets', disk:'Disk', gauge:'Gauge', matrix:'Tiles', ridge:'Equalizer', capsule:'Capsule', column:'Column', 'segment-ring':'Segment ring'
 }
 const demo: MonitorBrightness[] = [
   { id: 'preview-1', name: 'Display 1', percent: 68, kind:'internal' },
@@ -96,7 +97,10 @@ export function LevelControl({ name, value, mixed, look, showName, disabled, onC
   />
   return <div className="brightness-control" data-look={look} style={{'--brightness-fill':value+'%'} as CSSProperties}>
     {showName && <span className="brightness-name ellipsis" title={name}>{name}</span>}
-    {look==='dial' ? <div className="brightness-dial">
+    {isMeter(look) ? <div className="level-meter">
+      {nudge(-1)}<Meter shape={look} text={level} fraction={mixed ? 0 : value/100}/>{nudge(1)}
+      {range()}
+    </div> : look==='dial' ? <div className="brightness-dial">
       {nudge(-1)}<Ring value={value/100} size={58} stroke={5}><strong className="brightness-value">{level}</strong></Ring>{nudge(1)}
     </div> : look==='stepper' ? <div className="brightness-stepper">{nudge(-1)}<strong className="brightness-value">{level}</strong>{nudge(1)}</div> :
       look==='presets' || look==='segments' ? <><strong className="brightness-value">{level}</strong><div className="brightness-levels">

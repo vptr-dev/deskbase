@@ -192,8 +192,8 @@ export function SettingsPage(): JSX.Element {
       <div className="look-layout">
         <SideIndex className="look-index" items={SECTIONS} active={active} go={go} />
         <div className="settings-content" ref={body}>
-          <section className="set-section glass" data-section="general">
-            <h3>General</h3>
+          <details open className="set-section glass settings-disclosure" data-section="general">
+            <summary><h3>General</h3></summary>
             <Row label="Weather location" sub={s.place?.name || 'For weather and daylight panels'}><PlaceSearch compact /></Row>
             <Row label="Default currency" sub="Used when you create a money tracker">
               <CurrencySelect label="Default currency" value={s.defaultCurrency} onChange={code => set(x => { x.defaultCurrency = code })} />
@@ -212,11 +212,11 @@ export function SettingsPage(): JSX.Element {
             <Row label="Keyboard shortcuts"><Button small icon="keyboard" onClick={() => openView('@keybinds')}>Open keybinds</Button></Row>
             {isDesktop && <Row label="Quick add hotkey" sub="Add a task from anywhere"><Toggle checked={s.quickAddHotkey} onChange={(v) => set((x) => { x.quickAddHotkey = v })} /></Row>}
             </PreferenceGroup>
-          </section>
-          <section className="set-section glass" data-section="notifications">
-            <h3>Notifications</h3>
+          </details>
+          <details open className="set-section glass settings-disclosure" data-section="notifications">
+            <summary><h3>Notifications</h3></summary>
             <Row label="Desktop notifications"><Toggle checked={s.notifications} onChange={v=>set(x=>{x.notifications=v})}/></Row>
-            {s.notifications && <>
+            {s.notifications && <div className="dependent-fields">
               {([['tasks','Task reminders'],['habits','Habit reminders'],['focus','Focus and break timers'],['reminders','Page dates, fasting and countdowns'],['panels','Panel check-ins and button timers']] as const).map(([key,label])=>
                 <Row key={key} label={label}><Toggle checked={s.alerts?.[key]!==false} onChange={v=>set(x=>{(x.alerts??={})[key]=v})}/></Row>)}
               <Row label="Weekdays only"><Toggle checked={!!s.alerts?.weekdays} onChange={v=>set(x=>{(x.alerts??={}).weekdays=v})}/></Row>
@@ -227,19 +227,20 @@ export function SettingsPage(): JSX.Element {
                   <input type="time" className="input" aria-label="Quiet until" value={s.alerts?.until ?? ''} onChange={e=>set(x=>{(x.alerts??={}).until=e.target.value})}/>
                 </div>
               </Row>
-            </>}
+            </div>}
             <Row label="Sounds"><Toggle checked={s.sounds} onChange={v=>set(x=>{x.sounds=v})}/></Row>
-          </section>
-          <section className="set-section glass" data-section="performance">
-            <h3>Performance</h3>
+          </details>
+          <details open className="set-section glass settings-disclosure" data-section="performance">
+            <summary><h3>Performance</h3></summary>
             <Row label="Efficient panel rendering" sub="Use a solid desktop tint and skip panel transitions and automatic text shrinking.">
               <Toggle checked={!!s.efficientPanels} onChange={value=>set(settings=>{settings.efficientPanels=value})}/>
             </Row>
             <Row label="Reduce motion"><Toggle checked={s.reduceMotion} onChange={value=>set(settings=>{settings.reduceMotion=value})}/></Row>
-          </section>
-          <section className="set-section glass" data-section="assistant"><AssistantSettings /></section>
-          <section className="set-section glass" data-section="data">
-            <h3>Data &amp; backups</h3>
+          </details>
+          <details open className="set-section glass settings-disclosure" data-section="assistant">
+            <summary><h3>Assistant</h3></summary><AssistantSettings /></details>
+          <details open className="set-section glass settings-disclosure" data-section="data">
+            <summary><h3>Data &amp; backups</h3></summary>
             <Row label="Data location" sub={info?.dataPath}>{isDesktop && <Button small icon="folder" onClick={() => api.openDataFolder()}>Open folder</Button>}</Row>
             <PreferenceGroup label="Import and export">
             <Row label="Import Markdown pages"><label className="btn btn-sm">Choose files<input type="file" accept=".md,.markdown" multiple hidden onChange={async e=>{
@@ -316,9 +317,9 @@ export function SettingsPage(): JSX.Element {
                 </Modal>}
             </Row>
             </PreferenceGroup>
-          </section>
-          <section className="set-section glass" data-section="updates">
-            <h3>Updates</h3>
+          </details>
+          <details open className="set-section glass settings-disclosure" data-section="updates">
+            <summary><h3>Updates</h3></summary>
             <Row label="Installed version"><span>{info?.version ?? 'Loading…'}</span></Row>
             <Row label="Update status" sub={updText(upd)}>
               {upd.state === 'ready' ? <Button small kind="primary" icon="download" onClick={() => confirmAction({
@@ -335,11 +336,11 @@ export function SettingsPage(): JSX.Element {
             </Row>
             {upd.state === 'downloading' && <progress className="update-progress" max={100} value={upd.percent} aria-label="Update download progress" />}
             <Row label="Release history" sub="See available versions and installation instructions"><Button small kind="ghost" icon="external" onClick={() => api.openExternal('https://github.com/vptr-dev/deskbase/releases')}>View releases</Button></Row>
-          </section>
-          <section className="set-section glass" data-section="about">
-            <h3>About Deskbase</h3>
+          </details>
+          <details open className="set-section glass settings-disclosure" data-section="about">
+            <summary><h3>About Deskbase</h3></summary>
             <Row label="Source code"><Button small kind="ghost" icon="external" onClick={() => api.openExternal('https://github.com/vptr-dev/deskbase')}>GitHub</Button></Row>
-          </section>
+          </details>
         </div>
       </div>
     </div>
@@ -426,7 +427,6 @@ function AssistantSettings(): JSX.Element {
   const set = (fn: (s: AssistantSettingsT) => void, key?: string): void => act((d) => { fn(d.assistant.settings) }, key ? { key } : undefined)
   return (
     <>
-      <h3>Assistant</h3>
       <PreferenceGroup label="Providers and models">
         {!cfg ? <div className="muted small">Loading…</div> : <div className="provider-list">{PROVIDERS.map(p => <ProviderRow key={p.id} p={p} cfg={cfg} onSaved={setCfg} />)}</div>}
       </PreferenceGroup>

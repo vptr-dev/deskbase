@@ -24,6 +24,7 @@ export function DesktopLauncher({ kind, config, patchConfig, preview }: {
   const [limit, setLimit] = useState(64)
   const [group, setGroup] = useState<string|null>(null)
   const [status, setStatus] = useState('')
+  const [showLibrary, setShowLibrary] = useState(false)
   const [opening, setOpening] = useState<string | null>(null)
   const busy = useRef(false)
 
@@ -88,6 +89,24 @@ export function DesktopLauncher({ kind, config, patchConfig, preview }: {
     })
   }
 
+  if (config.launcherView==='dock' && !showLibrary) {
+    const pinned = library.filter(item=>!hidden.has(item.id) && (favorites.has(item.id) || preview && item.id.startsWith('sample-')))
+    const maximum = Math.max(1, Math.min(20, Math.floor(Number(config.launcherDockCount)||8)))
+    return <div className="launcher-dock" data-labels={config.launcherLabels!==false}>
+      <div className="launcher-dock-items" aria-label="Favourite shortcuts">
+        {pinned.slice(0,maximum).map(item=><button key={item.id} type="button"
+          aria-label={'Open '+item.name} title={item.name} disabled={opening!==null} onClick={()=>void open(item)}>
+          <Icon name={item.icon} size={20}/>
+          {config.launcherLabels!==false && <span>{item.name}</span>}
+        </button>)}
+        {!pinned.length && <span className="muted small">Star shortcuts in the library.</span>}
+      </div>
+      <button type="button" className="icon-btn" aria-label="Open launcher library" title="Open library" onClick={()=>setShowLibrary(true)}>
+        <Icon name="layout-grid" size={17}/>
+      </button>
+      {status && <span className="desktop-launcher-status small" role="status">{status}</span>}
+    </div>
+  }
   const empty = detect && discovered.loading ? 'Looking for installed ' + kind + '…'
     : term ? 'No matches.' : currentTab === 'favorites' ? 'Star an item to add it here.'
       : currentTab === 'recent' ? 'Items you open appear here.'
@@ -100,6 +119,8 @@ export function DesktopLauncher({ kind, config, patchConfig, preview }: {
   if (hidden.size || tab === 'hidden') tabs.push({ value: 'hidden', label: 'Hidden' })
   return <div className="desktop-launcher">
     <div className="desktop-launcher-tools">
+      {config.launcherView==='dock' && <button type="button" className="icon-btn" aria-label="Return to favourites dock" title="Back to dock"
+        onClick={()=>setShowLibrary(false)}><Icon name="left" size={15}/></button>}
       <div className="launcher-local-tabs" role="group" aria-label={games ? 'Game library view' : 'App library view'}>
         {tabs.map(({ value, label }) => <button key={value} type="button" className="chip-btn" aria-pressed={currentTab === value}
           onClick={() => { setTab(value); setLimit(64); setStatus('') }}>{label}</button>)}

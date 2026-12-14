@@ -21,6 +21,9 @@ export function widgetVars(st: WidgetStyle): CSSProperties {
   }
   if (st.accentEdge && st.accentEdge !== 'none') v['--stripe-width'] = (st.accentWidth ?? 3) + 'px'
   if (st.lighting && st.lighting !== 'none') v['--light-strength'] = (st.lightStrength ?? 18) + '%'
+  if (st.shadow) {
+    v['--desk-depth'] = (st.shadowKind==='outer' ? '0 ' : 'inset 0 ') + (st.shadowOffset ?? 3) + 'px ' + (st.shadowSpread ?? 12) + 'px rgb(0 0 0 / ' + (st.shadowDepth ?? 25) + '%)'
+  }
   if (st.titleSize) v['--panel-heading-size']=st.titleSize+'px'
   if (st.titleWeight) v['--panel-heading-weight']=String(st.titleWeight)
   if (st.contentWeight) v['--panel-copy-weight']=String(st.contentWeight)
@@ -70,4 +73,4 @@ function desktopFinish(st: WidgetStyle): string {
 }
 
 /** Class names for a widget's look. */
-export const widgetClass = (st: WidgetStyle): string => `mat-${st.material} ${desktopFinish(st)} ${st.titleDivider?'panel-divider':''} ${st.titleSize?'panel-heading-sized':''} ${st.titleWeight?'panel-heading-weighted':''} ${st.shadow ? 'w-shadow' : ''} ${st.align === 'center' ? 'w-center' : ''} ${st.header ? '' : 'w-nohead'} w-title-${st.titleStyle}${st.cornerShape === 'squircle' ? ' panel-squircle' : ''}`
+export const widgetClass = (st: WidgetStyle): string => `mat-${st.material} ${desktopFinish(st)} ${st.titleDivider?'panel-divider':''} ${st.titleSize?'panel-heading-sized':''} ${st.titleWeight?'panel-heading-weighted':''} ${st.shadow ? (st.shadowKind==='outer' ? 'w-shadow w-drop' : 'w-shadow') : ''} ${st.align === 'center' ? 'w-center' : ''} ${st.header ? '' : 'w-nohead'} w-title-${st.titleStyle}${st.cornerShape === 'squircle' ? ' panel-squircle' : ''}`

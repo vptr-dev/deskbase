@@ -44,9 +44,9 @@ export function connectionCatalog(connections: Connection[], choose: (id?: strin
   })]
 }
 
-export function CatalogBrowser({ items, groups, searchLabel, empty, filterTags, focusSearch, groupContent, secondarySection, preview }: {
+export function CatalogBrowser({ items, groups, searchLabel, empty, filterTags, focusSearch, searchHint, groupContent, secondarySection, preview }: {
   items: CatalogEntry[]; groups: string[]; searchLabel: string; empty: string
-  filterTags?: boolean; focusSearch?: boolean; groupContent?: (group: string) => ReactNode
+  filterTags?: boolean; focusSearch?: boolean; searchHint?: (query:string)=>string; groupContent?: (group: string) => ReactNode
   secondarySection?: { after: string; title: string; collapse?: boolean }
   preview?: (entry:CatalogEntry)=>ReactNode
 }): JSX.Element {
@@ -77,6 +77,10 @@ export function CatalogBrowser({ items, groups, searchLabel, empty, filterTags, 
   const previewEntry = preview && visible.find(({item})=>item.id===previewId)?.item
   return <div className="modal-body creation-browser" data-preview={!!preview || undefined}>
     <nav className="creation-categories" aria-label="Categories">
+      <select className="input compact-categories" aria-label="Category" value={currentCategory} onChange={event=>setCategory(event.target.value)}>
+        <option value="">All categories</option>
+        {availableGroups.map(group=><option key={group}>{group}</option>)}
+      </select>
       {['', ...availableGroups].map(group => <button type="button" className="chip-btn" key={group} aria-pressed={currentCategory === group}
         onClick={() => setCategory(group)}>{group || 'All'}</button>)}
     </nav>
@@ -154,7 +158,7 @@ export function CatalogBrowser({ items, groups, searchLabel, empty, filterTags, 
           </details> : <section className="creation-group" aria-label={group}><h4>{group}</h4>{content}</section>}
         </Fragment>
       })}
-      {!visible.length && <div className="catalog-empty muted small"><Icon name="search" size={17} />{empty}</div>}
+      {!visible.length && <div className="catalog-empty muted small"><Icon name="search" size={17} />{searchHint?.(query) || empty}</div>}
     </div>
     {preview && <aside className="catalog-source-preview" aria-label="Panel preview">
       {previewEntry ? preview(previewEntry) : <p className="muted small">Point to a panel or focus it to see what it shows.</p>}

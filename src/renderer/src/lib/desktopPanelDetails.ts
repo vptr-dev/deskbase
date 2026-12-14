@@ -3,16 +3,19 @@ import type { WidgetType } from '../types'
 interface DetailControl {
   key: string
   label: string
-  types: readonly WidgetType[]
+  types: readonly WidgetType[] | 'all'
   options: readonly (readonly [value: string, label: string])[]
 }
 
 const clocks = ['clock','worldclock','timer','stopwatch','focus','countdown'] as const
 const launchers = ['launcher','app-launcher','game-launcher'] as const
 const photos = ['image','media'] as const
-const readings = ['weather','system','network','brightness','volume','battery','screen-time','value','stat','tracker'] as const
+const readings = ['weather','system','app-usage','gpu','network','brightness','volume','battery','screen-time','value','stat','tracker'] as const
 
 export const desktopDetailControls: readonly DetailControl[] = [
+  { key:'headerMark', label:'Title treatment', types:'all', options:[['icon','Icon and name'],['rule','Accent rule'],['tag','Color label']] },
+  { key:'panelContrast', label:'Secondary text', types:'all', options:[['high','Stronger'],['quiet','Quieter']] },
+  { key:'controlFinish', label:'Buttons and inputs', types:'all', options:[['outline','Outline'],['tint','Accent wash']] },
   { key:'clockDigits', label:'Time digits', types:clocks, options:[['mono','Monospaced'],['heavy','Bold'],['light','Light']] },
   { key:'dialFace', label:'Dial finish', types:['clock','timer'], options:[['tinted','Tinted'],['outlined','Outlined']] },
   { key:'cityRows', label:'City rows', types:['worldclock'], options:[['separated','Divided'],['tiles','Tiles']] },
@@ -50,7 +53,7 @@ export const desktopDetailControls: readonly DetailControl[] = [
 ]
 
 export function desktopDetailsFor(type: WidgetType): readonly DetailControl[] {
-  return desktopDetailControls.filter(control => control.types.includes(type))
+  return desktopDetailControls.filter(control => control.types==='all' || control.types.includes(type))
 }
 
 /** Keep the saved values from the desktop catalog. Default choices aren't stored. */

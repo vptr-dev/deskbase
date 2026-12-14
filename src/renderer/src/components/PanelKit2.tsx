@@ -1,3 +1,5 @@
+import { OrbitClock, TimelineClock, Readouts, isMeter } from './DataMeters'
+import { ArcClock, ForecastTrend, Trace, officeWindow } from './PanelInstruments'
 import type { LauncherFile } from '../../../main/launcher-files'
 import { type CSSProperties, useEffect, useState } from 'react'
 import { getData, openPage, toast, useApp, useData } from '../store'
@@ -5,7 +7,7 @@ import { api } from '../lib/api'
 import { DAYS_SHORT, MONTHS_LONG } from '../lib/util'
 import { Icon } from './Icon'
 import { NetSpeed } from './PanelKit3'
-import { GB, PlacePrompt, deg, pad, sunAltitude, sunTimes, sysHistory, usePlace, useSys, useTick, useTimeFormat, useWeather, useWeatherUnits, wmo } from './PanelKit'
+import { GB, PlacePrompt, deg, pad, sunAltitude, sunTimes, usePlace, useSys, useTick, useTimeFormat, useWeather, useWeatherUnits, wmo } from './PanelKit'
 
 type Cfg = Record<string, any>
 type SetConfig = (key: string, value: any) => void
@@ -39,12 +41,12 @@ function dayWord(local: Date, there: Date): string {
   const b = new Date(there.getFullYear(), there.getMonth(), there.getDate()).getTime()
   return b > a ? 'Tomorrow' : b < a ? 'Yesterday' : 'Today'
 }
-function use24(cfg: Cfg): boolean {
+export function use24(cfg: Cfg): boolean {
   const app = useData((d) => d.settings.use24h)
   return cfg.h24 === '24' ? true : cfg.h24 === '12' ? false : app
 }
 const hm = (d: Date, h24: boolean): string => `${h24 ? pad(d.getHours()) : d.getHours() % 12 || 12}:${pad(d.getMinutes())}`
-const dateLine = (d: Date, fmt?: string): string =>
+export const dateLine = (d: Date, fmt?: string): string =>
   fmt === 'numeric' ? d.toLocaleDateString() : d.toLocaleDateString(undefined, fmt === 'long' ? { weekday: 'long', day: 'numeric', month: 'long' } : { weekday: 'short', day: 'numeric', month: 'short' })
 
 // ---------- clock styles ----------
@@ -102,6 +104,18 @@ export function ClockStyles({ cfg }: { cfg: Cfg }): JSX.Element {
   const label = cfg.tz ? cfg.label || zoneCity(cfg.tz) : ''
   const date = showDate ? dateLine(now, cfg.dateFmt) : ''
   switch (cfg.style) {
+    case 'timeline': {
+      const suffix = h24 ? '' : now.getHours() < 12 ? ' AM' : ' PM'
+      const time = hm(now, h24) + (cfg.seconds ? ':'+pad(now.getSeconds()) : '') + suffix
+      return <TimelineClock now={now} time={time} caption={[label,date].filter(Boolean).join(' · ')}/>
+    }
+    case 'orbit':
+      return <OrbitClock now={now} time={hm(now,h24)+(h24?'':now.getHours()<12?' AM':' PM')}
+        day={cfg.orbitSpan==='day'} seconds={!!cfg.seconds} caption={[label,date].filter(Boolean).join(' · ')}/>
+    case 'arc': {
+      const time=hm(now,h24)+(cfg.seconds ? ':'+pad(now.getSeconds()) : '')+(h24 ? '' : now.getHours()<12 ? ' AM' : ' PM')
+      return <ArcClock now={now} time={time} city={label} date={date} cycle={cfg.arcCycle}/>
+    }
     case 'analog':
       return (
         <div className={`pk pk-clock-analog ${label ? 'has-label' : ''}`}>
@@ -198,20 +212,22 @@ export function WorldClockWidget({ cfg }: { cfg: Cfg }): JSX.Element {
   const rows = zones.map((tz) => {
     const there = zoned(base, tz)
     const hr = there.getHours()
-    return { tz, there, day: hr >= 7 && hr < 19, name: (cfg.names?.[tz] as string) || zoneCity(tz), sub: [dayWord(base, there), cfg.offset !== false ? offsetLabel(tz, base) : ''].filter(Boolean).join(' · ') }
+    return { tz, there, working:officeWindow(hr,cfg.officeStart,cfg.officeEnd), day: hr >= 7 && hr < 19, name: (cfg.names?.[tz] as string) || zoneCity(tz), sub: [dayWord(base, there), cfg.offset !== false ? offsetLabel(tz, base) : ''].filter(Boolean).join(' · ') }
   })
+  if (cfg.officeHours && cfg.officeFirst) rows.sort((a,b)=>Number(b.working)-Number(a.working))
+  const status=(working:boolean)=>cfg.officeHours && <span className="office-indicator" data-open={working} title={working?'Working hours':'Outside working hours'}>{working?'Open':'Off'}</span>
   return (
     <div className={`pk pk-world ${style}`} style={{ '--n': zones.length } as CSSProperties}>
       {rows.map((r) => style === 'analog' ? (
         <div key={r.tz} className="pk-world-item">
           <AnalogFace now={r.there} seconds={!!cfg.seconds} face={cfg.face ?? 'minimal'} />
-          <span className="pk-world-name">{r.name}</span>
+          <span className="pk-world-name">{r.name}{status(r.working)}</span>
           <span className="pk-world-sub">{hm(r.there, h24)}</span>
         </div>
       ) : (
         <div key={r.tz} className="pk-world-item">
           <span className="pk-world-text">
-            <span className="pk-world-name">{cfg.daynight !== false && <Icon name={r.day ? 'sun' : 'moon'} size={13} />}{r.name}</span>
+            <span className="pk-world-name">{cfg.daynight !== false && <Icon name={r.day ? 'sun' : 'moon'} size={13} />}{r.name}{status(r.working)}</span>
             <span className="pk-world-sub">{r.sub}</span>
           </span>
           <span className="pk-world-time">{hm(r.there, h24)}{cfg.seconds && <small>:{pad(r.there.getSeconds())}</small>}</span>
@@ -347,13 +363,22 @@ export function WeatherStyles({ cfg }: { cfg: Cfg }): JSX.Element {
   }
   // hourly
   const hours = Math.max(4, Math.min(12, Number(cfg.hours ?? 6)))
-  const start = Math.max(0, (hr.time ?? []).findIndex((t: string) => new Date(t).getTime() > Date.now() - 3600e3))
+  // Open-Meteo gives local wall times at the selected place.
+  const currentHour=String(c.time ?? '').slice(0,13)
+  const start=Math.max(0,(hr.time ?? []).findIndex((t:string)=>t.slice(0,13)===currentHour))
   const items = (hr.time ?? []).slice(start, start + hours).map((t: string, i: number) => ({
     t: i === 0 ? 'Now' : fmt(new Date(t)).replace(/:00$/, ''),
     icon: wmo(hr.weather_code?.[start + i], hr.is_day?.[start + i] !== 0).icon,
     temp: hr.temperature_2m?.[start + i],
     rain: hr.precipitation_probability?.[start + i]
   }))
+  if (cfg.style==='trend') return <div className="pk weather-instrument">
+    <div className="weather-current">
+      <strong>{deg(c.temperature_2m)}</strong><div>{head}{cfg.cond!==false && <span>{now.label}</span>}</div>
+      <Icon name={now.icon} size={28}/>
+    </div>
+    <ForecastTrend items={items} rain={cfg.rain!==false} threshold={Number(cfg.rainThreshold ?? 50)}/>
+  </div>
   return (
     <div className="pk pk-wx-hourly">
       <div className="pk-wx-row">
@@ -376,13 +401,40 @@ export function WeatherStyles({ cfg }: { cfg: Cfg }): JSX.Element {
 
 // ---------- system styles ----------
 export function SystemStyles({ cfg }: { cfg: Cfg }): JSX.Element {
-  const s = useSys(cfg.drive ?? '')
+  const { current: s, history: sysHistory } = useSys(cfg.drive ?? '')
   const meters = [
     cfg.cpu !== false && { id: 'cpu', label: 'CPU', value: s?.cpu ?? 0, sub: '' },
     cfg.ram !== false && { id: 'ram', label: 'RAM', value: s?.ram ?? 0, sub: s ? `${GB(s.ramUsed)} / ${GB(s.ramTotal)} GB` : '' },
-    cfg.disk !== false && { id: 'disk', label: cfg.diskLabel || 'SSD', value: s?.disk ?? 0, sub: s ? `${GB(s.diskFree)} GB free` : '' }
+    cfg.disk !== false && { id: 'disk', label: cfg.diskLabel || 'SSD', value: s?.disk ?? 0, sub: s?.diskTotal ? `${GB(s.diskFree)} GB free` : 'Unavailable' }
   ].filter(Boolean) as { id: string; label: string; value: number; sub: string }[]
   const up = s ? `${Math.floor(s.uptime / 86400) ? Math.floor(s.uptime / 86400) + 'd ' : ''}${Math.floor((s.uptime % 86400) / 3600)}h ${pad(Math.floor((s.uptime % 3600) / 60))}m` : ''
+  if (isMeter(cfg.look)) {
+    if (!s) return <div className="small muted pad">Measuring usage…</div>
+    if (!meters.length) return <div className="small muted pad">Select a reading in Content.</div>
+    return <div className="pk system-meters">
+      <Readouts shape={cfg.look} columns={cfg.meterColumns} items={meters.map(m=>{
+        const missing=m.id==='disk' && !s.diskTotal
+        return {label:m.label, fraction:missing ? NaN : m.value/100, text:missing?'—':m.value+'%',
+          detail:cfg.details ? m.sub : undefined,hot:!missing && m.value>=Number(cfg.loadWarning ?? 85)}
+      })}/>
+      {(cfg.net || cfg.uptime) && <div className="row wrap gap-sm small">{cfg.uptime && <span>Up {up}</span>}{cfg.net && <NetSpeed/>}</div>}
+    </div>
+  }
+  if (cfg.look==='monitor') {
+    const history = sysHistory.slice(-Math.min(60, Math.max(5,Number(cfg.historyPoints)||40)))
+    return <div className="pk hardware-monitor">
+      {!s ? <span className="small muted">Waiting for a reading…</span> : meters.map(m=>{
+        const values=history.map(row=>row[m.id as 'cpu'|'ram'|'disk'])
+        const peak=values.length ? Math.max(...values) : m.value
+        return <div key={m.id} className="hardware-channel" data-hot={m.value>=Number(cfg.loadWarning ?? 85)}>
+          <div><b>{m.label}</b>{cfg.details!==false && <small>{m.sub || 'Peak '+peak+'%'}</small>}</div>
+          <Trace values={values}/>
+          <strong>{m.id==='disk' && !s.diskTotal ? '—' : <>{m.value}<small>%</small></>}</strong>
+        </div>
+      })}
+      {(cfg.uptime || cfg.net) && <div className="row gap-sm wrap small">{cfg.uptime && <span>Up {up}</span>}{cfg.net && <NetSpeed/>}</div>}
+    </div>
+  }
   if (cfg.look === 'graph') {
     const line = (key: 'cpu' | 'ram'): string => {
       const pts = sysHistory.slice(-40)
@@ -445,6 +497,7 @@ export function BatteryWidget({ cfg }: { cfg: Cfg }): JSX.Element {
   const sub = plugged ? 'Plugged in' : b.charging ? (Number.isFinite(b.time) && b.time > 0 ? `Full in ${dur(b.time * 1000)}` : 'Charging') : Number.isFinite(b.time) && b.time > 0 ? `${dur(b.time * 1000)} left` : 'On battery'
   const threshold = Number(cfg.batteryLow ?? 20)
   const low = !b.charging && threshold > 0 && pct <= threshold
+  if (isMeter(cfg.look)) return <Readouts shape={cfg.look} items={[{label:cfg.details!==false?sub:'Battery',fraction:b.level,text:pct+'%',hot:low}]}/>
   if (cfg.look === 'number') return <div className={`pk pk-batt-number ${low ? 'low' : ''}`}>
     <strong className="w-stat-num glass-text">{pct}%</strong>{cfg.details !== false && <span className="muted small">{sub}</span>}
   </div>
@@ -536,6 +589,11 @@ export function TimeLeftWidget({ cfg }: { cfg: Cfg }): JSX.Element {
     ...(cfg.life && lifeStart && lifeEnd && +lifeStart<=+now?[period('life','Life estimate',+lifeStart,+lifeEnd,Math.min(cfg.fullLife?7900:660,Math.ceil((+lifeEnd-+lifeStart)/(7*864e5))),7*864e5,'w')]:[])
   ].filter(p=>cfg[p.id]!==false)
   if (!parts.length) return <div className="w-missing">Choose a time range in settings.</div>
+  if (isMeter(cfg.look)) return <Readouts shape={cfg.look} columns={cfg.meterColumns} items={parts.map(p=>{
+    const remaining=cfg.timeDirection!=='elapsed'
+    const fraction=remaining?1-p.f:p.f
+    return {label:p.label, fraction,text:Math.floor(fraction*100)+'%',detail:cfg.left!==false?p.left:remaining?'Remaining':'Elapsed'}
+  })}/>
   if (cfg.look==='marks') return <div className="pk pk-tl-marks">
     {parts.map(part=><section key={part.id} className="pk-tl-mark-row">
       <div className="pk-tl-head"><span>{part.label}</span><span className="muted">{cfg.left!==false?part.left:`${Math.floor(part.f*100)}% elapsed`}</span></div>

@@ -1,3 +1,4 @@
+import { ListOverview, ReadingShelf, StudyReviewPanel, WorkoutSessions } from './CollectionPanels'
 import { isWorkflowType } from '../lib/workflowBlocks'
 import { isSystemPanel } from '../../../shared/system-controls'
 import { RenameSource } from './RenameSource'
@@ -29,7 +30,7 @@ export function insertPanelCategory(panel: { type: WidgetType; group: string }):
   if (['goals','habits'].includes(panel.type)) return 'Goals and habits'
   if (['button','note','text'].includes(panel.type)) return 'Utilities'
   if (panelCategory(panel.type, panel.group) === 'Connections') return 'Connections'
-  if (isSystemPanel(panel.type) || ['network','system','battery','screen-time'].includes(panel.type)) return 'System and devices'
+  if (isSystemPanel(panel.type) || ['network','system','app-usage','gpu','battery','screen-time'].includes(panel.type)) return 'System and devices'
   if (['game-launcher','app-launcher','launcher','search'].includes(panel.type)) return 'Launchers and search'
   if (['text','note','panel-toggle','desktop-mode','workspaces'].includes(panel.type)) return 'Display and workspace'
   if (['clock', 'worldclock', 'timer', 'stopwatch', 'focus', 'countdown'].includes(panel.type)) return 'Clocks and timers'
@@ -61,14 +62,20 @@ function createSource(type: PageType, title: string, prepare?: (page: import('..
   })
   return id
 }
-export function NamedToolWidget({type,id,setId,shortcut}:{type:'study'|'list'|'reading'|'workout';id?:string;setId:(id:string)=>void;shortcut?:string}):JSX.Element {
+export function NamedToolWidget({type,id,setId,shortcut,settings}:{type:'study'|'list'|'reading'|'workout';id?:string;setId:(id:string)=>void;shortcut?:string;settings:Record<string,any>}):JSX.Element {
   const pages=useData(d=>d.pages)
   const [name,setName]=useState('')
   const p=id?pages[id]:Object.values(pages).find(p=>p.type===type&&!p.deletedAt)
-  if(p&&!p.deletedAt&&p.type===type)return <div className="w-scroll named-tool-panel" data-shortcut-position={shortcut}>
+  if(p&&!p.deletedAt&&p.type===type) {
+    if (settings.toolLayout==='shelf' && type==='reading') return <div className="w-scroll"><ReadingShelf key={p.id} page={p} amount={Math.min(1000,Math.max(1,Number(settings.readingStep)||10))}/></div>
+    if (settings.toolLayout==='overview' && type==='list') return <div className="w-scroll"><ListOverview key={p.id} page={p} showFields={settings.listOverviewFields!==false}/></div>
+    if (settings.toolLayout==='sessions' && type==='workout') return <div className="w-scroll"><WorkoutSessions key={p.id} page={p} comparison={settings.workoutComparison!==false}/></div>
+    if (settings.toolLayout==='review' && type==='study') return <div className="w-scroll"><StudyReviewPanel key={p.id} page={p} showNext={settings.studyShowNext!==false}/></div>
+    return <div className="w-scroll named-tool-panel" data-shortcut-position={shortcut}>
     {shortcut && shortcut !== 'hidden' && <Button small kind="ghost" className="named-tool-link" icon="external" onClick={() => openPage(p.id)}>Open {p.title || 'source page'}</Button>}
     {type==='workout'?<WorkoutLog key={p.id} page={p}/>:type==='study'?<StudyDeck key={p.id} page={p}/>:<ListTracker key={p.id} page={p}/>}
   </div>
+  }
   const taken = sourceNameTaken(pages, type, name)
   const sources = Object.values(pages).filter(page => page.type === type && !page.deletedAt && !page.template && !page.rowOf)
     .sort((a,b) => a.title.localeCompare(b.title))

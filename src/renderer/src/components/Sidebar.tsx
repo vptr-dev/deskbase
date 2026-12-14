@@ -360,6 +360,7 @@ export function Sidebar({ pageSettings }: { pageSettings?: React.ReactNode }): J
   useEffect(() => {
     if (!collapsed) { setPeeking(false); return }
     let timer = 0
+    let pressing = false
     const sidebarTarget = (target: EventTarget | null): boolean => target instanceof Element &&
       !!target.closest('.sidebar, .sidebar-edge, .sidebar-popover')
     const menuOpen = (): boolean => !!document.querySelector('.sidebar-popover')
@@ -367,7 +368,8 @@ export function Sidebar({ pageSettings }: { pageSettings?: React.ReactNode }): J
       '.sidebar :focus-visible, .sidebar-popover :focus-visible, .sidebar input:focus'
     )
     const hide = (force = false): void => {
-      if (!force && (keyboardFocus() || menuOpen())) return
+      clearTimeout(timer)
+      if (!force && (pressing || keyboardFocus() || menuOpen() || document.querySelector('.sidebar.floating:hover, .sidebar-toggle:active'))) return
       if (sidebarTarget(document.activeElement)) (document.activeElement as HTMLElement).blur()
       setPeeking(false)
     }
@@ -377,14 +379,14 @@ export function Sidebar({ pageSettings }: { pageSettings?: React.ReactNode }): J
     }
     const move = (event: PointerEvent): void => {
       if (event.pointerType === 'touch') return
-      if (!sidebarTarget(event.target)) { queueHide(); return }
+      if (!sidebarTarget(event.target)) return
       clearTimeout(timer)
       if ((event.target as Element).closest('.sidebar-edge')) {
         timer = window.setTimeout(() => setPeeking(true), 90)
       } else setPeeking(true)
     }
     const close = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !menuOpen()) hide(true)
+      if (event.key === 'Escape' && !event.defaultPrevented && !menuOpen()) hide(true)
     }
     const leave = (event: PointerEvent): void => {
       if (sidebarTarget(event.target) && !sidebarTarget(event.relatedTarget)) queueHide()
@@ -392,16 +394,39 @@ export function Sidebar({ pageSettings }: { pageSettings?: React.ReactNode }): J
     const focusOut = (event: FocusEvent): void => {
       if (sidebarTarget(event.target) && !sidebarTarget(event.relatedTarget)) queueHide()
     }
-    const outsideDown = (event: PointerEvent): void => { if (!sidebarTarget(event.target)) queueHide() }
+    const outsideDown = (event: PointerEvent): void => {
+      pressing = sidebarTarget(event.target)
+      clearTimeout(timer)
+      if (!pressing) {
+        if (menuOpen()) queueHide()
+        else hide(true)
+      }
+    }
+    const release = (event: PointerEvent): void => {
+      pressing = false
+      if (!sidebarTarget(event.target)) queueHide()
+    }
+    const blur = (): void => { pressing = false; if (!menuOpen()) hide(true) }
+    const focusIn = (event: FocusEvent): void => {
+      if (sidebarTarget(event.target)) clearTimeout(timer)
+    }
+    window.addEventListener('blur', blur)
+    document.addEventListener('pointerup', release, true)
+    document.addEventListener('pointercancel', release, true)
+    document.addEventListener('focusin', focusIn)
     document.addEventListener('pointerover', move)
-    document.addEventListener('pointerdown', outsideDown)
+    document.addEventListener('pointerdown', outsideDown, true)
     document.addEventListener('pointerout', leave)
     document.addEventListener('focusout', focusOut)
     document.addEventListener('keydown', close)
     return () => {
       clearTimeout(timer)
       document.removeEventListener('pointerover', move)
-      document.removeEventListener('pointerdown', outsideDown)
+      document.removeEventListener('pointerdown', outsideDown, true)
+      document.removeEventListener('pointerup', release, true)
+      document.removeEventListener('pointercancel', release, true)
+      document.removeEventListener('focusin', focusIn)
+      window.removeEventListener('blur', blur)
       document.removeEventListener('pointerout', leave)
       document.removeEventListener('focusout', focusOut)
       document.removeEventListener('keydown', close)
@@ -429,7 +454,7 @@ export function Sidebar({ pageSettings }: { pageSettings?: React.ReactNode }): J
 
   return (
     <>
-    {collapsed && <button type="button" className="sidebar-edge" aria-label="Show sidebar temporarily"
+    {collapsed && <button type="button" className="sidebar-edge no-drag" aria-controls="workspace-sidebar" aria-expanded={peeking} aria-label="Show sidebar temporarily"
       onFocus={() => setPeeking(true)} onClick={() => setPeeking(true)} />}
     <aside id="workspace-sidebar" className={'sidebar' + (collapsed ? ' floating' : '') + (!visible ? ' collapsed' : '')}
       aria-hidden={!visible} ref={node => { if (node) node.inert = !visible }}
@@ -440,11 +465,11 @@ export function Sidebar({ pageSettings }: { pageSettings?: React.ReactNode }): J
         setSidebarMenu({ x: e.clientX, y: e.clientY })
       }}>
       <div className="sidebar-top">
-        {!collapsed && <AppMenu />}
+        <AppMenu />
         <SpaceSwitcher />
         <button type="button" className="icon-btn no-drag sidebar-toggle" title={collapsed ? 'Pin sidebar' : 'Auto-hide sidebar'}
           aria-label={collapsed ? 'Pin sidebar' : 'Auto-hide sidebar'} aria-controls="workspace-sidebar" aria-pressed={!collapsed}
-          onClick={() => setSettings(settings => { settings.sidebarCollapsed = !settings.sidebarCollapsed })}><Icon name="sidebar" size={16} /></button>
+          onClick={() => setSettings(settings => { settings.sidebarCollapsed = !collapsed })}><Icon name="sidebar" size={16} /></button>
       </div>
 
 
@@ -459,17 +484,14 @@ export function Sidebar({ pageSettings }: { pageSettings?: React.ReactNode }): J
           }}>
           {quickOrder.filter(id=>!quickHidden.includes(id)).map(id=>{
             const action=QUICK_ACTIONS.find(item=>item.id===id)!
-            return <button key={id} className={(quickPresentation==='labels'?'nav-item':'icon-btn')+(current===id?' active':'')}
-              aria-current={current===id?'page':undefined} title={action.label} aria-label={action.label} onClick={action.run}>
+            return <button key={id} className={(quickPresentation==='labels'?'nav-item':'icon-btn')+(current===(id==='values'?'@values':id)?' active':'')}
+              aria-current={current===(id==='values'?'@values':id)?'page':undefined} title={action.label} aria-label={action.label} onClick={action.run}>
               <Icon name={action.icon} size={15}/>{quickPresentation==='labels' && <span>{action.label}</span>}
             </button>
           })}
         </div>
       </nav>
 
-      <div className="sidebar-page-tools">
-        <Button small kind="ghost" icon="plus" onClick={()=>createSidebarPage(null)}>New page</Button>
-      </div>
       <div className="sidebar-scroll" role="tree" tabIndex={0} aria-label="Pages" onKeyDown={e => {
         if (e.target !== e.currentTarget || !(e.key === 'ContextMenu' || e.shiftKey && e.key === 'F10')) return
         e.preventDefault()

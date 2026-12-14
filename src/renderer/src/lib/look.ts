@@ -129,6 +129,8 @@ export function applyLook(root: HTMLElement, s: Settings, dark: boolean, windows
   set('--backdrop-custom', `radial-gradient(1100px 800px at 0% 0%, ${g.a} 0%, transparent 62%), radial-gradient(900px 800px at 100% 100%, ${g.c} 0%, transparent 60%), linear-gradient(${g.angle}deg, ${g.a}, ${g.b} 55%, ${g.c})`)
   if (l.backdropImage) set('--backdrop-image', `url("${l.backdropImage}")`)
   else root.style.removeProperty('--backdrop-image')
+  set('--wall-contrast', (l.backdropContrast ?? 100) + '%')
+  set('--wall-color', (l.backdropColor ?? 100) + '%')
   set('--backdrop-blur', l.backdropBlur + 'px')
   set('--backdrop-dim', String(l.backdropDim / 100))
   // Text: a tone (or your own color) and softened letter edges.

@@ -1,69 +1,33 @@
-import { panelFamily } from '../../../shared/panel-families'
 import { panelLayout } from '../../../shared/panel-layout'
 import { isWorkflowType } from '../lib/workflowBlocks'
-import { databaseStarter, pageCatalog, type PageCatalogItem } from '../lib/pageCatalog'
 import { useData } from '../store'
 import { useState } from 'react'
 import type { Block } from '../types'
 import { Icon } from './Icon'
-import { insertPanelCategory } from './NamedSources'
 import { PanelBody } from './PanelBody'
 import { Button, Modal } from './ui'
-import { CatalogBrowser, connectionCatalog, pageCatalogEntry, type CatalogEntry } from './CatalogBrowser'
 import { WidgetActionHost } from './WidgetActionHost'
 import { PanelAppearanceFields, PanelSettingsTabs, WidgetConfigFields } from './WidgetConfig'
 import { fullStyle, widgetClass, widgetVars } from '../lib/widgetStyle'
-import { WIDGETS, WidgetBody, widgetDef, widgetTitle } from './Widgets'
+import { WIDGETS, WidgetBody, widgetTitle } from './Widgets'
 
 export function inlineWidgetChoices(): typeof WIDGETS {
   return WIDGETS.filter(({ type }) => !isWorkflowType(type) || type === 'custom-tracker')
 }
-const panelStarters = [...pageCatalog, databaseStarter]
-export function InlinePanel({ block, pageId, locked, patch, createBlock }: {
+export function InlinePanel({ block, pageId, locked, patch, choosePanel }: {
   block: Block
   pageId: string
   locked?: boolean
   patch: (recipe: (block: Block) => void) => void
-  createBlock: (item: PageCatalogItem) => void
+  choosePanel: () => void
 }): JSX.Element {
   const data = useData(d => d)
   const [configuring, setConfiguring] = useState(false)
   const [settingsTab, setSettingsTab] = useState<'content' | 'layout' | 'style'>('content')
-  const [choosing, setChoosing] = useState(false)
   const definition = WIDGETS.find(panel => panel.type === block.panelType)
   if (!definition) {
-    const choosePanel = (panel: typeof WIDGETS[number]): void => {
-      patch(b => { b.panelType = panel.type; b.panelConfig = structuredClone(panel.config ?? {}) })
-      setChoosing(false)
-    }
-    const panels = choosing ? inlineWidgetChoices() : []
-    const items: CatalogEntry[] = choosing ? panelStarters.map(item => ({ ...pageCatalogEntry(item, () => {
-      if (!item.creative && item.type === 'doc') choosePanel(widgetDef('pageview'))
-      else { setChoosing(false); createBlock(item) }
-    }), label: !item.creative && item.type === 'calendar' ? 'Calendar planner' : item.name })) : []
-    items.push(...panels.map(panel => {
-      const starter = panelStarters.find(item => !item.creative && item.type === panel.type)
-      const id = `panel-type:${panel.type}`
-      return { id, tagKey: starter?.tagKey ?? id, label: panel.type === 'calendar' ? 'Calendar' : starter ? `${starter.name} panel` : panel.name,
-        group: insertPanelCategory(panel),
-        icon: panel.icon, description: panel.desc, keywords: panelFamily(panel.type, false)?.name, choose: () => choosePanel(panel) }
-    }))
-    if (choosing) items.push(...connectionCatalog(data.connections, (id, name) => {
-      patch(b => {
-        b.type = 'connection'
-        b.connectionId = id
-        b.text = name ?? ''
-        delete b.panelType
-        delete b.panelConfig
-      })
-      setChoosing(false)
-    }))
     return <div className="widget inline-panel inline-panel-empty">
-      {locked ? 'Panel unavailable' : <Button small icon="layout" onClick={() => setChoosing(true)}>Choose a panel</Button>}
-      {choosing && !locked && <Modal title="Choose a panel" width={820} className="creation-dialog" onClose={() => setChoosing(false)}>
-        <CatalogBrowser items={items} groups={[...new Set(items.map(item => item.group))]}
-          searchLabel="Search panels" empty="No panels match." filterTags focusSearch />
-      </Modal>}
+      {locked ? 'Panel unavailable' : <Button small icon="layout" onClick={choosePanel}>Choose a panel</Button>}
     </div>
   }
   const widget = {
@@ -85,7 +49,7 @@ export function InlinePanel({ block, pageId, locked, patch, createBlock }: {
   return <WidgetActionHost layoutReadOnly={locked} widget={widget} name={name}
     style={overrides ? widgetVars(style) : undefined}
     data-theme={overrides && style.theme !== 'auto' ? style.theme : undefined}
-    className={`widget inline-panel wt-${definition.type}${overrides ? ' ' + widgetClass(style) : ''}`} aria-label={name + ' panel'}
+    className={`widget inline-panel wt-${definition.type}${overrides ? ' ' + widgetClass(style) : ''}`} aria-label={name}
     tabIndex={locked ? undefined : 0}
     globalActions={locked ? [] : [{ label: 'Panel settings', icon: 'settings', onClick: () => setConfiguring(true) }]}
     patchConfig={patchConfig} source={{page:pageId,id:block.id,block:true}}

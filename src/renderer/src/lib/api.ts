@@ -1,3 +1,4 @@
+import { blankPerformance, type PerformanceReading } from '../../../shared/performance'
 import type { InstalledEntry, LauncherKind, LauncherPickMode, LaunchRequest } from '../../../shared/desktop-launcher'
 import type { CleanupKind } from '../../../main/storage'
 import type { LauncherFile } from '../../../main/launcher-files'
@@ -95,6 +96,7 @@ export interface Bridge {
     state(): Promise<{ maximized: boolean; fullscreen: boolean }>
     onState(cb: (state: { maximized: boolean; fullscreen: boolean }) => void): () => void
   }
+  performanceReading(gpu:boolean): Promise<PerformanceReading>
   sysStats(drive?: string): Promise<SysStats>
   netStats(): Promise<NetStats>
   places(q: string): Promise<Place[]>
@@ -372,6 +374,7 @@ const browserBridge: Bridge = {
   win: { control: async () => {}, state: async () => ({ maximized: false, fullscreen: false }), onState: () => () => {} },
   // Preview stand-ins: fixed numbers, no network.
   netStats: async () => { const t = Date.now() / 1000; return { supported: true, down: 2.4e6 + Math.sin(t) * 1.6e6, up: 1.8e5 + Math.cos(t / 2) * 1.2e5, rx: 8.2e9, tx: 1.1e9, ip: '192.168.1.24', online: true } },
+  performanceReading: async () => blankPerformance(),
   sysStats: async () => ({ cpu: 29, ram: 61, ramUsed: 9.8e9, ramTotal: 16e9, disk: 63, diskFree: 180e9, diskTotal: 480e9, uptime: 36000 }),
   places: async (q: string) => (q.trim() ? [{ name: q.trim(), region: '', country: 'Preview', lat: 52.33, lon: -0.18 }] : []),
   weather: async () => {

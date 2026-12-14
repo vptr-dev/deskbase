@@ -31,13 +31,29 @@ export function FeedResults<T>({ items, extract, render, cfg, fallback, loading 
   const saved = String(cfg.textFilter ?? '').trim().toLowerCase()
   const limit = Math.max(1, Number(cfg.count) || fallback)
   // Filter creates a local copy. Sorting must never reorder another panel's cache.
-  const rows = items.filter(row => matches(extract(row), saved) && matches(extract(row), temporary))
+  const blocked=String(cfg.excludeWords ?? '').toLowerCase().split(',').map(word=>word.trim()).filter(Boolean)
+  const since=cfg.feedAge ? Date.now() - Number(cfg.feedAge)*3600000 : 0
+  let rows = items.filter(row => {
+    const item=extract(row)
+    return (!since || !item.date || item.date>=since) && matches(item,saved) && matches(item,temporary) &&
+      !blocked.some(term=>matches(item,term))
+  })
   if (cfg.mediaSort === 'title') rows.sort((a,b) => extract(a).title.localeCompare(extract(b).title))
   if (cfg.mediaSort === 'newest' || cfg.mediaSort === 'oldest') {
     rows.sort((a,b) => {
       const left = extract(a).date, right = extract(b).date
       if (!left || !right) return Number(!!right) - Number(!!left)
       return cfg.mediaSort === 'oldest' ? left - right : right - left
+    })
+  }
+  if (cfg.uniqueTitles) {
+    const seen=new Set<string>()
+    rows=rows.filter(row=>{
+      const key=extract(row).title?.trim().toLowerCase()
+      if (!key) return true
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
     })
   }
   return <>

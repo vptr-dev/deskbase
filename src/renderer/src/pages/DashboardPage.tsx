@@ -1,10 +1,12 @@
+import { useSourceChoice } from '../components/PanelSourceChoice'
+import { connectionGroup } from '../lib/pickerConnections'
 import { resizePanel, type ResizeEdge } from '../../../shared/desktop-grid'
 import { PanelResizeEdges } from '../components/PanelResizeEdges'
 import { BulkPanelAppearance, PanelBulkTools } from '../components/PanelBulkTools'
 import { copiedPanelConfig, copyPanels, usePanelClipboard, type PanelCopy } from '../lib/panelClipboard'
 import { requiresWindowsPanel } from '../../../shared/page-panel-sources'
 import { panelLayout } from '../../../shared/panel-layout'
-import { categoryRank } from '../lib/panelAvailability'
+import { categoryRank, desktopAvailability, missingPanelHint } from '../lib/panelAvailability'
 import { isWorkflowType, workflowFields } from '../lib/workflowBlocks'
 import { CatalogTagLabels, usePanelTags } from '../components/CatalogTagEditor'
 import { panelFamily } from '../../../shared/panel-families'
@@ -12,8 +14,8 @@ import { confirmAction } from '../lib/confirmation'
 import { insertPanelCategory } from '../components/NamedSources'
 import { WidgetActionHost } from '../components/WidgetActionHost'
 import { PanelBody } from '../components/PanelBody'
-import { useEffect, useRef, useState } from 'react'
-import { act, toast, updatePage, useData } from '../store'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { act, toast, updatePage, useData, openView } from '../store'
 import type { Widget, WidgetStyle, WidgetType } from '../types'
 import { groupsOf } from '../components/PanelKit'
 import { type AnyWidget, flatBlocks, WIDGETS, WidgetBody, widgetDef, widgetTitle } from '../components/Widgets'
@@ -83,18 +85,25 @@ function closeDashboardGaps(pageId: string): void {
 }
 
 /** Widget picker grouped by kind. Used by dashboards and the desktop. */
-function WidgetGallery({ onPick, selectedType }: { onPick: (type: WidgetType) => void; selectedType?: WidgetType }): JSX.Element {
+function WidgetGallery({ pageId, onPick, selectedType }: { pageId:string; onPick: (type: WidgetType) => void; selectedType?: WidgetType }): JSX.Element {
   const [query, setQuery] = useState('')
   const [scope, setScope] = useState('All')
   const { tagsFor, matches, tagProps, controls } = usePanelTags(WIDGETS)
   const term = query.trim().toLowerCase()
-  const categories=[...new Set(WIDGETS.map(insertPanelCategory))].sort((a,b)=>categoryRank(a)-categoryRank(b))
-  const available=WIDGETS.filter(w=>{
+  const [services, showServices] = useState(false)
+  const data = useData(d => d)
+  const eligible = useMemo(() => desktopAvailability(data, pageId), [data, pageId])
+  const catalog = WIDGETS.filter(w => (insertPanelCategory(w)==='Connections')===services &&
+    (services || isWorkflowType(w.type) || eligible(w.type)))
+  const groupFor = (w: typeof WIDGETS[number]) => services ? connectionGroup(w.type, eligible) : insertPanelCategory(w)
+  const categories=[...new Set(catalog.map(groupFor))].sort((a,b)=>categoryRank(a)-categoryRank(b))
+  const available=catalog.filter(w=>{
     const text=[w.type,w.name,w.desc,insertPanelCategory(w),panelFamily(w.type,false)?.name,...tagsFor(w.type)].join(' ').toLowerCase()
-    return (scope==='All'||scope===insertPanelCategory(w)) && matches(w.type) &&
+    return (scope==='All'||scope===groupFor(w)) && matches(w.type) &&
       term.split(/\s+/).every(word=>text.includes(word))
   }).sort((a,b)=>a.name.localeCompare(b.name))
   return <div className="widget-gallery-groups">
+    <div className="picker-tabs">{['Panels','Connections'].map((name,index)=><button key={name} aria-pressed={services===!!index} onClick={()=>{ showServices(!!index);setScope('All');setQuery('') }}>{name}</button>)}</div>
     <div className="row gap-sm widget-gallery-search">
       <input className="input grow" type="search" aria-label="Find a panel" placeholder="Find a panel" value={query} onChange={e=>setQuery(e.target.value)}/>
     </div>
@@ -104,12 +113,12 @@ function WidgetGallery({ onPick, selectedType }: { onPick: (type: WidgetType) =>
       </select>
       {controls}
     </div>
-    {!available.length && <p className="muted">No matching panels.</p>}
+    {!available.length && <p className="muted">{(!services && missingPanelHint(WIDGETS,eligible,query)) || 'No matching panels.'}</p>}
     {categories.map(name=>{
-      const group=available.filter(w=>insertPanelCategory(w)===name)
+      const group=available.filter(w=>groupFor(w)===name)
       return group.length>0 && <section className="picker-section" key={name}>
         <h3 className="section-label">{name}</h3>
-        <div className="widget-gallery">{group.map(w=><button key={w.type} {...tagProps(w)} className="widget-pick glass" aria-pressed={selectedType===w.type} onClick={()=>onPick(w.type)}>
+        <div className="widget-gallery">{group.map(w=><button key={w.type} {...tagProps(w)} className="widget-pick glass" aria-pressed={selectedType===w.type} onClick={()=>name==='Not connected' ? openView('@connections') : onPick(w.type)}>
           <span className="widget-pick-icon"><Icon name={w.icon} size={17}/></span>
           <span className="strong">{w.name}</span><span className="muted small">{w.desc}{requiresWindowsPanel(w.type)?' · Windows':''}</span>
           {!!tagsFor(w.type).length && <CatalogTagLabels tags={tagsFor(w.type)} />}
@@ -123,7 +132,7 @@ function WidgetGallery({ onPick, selectedType }: { onPick: (type: WidgetType) =>
 export function initialConfig(type: WidgetType, d: import('../types').AppData, exclude?: string): Record<string, any> {
   const def = widgetDef(type)
   const config: Record<string, any> = { ...(def.config ?? {}) }
-  const live = Object.values(d.pages).filter((x) => !x.deletedAt && !x.rowOf && !x.template && x.id !== exclude)
+  const live = Object.values(d.pages).filter((x) => !x.deletedAt && !x.rowOf && !x.template && !x.view?.desktopPanelSources && !x.view?.folder && x.id !== exclude)
   if (isWorkflowType(type)) config.fields = workflowFields(type)
   if (type === 'tasks' || type === 'quickadd') config.pageId = (live.find(p => p.type === 'tasks') ?? live.find(p=>['board','project'].includes(p.type)))?.id
   if (type==='mood-board') {
@@ -141,7 +150,7 @@ export function initialConfig(type: WidgetType, d: import('../types').AppData, e
   if (type === 'dbchart') { const db = live.find((x) => x.type === 'database'); config.dbId = db?.id ?? null; config.by = (db?.db?.props.find((p) => p.type === 'status') ?? db?.db?.props.find((p) => p.type === 'select'))?.id ?? null }
   if (type === 'dashboard') config.pageId = live.find((x) => x.type === 'dashboard')?.id ?? null
   if (type === 'pageview' || type === 'checklist') {
-    const withTodos = live.filter((x) => x.type === 'doc' && x.blocks.some((b) => b.type === 'todo'))
+    const withTodos = live.filter((x) => x.type === 'doc' && flatBlocks(x.blocks).some((b) => b.type === 'todo'))
     config.pageId = (withTodos.find((x) => x.source) ?? withTodos[0] ?? live.find((x) => x.type === 'doc'))?.id ?? null
   }
   return config
@@ -189,7 +198,13 @@ function AddWidgetDialog({ pageId, onClose }: { pageId: string; onClose: () => v
     })
     onClose()
   }
-  const pick = (type: WidgetType): void => { setDraft(makeDraft(type)); setTab('content') }
+  const sourceChoice=useSourceChoice()
+  const pick = (type:WidgetType):void => sourceChoice.request(type,config=>{
+    const next = makeDraft(type)
+    Object.assign(next.config,config)
+    setDraft(next)
+    setTab('content')
+  },pageId)
   const patch = (fn:(widget:AnyWidget)=>void):void => setDraft(current => {
     if (!current) return null
     const next = structuredClone(current)
@@ -198,9 +213,10 @@ function AddWidgetDialog({ pageId, onClose }: { pageId: string; onClose: () => v
   })
   return (
     <Modal onClose={onClose} width={1060} className="panel-settings" title="Add a panel">
+      {sourceChoice.dialog}
       <div className="panel-add-link"><Button small kind="ghost" icon="link" onClick={()=>setLinking(true)}>Link an existing panel</Button></div>
       <div className="modal-body dashboard-panel-picker">
-        <WidgetGallery onPick={pick} selectedType={draft?.type}/>
+        <WidgetGallery pageId={pageId} onPick={pick} selectedType={draft?.type}/>
         <aside className="dashboard-panel-setup">
           {draft ? <>
             <strong>{widgetDef(draft.type).name}</strong>
