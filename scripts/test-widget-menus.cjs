@@ -101,9 +101,11 @@ if (!process.versions.electron) {
   }
   async function choose(win, label) {
     win = actionWindow() || win
-    const code = '[...document.querySelectorAll(".widget-action-popover button")].find(b => b.innerText.trim() === ' + JSON.stringify(label) + ').click()'
+    const action = '[...document.querySelectorAll(".widget-action-popover button")].find(b => b.innerText.trim() === ' + JSON.stringify(label) + ')'
+    const code = action + '.click()'
     try {
       if (win === actionWindow()) {
+        await waitFor('desktop action ' + label, () => evaluate(win, '!!' + action))
         // Closing a separate BrowserWindow destroys its JS context before executeJavaScript can resolve.
         await evaluate(win, 'setTimeout(()=>{'+code+'},0); true')
         await pause(100)
@@ -244,7 +246,7 @@ if (!process.versions.electron) {
   async function auditSections(main) {
     const before = await evaluate(main,'Object.keys(__desk.getData().pages)')
     const blankDocs = `Object.values(__desk.getData().pages).filter(page=>!${JSON.stringify(before)}.includes(page.id)&&page.type==='doc'&&page.blocks.every(block=>block.type==='p'&&!block.text)).length`
-    await evaluate(main,`document.querySelector('.sidebar-page-tools button').click()`)
+    await evaluate(main,`document.querySelector('.sidebar .section-btn[aria-label^="Add"]').click()`)
     await waitFor('sidebar creates a blank page directly',()=>evaluate(main,`${blankDocs}===1 && !!document.querySelector('[data-tab-active=true] .page-doc') && !document.querySelector('[role=dialog]')`))
     await evaluate(main,`window.dispatchEvent(new KeyboardEvent('keydown',{key:'n',ctrlKey:true,cancelable:true}))`)
     await waitFor('New page shortcut creates a blank page directly',()=>evaluate(main,`${blankDocs}===2 && !document.querySelector('[role=dialog]')`))
@@ -763,7 +765,7 @@ if (!process.versions.electron) {
     await waitFor('the slash menu offers document blocks only', () => evaluate(main, `(() => {
       const choices = [...document.querySelectorAll('.slash-menu .menu-label')].map(item => item.textContent)
       return choices.includes('Heading') && choices.includes('Table') && choices.includes('Tabs') &&
-        ['Database', 'Task planner', 'Workflow templates', 'Linked panel', 'Connection'].every(label => !choices.includes(label))
+        ['Database', 'Task planner', 'Workflow templates', 'Linked view', 'Connection'].every(label => !choices.includes(label))
     })()`))
     await evaluate(main, `(() => {
       document.querySelector('[data-block="slash-scope-test"] textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
@@ -942,7 +944,8 @@ if (!process.versions.electron) {
     console.log('App workspace creation and desktop layout copying passed.')
 
     await evaluate(main, '[...document.querySelectorAll(".space-tab:not(.add)")].find(b => b.innerText.includes("QA copied layout")).click()')
-    await evaluate(main, 'document.querySelector(\'button[aria-label="Desktop workspace options"]\').click()')
+    await evaluate(main, `document.querySelector('.space-tab.active').dispatchEvent(new MouseEvent('contextmenu',{button:2,bubbles:true,cancelable:true,clientX:350,clientY:160}))`)
+    await waitFor('workspace context menu',()=>evaluate(main,`[...document.querySelectorAll('.popover button')].some(b=>b.innerText.trim()==='Delete desktop workspace')`))
     await evaluate(main, '[...document.querySelectorAll(".popover button")].find(b => b.innerText.trim() === "Delete desktop workspace").click()')
     await evaluate(main, 'document.querySelector(\'[aria-label="Delete desktop workspace?"] .btn-danger\').click()')
     await waitFor('desktop layout removed and original kept', () => evaluate(main, '!__desk.getData().desktop.spaces.some(s => s.name === "QA copied layout") && !!__desk.getData().pages["native-linked-planner"]'))
@@ -1271,22 +1274,44 @@ if (!process.versions.electron) {
     await evaluate(main, `document.querySelector('.desktop-panel-details').closest('details').open=true`)
     await setSelect(main, inspector + ' .desktop-panel-details select', 'ruled')
     await waitFor('note writing surface is local to desktop', () => evaluate(linkedWindow, `getComputedStyle(document.querySelector('.w-note')).backgroundImage.includes('linear-gradient')`))
+    const styleEditor = '.scoped-panel-appearance'
+    const globalStyle = await evaluate(main, 'JSON.stringify(__desk.getData().desktop.style)')
+    await evaluate(main, 'document.querySelector(".desktop-customizer-main .open-panel-appearance").click()')
+    await waitFor('scoped appearance opens',()=>evaluate(main,'!!document.querySelector(".scoped-panel-appearance .desktop-finish")'))
+    assert.equal(await evaluate(main, 'document.querySelector(".page-desktop").hidden'),true)
     await evaluate(main, `document.querySelector('.desktop-finish').closest('details').open=true
       document.querySelector('.desktop-finish .dw-texture-dots').closest('button').click()`)
-    await setSelect(main, inspector + ' .desktop-finish select:has(option[value="spot"])','side')
-    await setSelect(main, inspector + ' .desktop-finish select:has(option[value="bottom"])','bottom')
+    await setSelect(main, styleEditor + ' .desktop-finish select:has(option[value="spot"])','side')
+    await setSelect(main, styleEditor + ' .desktop-finish select:has(option[value="bottom"])','bottom')
     await waitFor('desktop-only finish', () => evaluate(linkedWindow,`!!document.querySelector('.dw-texture-dots.dw-stripe-bottom.dw-light-side')`))
     assert.equal(await evaluate(main,`__desk.getData().pages[${JSON.stringify(pageId)}].widgets[0].config.pointerAway`),undefined)
     await evaluate(main, `document.querySelector('.desktop-finish').scrollIntoView({block:'center',behavior:'instant'})`)
     await capture(main,'desktop-finish-settings')
+    assert.equal(await evaluate(main,'JSON.stringify(__desk.getData().desktop.style)'),globalStyle)
+    const appearanceSnapshot = await evaluate(main, '__desk.getData().desktop.style')
+    await evaluate(main, "Array.from(document.querySelectorAll('.scoped-panel-appearance button')).find(button=>button.textContent==='Reset to shared appearance').click()")
+    await evaluate(main, "__desk.act(d=>{d.desktop.style.tint='#234567'})")
+    await waitFor('reset follows shared tint and keeps specific appearance',()=>evaluate(linkedWindow,
+      "document.querySelector('.dw').style.getPropertyValue('--w-tint')==='#234567' && getComputedStyle(document.querySelector('.w-note')).backgroundImage.includes('linear-gradient')"))
+    await evaluate(main, "__desk.act(d=>{d.desktop.style.tint='#345678'})")
+    await waitFor('reset continues following shared changes',()=>evaluate(linkedWindow,
+      "document.querySelector('.dw').style.getPropertyValue('--w-tint')==='#345678'"))
+    assert.equal(await evaluate(main, "__desk.getData().pages["+JSON.stringify(pageId)+"].widgets[0].style.tint"), '#aabbcc')
+    await evaluate(main, "__desk.act(d=>{d.desktop.style="+JSON.stringify(appearanceSnapshot)+"})")
+    await evaluate(main,`document.querySelector('[aria-label="Back to panel settings"]').click()`)
+    await waitFor('return to selected panel appearance tab',()=>evaluate(main,'!document.querySelector(".page-desktop").hidden && !!document.querySelector(".desktop-customizer-main .open-panel-appearance")'))
     console.log('Panel settings width, hex colors, linked content and local layout overrides passed.')
 
     const catalogChecks = await evaluate(main, `(async () => {
       const catalog = __desk.panelCatalog()
       const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
       const tab = (where, name) => [...document.querySelectorAll(where + ' .panel-settings-tabs [role=tab]')].find(item => item.textContent === name)
-      const requireElement = (query, name) => {
-        if (!document.querySelector(query)) throw Error('Missing ' + query + ' for ' + name)
+      const requireElement = async (query, name, present=true) => {
+        const deadline = performance.now() + 3000
+        while (!!document.querySelector(query) !== present) {
+          if (performance.now() > deadline) throw Error((present ? 'Missing ' : 'Still visible ') + query + ' for ' + name)
+          await frame()
+        }
       }
       const pageId = ${JSON.stringify(pageId)}
       const widgetId = ${JSON.stringify(widgetId)}
@@ -1299,18 +1324,17 @@ if (!process.versions.electron) {
         __desk.act(d => { const w = d.desktop.widgets.find(w => w.id === linkedId); w.type = item.type; w.config = structuredClone(item.config ?? {}) }, { history:false })
         tab('.desk-inspector-fields', 'Content').click()
         await frame()
-        requireElement('.desk-inspector-fields .panel-form', item.name + ' desktop content')
+        await requireElement('.desk-inspector-fields .panel-form', item.name + ' desktop content')
         tab('.desk-inspector-fields', 'Layout').click()
         await frame()
-        requireElement('.desk-inspector-fields .panel-content-layout', item.name + ' desktop layout')
-        requireElement('.desk-inspector-fields .desktop-pointer option[value="dim"]', item.name + ' pointer leave')
-        requireElement('.desk-inspector-fields .desktop-pointer option[value="settings"]', item.name + ' middle click')
+        await requireElement('.desk-inspector-fields .panel-content-layout', item.name + ' desktop layout')
+        await requireElement('.desk-inspector-fields .desktop-pointer option[value="dim"]', item.name + ' pointer leave')
+        await requireElement('.desk-inspector-fields .desktop-pointer option[value="settings"]', item.name + ' middle click')
         tab('.desk-inspector-fields', 'Appearance').click()
         await frame()
-        requireElement('.desk-inspector-fields .panel-appearance', item.name + ' desktop appearance')
-        requireElement('.desk-inspector-fields .texture-options .dw-texture-grid', item.name + ' texture')
-        requireElement('.desk-inspector-fields .desktop-finish option[value="spot"]', item.name + ' light')
-        requireElement('.desk-inspector-fields .desktop-finish option[value="bottom"]', item.name + ' stripe')
+        await requireElement('.desk-inspector-fields .open-panel-appearance', item.name + ' basic appearance link')
+        await requireElement('.desk-inspector-fields .desktop-panel-details', item.name + ' individual appearance controls')
+        await requireElement('.desk-inspector-fields .desktop-finish', item.name + ' shared options moved out', false)
       }
       __desk.openPage(pageId)
       await frame()
@@ -1319,15 +1343,16 @@ if (!process.versions.electron) {
         __desk.act(d => { const w = d.pages[pageId].widgets[0]; w.type = item.type; w.config = structuredClone(item.config ?? {}) }, { history:false })
         window.dispatchEvent(new CustomEvent('desk:panel-settings', {detail:widgetId}))
         await frame()
-        requireElement('.panel-settings .panel-form', item.name + ' app content')
+        await requireElement('.panel-settings .panel-form', item.name + ' app content')
         tab('.panel-settings', 'Layout').click()
         await frame()
-        requireElement('.panel-settings .panel-content-layout', item.name + ' app layout')
+        await requireElement('.panel-settings .panel-content-layout', item.name + ' app layout')
         tab('.panel-settings', 'Appearance').click()
         await frame()
-        requireElement('.panel-settings .panel-appearance', item.name + ' app appearance')
+        await requireElement('.panel-settings .panel-appearance', item.name + ' app appearance')
         document.dispatchEvent(new KeyboardEvent('keydown', { key:'Escape', bubbles:true, cancelable:true }))
         await frame()
+        await requireElement('.panel-settings', item.name + ' settings close', false)
       }
       __desk.act(d => {
         d.desktop.enabled = desktop.enabled

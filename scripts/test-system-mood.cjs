@@ -34,8 +34,14 @@ async function test() {
       "export * from './src/shared/panel-families'",
       "export { panelMinimum } from './src/shared/panelBounds'",
       "export { panelDock, joinedPanelEdges } from './src/shared/panel-joins'",
-      "export { desktopAvailability } from './src/renderer/src/lib/panelAvailability'",
+      "export { sourceChoices } from './src/renderer/src/components/PanelSourceChoice'",
+      "export { desktopAvailability, missingPanelHint } from './src/renderer/src/lib/panelAvailability'",
       "export { workspaceQuiet, allReminders } from './src/renderer/src/lib/reminders'",
+      "export { parseCards, rankedApps } from './src/shared/performance'",
+      "export { Meter, meterShapes } from './src/renderer/src/components/DataMeters'",
+      "export { SeriesPlot } from './src/renderer/src/components/SeriesPlot'",
+      "export { officeWindow, ForecastTrend } from './src/renderer/src/components/PanelInstruments'",
+      "export { panelRecipes, palettes, paletteStyle } from './src/renderer/src/lib/panelDisplay'",
       "export { FeedResults } from './src/renderer/src/components/PanelResults'",
       "export { WidgetConfigFields } from './src/renderer/src/components/WidgetConfig'",
       "export { migrate } from './src/main/migrations'",
@@ -49,6 +55,8 @@ async function test() {
       "export { blockAlignment, blockWidth } from './src/renderer/src/lib/blockLayout'",
       "export { blockDropAt, placeBeside, resizeColumns } from './src/renderer/src/lib/columnLayout'",
       "export { showPageHeaderPart, setPageHeaderPart } from './src/renderer/src/lib/pageHeader'",
+      "export { documentPanelCatalog } from './src/renderer/src/pages/DocPage'",
+      "export { WIDGETS } from './src/renderer/src/components/Widgets'",
       "export { pageCatalog } from './src/renderer/src/lib/pageCatalog'",
       "export { CatalogBrowser } from './src/renderer/src/components/CatalogBrowser'",
       "export { MoneyPage } from './src/renderer/src/pages/MoneyPage'",
@@ -60,6 +68,31 @@ async function test() {
   const entry=new Module('system-mood-qa',module)
   entry.require=require
   entry._compile(bundle.outputFiles[0].text,'system-mood-qa.cjs')
+  const checkNames = names => {
+    const seen = new Set()
+    for (const name of names) {
+      assert.doesNotMatch(name, /\bpanels?\b/i)
+      const key = name.toLowerCase().replace(/[^a-z0-9]/g, '')
+      assert.ok(key && !seen.has(key), 'Duplicate picker name: ' + name)
+      seen.add(key)
+    }
+  }
+  checkNames(entry.exports.WIDGETS.map(widget => widget.name))
+  const testPages = Object.fromEntries(['North','South','Deleted','Template'].map(id=>[id,{
+    id,title:id,type:'tasks',blocks:[],deletedAt:id==='Deleted'?1:undefined,template:id==='Template'
+  }]))
+  for (const type of ['tasks','quickadd']) {
+    assert.deepEqual(entry.exports.sourceChoices(type,{pages:testPages}).map(item=>item.config.pageId),['North','South'])
+  }
+  assert.match(entry.exports.missingPanelHint(entry.exports.WIDGETS,()=>false,'Quick add'), /planner/)
+  assert.equal(entry.exports.missingPanelHint(entry.exports.WIDGETS,()=>true,'Quick add'),'')
+  const picker = entry.exports.documentPanelCatalog()
+  checkNames(picker.map(item => item.label))
+  for (const item of picker) if (item.choices) checkNames(item.choices.map(choice => choice.label))
+  const mood = picker.find(item => item.label === 'Mood board')
+  assert.ok(mood.choices.some(item => item.creative === 'Mood board'))
+  assert.ok(mood.choices.some(item => item.panel === 'mood-board'))
+  console.log('Unique names verified for ' + entry.exports.WIDGETS.length + ' widgets and ' + picker.length + ' document choices.')
   const {boardCard,boardUrl,boardSettings,boardStrings,wrapBoardAngle,normalize,creativeBlock,linkedPanel,namedPagePanels,MoodBoard,CreativeStudio,BlockEditor,useApp,VolumePanel,NetworkControls,systemPanelTypes}=entry.exports
   const { photoOrder, screenTimeSummary, databaseDisplay, newDatabase } = entry.exports
   const { brightnessMethod, brightnessMonitorIds, normalizeBrightnessConfig } = entry.exports
@@ -146,6 +179,78 @@ async function test() {
   assert.match(render(NetworkControls,{cfg:{shortcuts:['captions','filters']},preview:true}),/Captions.*Colour filters/)
 
   const { EmbeddedWidget, embeddablePanels, getData, redo, splitAtHeading, undo, WidgetBody, widgetTitle }=entry.exports
+  const {officeWindow, ForecastTrend, panelRecipes, palettes, paletteStyle}=entry.exports
+  const {parseCards, rankedApps, Meter, meterShapes, SeriesPlot}=entry.exports
+  const gpuRows = [
+    {pid:1,name:'Editor',cpu:1,ram:340,gpu:20,engines:{render:20},vram:130},
+    {pid:2,name:'Editor',cpu:5,ram:290,gpu:40,engines:{render:10,video:40},vram:40},
+    {pid:3,name:'Browser',cpu:8,ram:440,gpu:null,vram:null}
+  ]
+  const by = (metric, group=true, search='', skip='') => rankedApps(gpuRows,metric,group,search,skip)
+  assert.equal(by('ram')[0].ram,630)
+  assert.equal(by('cpu')[0].name,'Browser')
+  assert.equal(by('gpu')[0].gpu,40)
+  assert.equal(by('gpu').length,1)
+  assert.equal(by('vram')[0].vram,170)
+  assert.equal(by('ram',false).length,3)
+  assert.equal(by('ram',true,'edit')[0].cpu,6)
+  assert.equal(by('ram',true,'','EDITOR').length,1)
+  assert.deepEqual(gpuRows[0].engines,{render:20})
+  const card=parseCards('Example, 0, 2500, 12288, 53, 85.36, [N/A]')[0]
+  assert.equal(card.load,0)
+  assert.equal(card.fan,null)
+  assert.equal(card.temperature,53)
+  for (const {value:shape} of meterShapes) {
+    for (const fraction of [0,0.5,1,2,-1,NaN]) {
+      const svg=render(Meter,{shape,fraction,text:'50%'})
+      assert.match(svg,/50%/)
+      assert.doesNotMatch(svg,/NaN|Infinity/)
+    }
+    const normalized={look:shape}
+    normalizeBrightnessConfig(normalized)
+    assert.equal(normalized.look,shape)
+  }
+  for (const kind of ['stems','steps']) {
+    assert.doesNotMatch(render(SeriesPlot,{kind,values:[0,0,-1,2]}),/NaN|Infinity/)
+  }
+  console.log('App rankings, sensor availability, level controls and chart shapes passed.')
+  const withLayouts = entry.exports.WIDGETS.filter(widget=>panelRecipes(widget.type))
+  for (const widget of withLayouts) {
+    const recipes = Object.entries(panelRecipes(widget.type))
+    assert.ok(recipes.length>=2,widget.type)
+    for (const [name,settings] of recipes) {
+      for (const key of Object.keys(settings)) {
+        if (widget.type==='calendar' && key==='title' && typeof settings.title==='boolean') continue // Month name toggle
+        assert.doesNotMatch(key,/Id$|^(text|title|items|deskLink|zones|log|method|running|start|laps|shortcuts|categories|target|actions|links)$/,widget.type+' '+name+' must preserve '+key)
+      }
+    }
+  }
+  console.log('Quick layouts checked on '+withLayouts.length+' panel types.')
+  for (const [hour,expected] of [[21,false],[22,true],[0,true],[5,true],[6,false]]) {
+    assert.equal(officeWindow(hour,22,6),expected)
+  }
+  assert.equal(officeWindow(17),false)
+  assert.equal(officeWindow(9),true)
+  const items=[{t:'Now',temp:10,rain:10},{t:'12:00',temp:10,rain:60}]
+  const trend=render(ForecastTrend,{items,rain:true,threshold:50})
+  assert.match(trend,/Rain ≥ 50% · 12:00/)
+  assert.doesNotMatch(trend,/NaN|Infinity/)
+  assert.doesNotMatch(render(ForecastTrend,{items,rain:false,threshold:50}),/% rain|Rain ≥/)
+  assert.equal(new Set(palettes.map(p=>paletteStyle(p).tint)).size,6)
+  const presetView=(type,name)=>render(WidgetBody,{w:{id:type,type,config:panelRecipes(type)[name]},preview:true,setConfig:()=>{}})
+  assert.match(presetView('system','Diagnostics'),/hardware-monitor/)
+  assert.match(presetView('clock','Orbit'),/orbit-clock/)
+  assert.match(presetView('clock','Timeline'),/timeline-clock-track/)
+  assert.match(presetView('timeleft','Today'),/data-shape="disk"/)
+  assert.match(presetView('timer','Draining disk'),/meter-timer/)
+  assert.match(presetView('app-usage','Memory'),/Rank apps by/)
+  assert.match(presetView('gpu','Dashboard'),/Reading GPU/)
+  for (const type of ['app-usage','gpu']) {
+    assert.ok(entry.exports.WIDGETS.some(w=>w.type===type))
+    assert.match(render(WidgetBody,{w:{id:type,type,config:{}},setConfig:()=>{}}),/Open this panel in Deskbase for Windows/)
+  }
+  assert.match(presetView('clock','Day arc'),/instrument-clock/)
+  assert.match(presetView('note','Writing'),/note-count/)
   const fixture=useApp.getInitialState().data
   const section={id:'section',type:'h2',text:'Move the board'}
   const source=fixture.pages.page
@@ -171,6 +276,10 @@ async function test() {
   fixture.focus=[{id:'focus',kind:'focus',start:Date.now(),minutes:27,label:'Focus'}]
   const focusChart={id:'chart',type:'chart',config:{source:'focus',sourcePageId:source.id}}
   assert.match(render(WidgetBody,{w:focusChart,setConfig:()=>{}}),/w-chart-total glass-text">27</)
+  for (const kind of ['steps','stems']) {
+    const chart={...focusChart,config:{...focusChart.config,kind}}
+    assert.match(render(WidgetBody,{w:chart,setConfig:()=>{}}),/series-plot/)
+  }
   assert.equal(widgetTitle(focusChart,fixture),'Focus minutes')
   const focusStat={id:'stat',type:'stat',config:{stat:'focusToday',sourcePageId:source.id}}
   assert.match(render(WidgetBody,{w:focusStat,setConfig:()=>{}}),/w-stat-num glass-text">27m</)
@@ -276,28 +385,53 @@ function testWorkspaces({ desktopAvailability, workspaceQuiet, allReminders, mig
       { ...panel, id: 'pinned', config: { pinnedEverywhere: true } }
     ] } }
   const { data: migrated } = migrate(prior)
-  assert.equal(migrated.schema, 69)
+  assert.equal(migrated.schema, 70)
   assert.equal(migrated.desktop.workspaces[0].lastDesktop, 'second')
   const original = normalize(migrated)
   assert.equal(original.settings.look.squareUI, false)
-  const savedFinish = { desktopDetails:{clockDigits:'mono',dialFace:'outlined'}, texture:'dots', textureSize:12, textureStrength:7, accentEdge:'right', accentWidth:5, lighting:'spot', lightStrength:28 }
+  const savedFinish = { desktopDetails:{clockDigits:'mono',dialFace:'outlined',headerMark:'rule',panelContrast:'high',controlFinish:'tint'}, texture:'dots', textureSize:12, textureStrength:7, accentEdge:'right', accentWidth:5, lighting:'spot', lightStrength:28 }
   const pointer = { pointerAway:'dim', awayDelay:3, awayOpacity:40, middleAction:'page', middlePage:'page' }
   const customized = normalize({...original,desktop:{...original.desktop,widgets:[
     {...panel,id:'custom',style:savedFinish,config:pointer},
     {...panel,id:'invalid',style:{desktopDetails:{clockDigits:'invalid',unlisted:'yes'},texture:'invalid',accentWidth:900},config:{awayOpacity:-10,middleAction:'invalid'}}
   ]}}).desktop.widgets
   assert.deepEqual(customized[0].style,savedFinish)
+  for (const [lighting,texture] of [['metallic','dots'],['smooth','grid'],['ceramic','weave'],['satin','pinstripe'],['smoked','weave']]) {
+    const style={ ...savedFinish, lighting, texture, lightStrength:32 }
+    const reloaded=normalize({...original,desktop:{...original.desktop,style,widgets:[{...panel,id:'finish',style}]}})
+    assert.equal(reloaded.desktop.style.lighting,lighting)
+    assert.equal(reloaded.desktop.widgets[0].style.lightStrength,32)
+    assert.equal(reloaded.desktop.widgets[0].style.lighting,lighting)
+    assert.equal(reloaded.desktop.widgets[0].style.texture,texture)
+  }
   for(const [key,value] of Object.entries(pointer)) assert.equal(customized[0].config[key],value)
   assert.equal(customized[1].style.desktopDetails,undefined)
   assert.equal(customized[1].style.texture,undefined)
   assert.equal(customized[1].style.accentWidth,6)
   assert.equal(customized[1].config.awayOpacity,15)
   assert.equal(customized[1].config.middleAction,undefined)
+  const launcher=normalize({...original,desktop:{...original.desktop,widgets:[{
+    ...panel,id:'dock',type:'app-launcher',config:{launcherView:'dock',launcherDockCount:8,favoriteIds:['manual:notes'],
+      shortcuts:[{id:'manual:notes',kind:'web',name:'Notes',target:'https://example.com',category:'Work'}]}
+  }]}}).desktop.widgets[0].config
+  assert.equal(launcher.launcherView,'dock')
+  assert.deepEqual(launcher.favoriteIds,['manual:notes'])
+  assert.equal(launcher.shortcuts[0].name,'Notes')
   const eligible=desktopAvailability(original)
   assert.equal(eligible('quickadd'),false)
   assert.equal(eligible('agenda'),false)
   assert.equal(eligible('clock'),true)
   assert.equal(eligible('custom-tracker'),false)
+  for (const type of ['list','tasks','database','mood-board','tracker','checklist','sections','table','week','goals','habits','value','workout','reading','study','dashboard','wishlist','progress','dbchart']) {
+    assert.equal(eligible(type),false,type+' needs a source')
+  }
+  for (const type of ['desktop-mode','workspaces','weather','timer','text','clock']) assert.equal(eligible(type),true)
+  const withDoc = blocks => desktopAvailability({...original,pages:{doc:{id:'doc',type:'doc',blocks}}})
+  const nested = withDoc([{type:'section',cols:[[{type:'h2',text:'Today'},{type:'todo',text:'Read @2026-12-13'},{type:'table',rows:[['Item']]},{type:'mood-board'}]]}])
+  for (const type of ['agenda','checklist','sections','table','mood-board']) assert.equal(nested(type),true,type)
+  assert.equal(withDoc([{type:'panel',panelType:'agenda'}])('agenda'),false)
+  assert.equal(desktopAvailability({...original,pages:{old:{id:'old',type:'tasks',blocks:[],deletedAt:1}}})('quickadd'),false)
+  assert.equal(desktopAvailability({...original,connections:[{kind:'calendar',off:true}]})('agenda'),false)
   const withPlanner=desktopAvailability({...original,pages:{...original.pages,list:{id:'list',type:'tasks',blocks:[]}}})
   assert.equal(withPlanner('quickadd'),true)
   assert.equal(withPlanner('agenda'),true)
@@ -493,13 +627,16 @@ function testPageTools({ FeedResults, migrate, normalize, newPage, expenseCatego
   const updates = Object.freeze([
     {title:'Zebra',repo:'Team',date:40}, {title:'Alpha',repo:'Team',date:20}, {title:'Apple',repo:'Personal',date:60}
   ])
-  const feed = cfg => renderToStaticMarkup(React.createElement(FeedResults, {
-    cfg, items:updates, fallback:2, extract:item=>item, render:item=>React.createElement('span',{key:item.title},item.title)
+  const feed = (cfg,items=updates) => renderToStaticMarkup(React.createElement(FeedResults, {
+    cfg, items, fallback:2, extract:item=>item, render:item=>React.createElement('span',{key:item.title},item.title)
   }))
   assert.match(feed({mediaSort:'title',textFilter:'team',feedSearch:true}), /Search items.*Alpha.*Zebra/)
   assert.doesNotMatch(feed({mediaSort:'newest',count:1}), /Alpha|Zebra/)
   assert.match(feed({mediaSort:'newest',count:1}), /Apple.*Show 2 more/)
   assert.match(feed({textFilter:'absent'}), /No items match/)
+  assert.doesNotMatch(feed({excludeWords:'PERSONAL, zeb'}), /Apple|Zebra/)
+  assert.match(feed({feedAge:24}),/No items match/)
+  assert.equal((feed({uniqueTitles:true},[{title:'One'},{title:'one '}]).match(/<span>/g)??[]).length,1)
   assert.equal(updates[0].title,'Zebra')
   const catalog = renderToStaticMarkup(React.createElement(CatalogBrowser, {
     groups: ['Connections'], items: [{ id: 'feed', group: 'Connections', icon: 'rss', label: source.name, tags: source.tags, choose() {} }],

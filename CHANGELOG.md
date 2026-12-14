@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Open Basic appearance to edit one desktop panel with the same controls as shared Desktop Appearance. Reset returns the panel to the shared style and keeps its source and panel-specific settings.
+- Pick Metallic, Smooth, Ceramic, Satin and Smoked Glass finishes, six color palettes, and new surface textures. Set square corners for an individual desktop panel.
+- Rank apps by RAM, CPU, GPU or video memory. Monitor graphics load, video memory, engine activity and history, with additional sensors where the graphics driver supports them.
+- Try Disk, Gauge, Tiles, Equalizer, Capsule, Column and Segment Ring displays for timers, levels and other readings. Use Orbit or Timeline for clocks, and inspect values in step and lollipop charts.
+- Use focused layouts for reading, flashcards, workouts, lists, wishlists, goals, trackers, checklists, deadlines, activity, mood boards, media and page shortcuts. Pin favourites to an app or game launcher dock.
+- Use clearer panel catalogs with fewer duplicate names, separate Connections from other choices, find Values as a page and open workspace actions by right-clicking. The collapsed sidebar stays open while you use its controls.
+
 ## 1.16.0 — 2026-12-12
 
 - Customize the details of 43 desktop panel types, from clock digits and calendar highlights to launcher icons and photo frames.
