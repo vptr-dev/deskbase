@@ -39,6 +39,8 @@ async function test() {
       "export { workspaceQuiet, allReminders } from './src/renderer/src/lib/reminders'",
       "export { parseCards, rankedApps } from './src/shared/performance'",
       "export { Meter, meterShapes } from './src/renderer/src/components/DataMeters'",
+      "export { HardwarePanel } from './src/renderer/src/components/HardwarePanels'",
+      "export { metricNames, metricOptions } from './src/renderer/src/lib/systemMetrics'",
       "export { SeriesPlot } from './src/renderer/src/components/SeriesPlot'",
       "export { officeWindow, ForecastTrend } from './src/renderer/src/components/PanelInstruments'",
       "export { panelRecipes, palettes, paletteStyle } from './src/renderer/src/lib/panelDisplay'",
@@ -185,6 +187,19 @@ async function test() {
   const { EmbeddedWidget, embeddablePanels, getData, redo, splitAtHeading, undo, WidgetBody, widgetTitle }=entry.exports
   const {officeWindow, ForecastTrend, panelRecipes, palettes, paletteStyle}=entry.exports
   const {parseCards, rankedApps, Meter, meterShapes, SeriesPlot}=entry.exports
+  const {HardwarePanel,metricOptions,metricNames}=entry.exports
+  const legacyMetrics=metricOptions({extraMetrics:['ram','network'],metricColors:{cpu:'#123456'}},'cpu')
+  assert.deepEqual(legacyMetrics.map(row=>row.id),['cpu','ram','network'])
+  assert.equal(legacyMetrics[0].color,'#123456')
+  const everyReading=Object.keys(metricNames).map(id=>({id}))
+  assert.equal(metricOptions({systemReadings:[{id:'unknown'},...everyReading,...everyReading]},'system').length,everyReading.length)
+  const combined=render(HardwarePanel,{primary:'system',preview:true,cfg:{metricView:'graph',metricApps:true,
+    systemReadings:[{id:'cpu',label:'Workload',color:'#123456'},{id:'battery',view:'gauge',detail:true},...everyReading]}})
+  assert.equal((combined.match(/class="hardware-reading"/g)||[]).length,everyReading.length)
+  for(const pattern of [/Workload/,/stroke="#123456"/,/data-shape="gauge"/,/On battery/,/Top apps/,/Dedicated GPU memory/,/Download/,/Upload/])assert.match(combined,pattern)
+  assert.doesNotMatch(combined,/role="slider"/)
+  const splitMetrics=render(HardwarePanel,{primary:'system',cfg:{metricGraphLayout:'separate',systemReadings:[{id:'cpu'},{id:'wifi'}]},preview:true})
+  assert.equal((splitMetrics.match(/class="hardware-graph"/g)||[]).length,2)
   const gpuRows = [
     {pid:1,name:'Editor',cpu:1,ram:340,gpu:20,engines:{render:20},vram:130},
     {pid:2,name:'Editor',cpu:5,ram:290,gpu:40,engines:{render:10,video:40},vram:40},
@@ -389,7 +404,7 @@ function testWorkspaces({ desktopAvailability, workspaceQuiet, allReminders, mig
       { ...panel, id: 'pinned', config: { pinnedEverywhere: true } }
     ] } }
   const { data: migrated } = migrate(prior)
-  assert.equal(migrated.schema, 73)
+  assert.equal(migrated.schema, 75)
   assert.equal(migrated.desktop.workspaces[0].lastDesktop, 'second')
   const original = normalize(migrated)
   assert.equal(original.settings.look.squareUI, false)

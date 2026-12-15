@@ -1003,7 +1003,7 @@ if (!process.versions.electron) {
     })()`))
     const gridPicker = '.desktop-grid-toolbar select'
     await waitFor('Windows grid settings', () => evaluate(main, `!!document.querySelector('${gridPicker}')`))
-    await evaluate(main, 'document.querySelector(".desktop-grid-toolbar:not([open]) > summary")?.click()')
+    await evaluate(main, `[...document.querySelectorAll('.desk-toolbar button[aria-expanded="false"]')].find(button=>button.textContent==='Desktop grid')?.click()`)
     await setSelect(main, gridPicker, 'edit')
     const overlays = await waitFor('Windows grid on every monitor', () => {
       const windows = desktopGrids()
@@ -1060,7 +1060,7 @@ if (!process.versions.electron) {
     await evaluate(main, `__desk.act(d => {
       for (const w of d.desktop.widgets) if (w.id === ${JSON.stringify(anchor)} || w.id === ${JSON.stringify(moving)}) w.x = -30000
     })`)
-    await evaluate(main, `[...document.querySelectorAll('.page-desktop .page-header button')].find(b => b.textContent === 'Reset position').click()`)
+    await evaluate(main, `document.querySelector('.desk-list button[aria-label="Reset position of Stack anchor"]').click()`)
     await waitFor('reset brings the stack onscreen as a unit', () => evaluate(main, `(async () => {
       const panel = __desk.getData().desktop.widgets.find(w => w.id === ${JSON.stringify(anchor)})
       const area = (await __desk.api.displays()).find(d => d.primary).workArea
@@ -1098,8 +1098,7 @@ if (!process.versions.electron) {
     await waitFor('unmasked monitor restores the panel window', () => BrowserWindow.getAllWindows().some(win => win.getTitle() === 'Stack anchor' && win.isVisible()))
     await evaluate(main, `(() => {
       __desk.act(d => { d.desktop.style.material = 'blur' })
-      const toggle = [...document.querySelectorAll('.desk-toolbar label')].find(label => label.textContent.includes('Refresh animated wallpaper'))
-      toggle.querySelector('input').click()
+      document.querySelector('#desktop-wallpaper-refresh[role="switch"]').click()
     })()`)
     assert.equal(await evaluate(main, '__desk.getData().desktop.animatedWallpaper'), true)
     const wallpaper = await evaluate(main, '__desk.api.desk.backdrop()')
@@ -1345,6 +1344,7 @@ if (!process.versions.electron) {
       const app = catalog.filter(item => !item.desktopOnly)
       for (const item of app) {
         __desk.act(d => { const w = d.pages[pageId].widgets[0]; w.type = item.type; w.config = structuredClone(item.config ?? {}) }, { history:false })
+        await frame()
         window.dispatchEvent(new CustomEvent('desk:panel-settings', {detail:widgetId}))
         await frame()
         await requireElement('.panel-settings .panel-form', item.name + ' app content')
@@ -1353,6 +1353,7 @@ if (!process.versions.electron) {
         await requireElement('.panel-settings .panel-content-layout', item.name + ' app layout')
         tab('.panel-settings', 'Appearance').click()
         await frame()
+        await requireElement('.panel-settings .panel-settings-tabs [aria-selected="true"]:last-child', item.name + ' selected appearance tab')
         await requireElement('.panel-settings .panel-appearance', item.name + ' app appearance')
         document.dispatchEvent(new KeyboardEvent('keydown', { key:'Escape', bubbles:true, cancelable:true }))
         await frame()

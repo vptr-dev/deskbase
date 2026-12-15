@@ -19,7 +19,7 @@ async function test() {
   const entry = new Module('brightness-qa', module)
   entry.require = require
   entry._compile(built.outputFiles[0].text, 'brightness-qa.cjs')
-  const { brightnessRequest, softwareBrightnessColor, brightnessLooks, normalizeBrightnessConfig, isStandaloneDesktopPanel, BrightnessPanel } = entry.exports
+  const { brightnessRequest, softwareBrightnessColor, brightnessLooks,  normalizeBrightnessConfig, isStandaloneDesktopPanel, BrightnessPanel } = entry.exports
   assert.deepEqual(brightnessRequest(['display:one', 'display:two', 'display:one'], 67.5), {ids:['display:one','display:two'],percent:68})
   assert.equal(brightnessRequest(['display:one'], -25).percent, 0)
   assert.equal(brightnessRequest(['display:one'], 160).percent, 100)
@@ -41,7 +41,12 @@ async function test() {
     assert.ok(html.includes('data-look="' + look + '"'), look)
     assert.ok(html.includes('data-shape="pill"') && html.includes('Display 1') && html.includes('Display 2'))
     const controls = html.match(/<(?:button|input)\b[^>]*>/g) ?? []
-    assert.ok(controls.length > 0 && controls.every(control => control.includes('disabled=""')))
+    if (['dial','disk','gauge','matrix','ridge','capsule','column','segment-ring'].includes(look)) {
+      assert.match(html,/role="slider"[^>]*aria-disabled="true"/)
+      assert.equal(controls.length,0,'A direct meter has no separate buttons or range input')
+    } else {
+      assert.ok(controls.length>0&&controls.every(control=>control.includes('disabled=""')))
+    }
   }
   const boost=renderToStaticMarkup(React.createElement(BrightnessPanel,{cfg:{method:'software',softwareBoost:true},preview:true}))
   assert.match(boost,/max="125"/)
