@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.19.0 — 2026-12-15
+
 - Combine CPU, memory, storage, network, GPU, battery, Wi-Fi, and app usage in one System panel. Choose the readings, order, display, colors, details and thresholds, and share the layout with a linked desktop panel.
 - Drag dials, disks, gauges, tiles, equalizers, capsules, columns and segment rings to adjust brightness, volume and Values with a goal.
 - Search pages, tasks, installed apps and games, File Explorer, and web sources. Open files, folders and apps from Computer shortcuts, or run a PowerShell command after confirmation.
