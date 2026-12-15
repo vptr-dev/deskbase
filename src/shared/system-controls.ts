@@ -9,6 +9,6 @@ export const systemSettings = {
 export type SystemSetting = keyof typeof systemSettings
 export type AudioDirection = 'output' | 'input'
 export interface AudioLevel { percent: number; muted: boolean }
-export interface WifiState { available: boolean; status: string; name?: string }
+export interface WifiState { available: boolean; status: string; name?: string; adapter?:string; ip?:string; link?:number; received?:number; sent?:number }
 export const systemPanelTypes = ['brightness','volume','wifi','accessibility'] as const
 export const isSystemPanel = (type: string): boolean => systemPanelTypes.some(panel => panel===type)

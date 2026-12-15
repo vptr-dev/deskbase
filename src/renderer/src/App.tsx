@@ -279,6 +279,42 @@ function Confetti(): JSX.Element {
 function useAppearance(): void {
   const s = useData((d) => d.settings)
   habitWeek.start = s.weekStart
+  const ready = useApp(state=>state.ready)
+  const lastStartupMode = useRef<string>()
+  useEffect(()=>{
+    const mode=s.updateSchedule??(s.autoUpdate!==false?'daily':'manual')
+    if(!ready || lastStartupMode.current===mode)return
+    lastStartupMode.current=mode
+    if(mode!=='manual')void api.updater.check(mode).catch(()=>{})
+  },[ready,s.updateSchedule,s.autoUpdate])
+  useEffect(()=>{
+    const doc=document
+    doc.documentElement.dataset.helpText=s.showHelp===false?'off':'on'
+    if(s.showHelp!==false)return
+    const suppressed=new Map<HTMLElement,{title:string;labelled:boolean}>()
+    const restore=():void=>{
+      for(const [element,saved] of suppressed){
+        if(!element.hasAttribute('title'))element.setAttribute('title',saved.title)
+        if(saved.labelled&&element.getAttribute('aria-label')===saved.title)element.removeAttribute('aria-label')
+      }
+      suppressed.clear()
+    }
+    const hide=(event:PointerEvent):void=>{
+      restore()
+      for(let element=event.target as HTMLElement|null;element;element=element.parentElement){
+        const title=element.getAttribute?.('title')
+        if(title && !element.matches('[data-essential-tooltip]')){
+          const labelled=element.matches('button,[role=button],input,select')&&!element.hasAttribute('aria-label')&&!element.hasAttribute('aria-labelledby')&&!element.textContent?.trim()
+          if(labelled)element.setAttribute('aria-label',title)
+          suppressed.set(element,{title,labelled})
+          element.removeAttribute('title')
+        }
+      }
+    }
+    doc.addEventListener('pointerover',hide,true)
+    return ()=>{doc.removeEventListener('pointerover',hide,true);restore()}
+  },[s.showHelp])
+
   const [systemDark, setSystemDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)')

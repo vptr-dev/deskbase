@@ -1,5 +1,8 @@
+import { ComputerShortcutFields } from './ComputerShortcuts'
+import { HardwareFields } from './HardwarePanels'
+import { isMetricPanel, usesCombinedMetrics } from '../lib/systemMetrics'
 import { meterShapes, isMeter } from './DataMeters'
-import { metrics } from './PerformancePanels'
+import { metrics, rankMetrics } from './PerformancePanels'
 import { palettes, paletteStyle, panelRecipes } from '../lib/panelDisplay'
 import { create } from 'zustand'
 import { desktopPointerKeys } from '../../../shared/page-panel-sources'
@@ -41,7 +44,7 @@ import { chartGroupable } from './DbChart'
 import { pickImageData } from '../lib/image'
 import { FONT_CHOICES } from '../lib/look'
 import { PlaceSearch } from './PanelKit'
-import { ENGINES, LauncherWidget, type LaunchItem, allZones, launcherItems, localZone, zoneCity } from './PanelKit2'
+import { ENGINES, searchSources, LauncherWidget, type LaunchItem, allZones, launcherItems, localZone, zoneCity } from './PanelKit2'
 import { fullStyle, widgetClass, widgetVars } from '../lib/widgetStyle'
 
 const PanelSettingsSection = createContext<'all'|'content'|'layout'>('all')
@@ -58,7 +61,7 @@ export function Field({ label, children, sub, layout, dependent }: { dependent?:
   const id = control?.props.id ?? heading + '-input'
   return (
     <div className="panel-field" data-dependent={dependent || undefined}>
-      <label id={heading} className="field-label" htmlFor={control ? id : undefined}>{label}{sub && <span className="muted small">{sub}</span>}</label>
+      <label id={heading} className="field-label" htmlFor={control ? id : undefined}>{label}{sub && <span className="muted small" data-help>{sub}</span>}</label>
       <div className="row gap-sm wrap field-body" role={control ? undefined : 'group'} aria-labelledby={control ? undefined : heading}>
         {control ? cloneElement(control, { id }) : children}
       </div>
@@ -674,6 +677,20 @@ function PanelConfigFields({ w, set, patch, selfPageId, section, desktop, fixedS
         <Field label="Hours"><Segmented small value={c.h24 ?? 'auto'} onChange={(v) => set('h24', v)} options={[{ value: 'auto', label: 'App setting' }, { value: '12', label: '12-hour' }, { value: '24', label: '24-hour' }]} /></Field>
         <Field label="Time zone"><ZonePicker value={c.tz ?? ''} onChange={(v) => set('tz', v)} /></Field>
         {c.tz && <Field dependent label="City name"><input className="input input-sm grow" placeholder={zoneCity(c.tz)} value={c.label ?? ''} onChange={(e) => set('label', e.target.value)} /></Field>}
+        <Field label="Custom label"><input className="input" maxLength={60} value={c.clockTitle??''} onChange={event=>set('clockTitle',event.target.value)}/></Field>
+        <Field label="Second time zone"><ZonePicker value={c.clockExtraZone??''} onChange={value=>set('clockExtraZone',value)} /></Field>
+        <Field label="Alignment" layout><Segmented small value={c.clockAlign??'center'} onChange={value=>set('clockAlign',value)}
+          options={[{value:'start',label:'Left'},{value:'center',label:'Center'},{value:'end',label:'Right'}]}/></Field>
+        {!['analog','orbit','arc','sun'].includes(c.style)&&<>
+        <Field label="Time text" layout><select className="input" value={c.clockType??'system'} onChange={event=>set('clockType',event.target.value)}>
+          <option value="system">App typeface</option><option value="mono">Monospaced</option><option value="serif">Serif</option>
+        </select></Field>
+        <Field label="Time size" layout><PanelRange label="Time size" unit="%" min={70} max={130} value={c.clockScale??100} change={value=>set('clockScale',value)}/></Field>
+        </>}
+        {c.date!==false&&!['analog','orbit','arc','sun','ring'].includes(c.style)&&<Field label="Date position" layout><Segmented small value={c.clockCaption??'bottom'} onChange={value=>set('clockCaption',value)}
+          options={[{value:'top',label:'Above time'},{value:'bottom',label:'Below time'}]}/></Field>}
+        {(!c.style||c.style==='digital'||c.style==='big')&&<Field label="Finish" layout><Segmented small value={c.clockFinish??'ink'} onChange={value=>set('clockFinish',value)}
+          options={[{value:'ink',label:'Solid text'},{value:'glass',label:'Glass'}]}/></Field>}
         {c.style === 'sun' && placeField}
       </>}
       {w.type === 'worldclock' && <>
@@ -751,7 +768,20 @@ function PanelConfigFields({ w, set, patch, selfPageId, section, desktop, fixedS
       {(w.type==='app-usage' || w.type==='gpu') && <Field label="Refresh readings">
         <Segmented small value={c.refresh ?? 5} onChange={v=>set('refresh',v)} options={[2,5,10].map(value=>({value,label:value+' seconds'}))}/>
       </Field>}
-      {w.type==='app-usage' && <>
+      {w.type==='app-usage' && (!usesCombinedMetrics(w.type,c)||c.metricApps!==false) && <>
+        <Field label="Metrics shown"><div className="system-shortcut-settings">{rankMetrics(undefined).map(key=>{
+          const shown=rankMetrics(c.rankMetrics)
+          return <label key={key} className="row gap-xs"><input type="checkbox" checked={shown.includes(key)} disabled={shown.length===1&&shown.includes(key)}
+            onChange={event=>set('rankMetrics',event.target.checked?[...shown,key]:shown.filter(item=>item!==key))}/>{metrics[key]}</label>
+        })}</div></Field>
+        <Field label="Additional values"><Toggle checked={!!c.rankColumns} onChange={value=>set('rankColumns',value)}/></Field>
+        <Field label="Row density" layout><select className="input" value={c.rankDensity??'normal'} onChange={event=>set('rankDensity',event.target.value)}>
+          <option value="compact">Compact</option><option value="normal">Regular</option><option value="spaced">Spaced</option>
+        </select></Field>
+        <Field label="Hide apps from the panel"><Toggle checked={!!c.rankHideButtons} onChange={value=>set('rankHideButtons',value)}/></Field>
+        {Array.isArray(c.rankHidden)&&!!c.rankHidden.length&&<Field label="Hidden apps"><div className="row wrap gap-xs">
+          {c.rankHidden.map((name:string)=><Button small key={name} onClick={()=>set('rankHidden',c.rankHidden.filter((item:string)=>item!==name))}>Show {name}</Button>)}
+        </div></Field>}
         <Field label="Rank by" sub="RAM uses private working memory. GPU shows the busiest engine for each app.">
           <Choice value={c.rankBy ?? 'ram'} onChange={v=>set('rankBy',v)} options={Object.entries(metrics).map(([value,label])=>({value,label}))}/>
         </Field>
@@ -763,7 +793,7 @@ function PanelConfigFields({ w, set, patch, selfPageId, section, desktop, fixedS
         <Field layout label="Show"><Chip label="Metric switcher" on={c.rankSwitch!==false} onChange={v=>set('rankSwitch',v)}/><Chip label="Rank numbers" on={c.rankNumbers!==false} onChange={v=>set('rankNumbers',v)}/></Field>
         {c.rankLook!=='plain' && <Field layout dependent label="Scale CPU and GPU to top app"><Toggle checked={c.relativeBars!==false} onChange={v=>set('relativeBars',v)}/></Field>}
       </>}
-      {w.type==='gpu' && <>
+      {w.type==='gpu' && !c.metricView && <>
         <Field label="Readings" sub="Available sensors depend on the graphics driver.">
           <Segmented small value={c.gpuEngines?'engines':'card'} onChange={v=>set('gpuEngines',v==='engines')} options={[{value:'card',label:'Graphics card'},{value:'engines',label:'Top engines'}]}/>
         </Field>
@@ -778,10 +808,11 @@ function PanelConfigFields({ w, set, patch, selfPageId, section, desktop, fixedS
         <Field layout label="Look"><Choice value={c.look ?? 'bars'} onChange={v=>set('look',v)} options={[{value:'bars',label:'Bars'},{value:'history',label:'History'},...meterShapes]}/></Field>
         {c.look==='history' && <Field layout dependent label="Samples to keep"><Segmented small value={c.gpuSamples ?? 20} onChange={v=>set('gpuSamples',v)} options={[10,20,40,60].map(value=>({value,label:String(value)}))}/></Field>}
       </>}
-      {['timeleft','gpu','system'].includes(w.type) && isMeter(c.look) && <Field layout dependent label="Columns">
+      {['timeleft','gpu','system'].includes(w.type) && !c.metricView && isMeter(c.look) && <Field layout dependent label="Columns">
         <Segmented small value={c.meterColumns ?? 0} onChange={v=>set('meterColumns',v)} options={[0,1,2,3,4].map(value=>({value,label:value?String(value):'Auto'}))}/>
       </Field>}
-      {w.type === 'system' && <>
+      {isMetricPanel(w.type) && <HardwareFields primary={w.type} cfg={c} set={set}/>}
+      {w.type === 'system' && !usesCombinedMetrics(w.type,c) && <>
         <Field label="Show">
           <label className="row gap-xs small"><Toggle checked={c.cpu !== false} onChange={(v) => set('cpu', v)} />CPU</label>
           <label className="row gap-xs small"><Toggle checked={c.ram !== false} onChange={(v) => set('ram', v)} />Memory</label>
@@ -841,15 +872,15 @@ function PanelConfigFields({ w, set, patch, selfPageId, section, desktop, fixedS
         </Field>
       </>}
       {w.type === 'brightness' && <BrightnessFields cfg={c} set={set} />}
-      {['volume','wifi','accessibility'].includes(w.type) && <SystemFields type={w.type} cfg={c} set={set} />}
-      {w.type === 'battery' && <>
+      {(w.type==='volume'||w.type==='accessibility'||w.type==='wifi'&&!usesCombinedMetrics(w.type,c)) && <SystemFields type={w.type} cfg={c} set={set} />}
+      {w.type === 'battery' && !usesCombinedMetrics(w.type,c) && <>
         <Field label="Look"><Choice value={c.look ?? 'ring'} onChange={(v) => set('look', v)}
           options={[{ value: 'ring', label: 'Ring' }, { value: 'bar', label: 'Bar' }, { value:'number',label:'Percentage' },...meterShapes]} /></Field>
         <Field label="Charging status and time remaining" layout><Toggle checked={c.details !== false} onChange={(v) => set('details', v)} /></Field>
         <Field label="Warn at"><Segmented small value={c.batteryLow ?? 20} onChange={value => set('batteryLow', value)}
           options={[{value:0,label:'Off'},{value:10,label:'10%'},{value:20,label:'20%'},{value:30,label:'30%'}]} /></Field>
       </>}
-      {w.type === 'network' && <>
+      {w.type === 'network' && !c.metricView && <>
         <Field label="Graph"><Toggle checked={c.graph !== false} onChange={(v) => set('graph', v)} /></Field>
         <Field label="Speeds in"><Segmented small value={c.unit ?? 'bytes'} onChange={(v) => set('unit', v)} options={[{ value: 'bytes', label: 'MB/s' }, { value: 'bits', label: 'Mb/s' }]} /></Field>
         <Field label="Address and totals"><Toggle checked={!!c.details} onChange={(v) => set('details', v)} /></Field>
@@ -890,8 +921,34 @@ function PanelConfigFields({ w, set, patch, selfPageId, section, desktop, fixedS
           <Chip label="Favorite stars" on={c.recentStars !== false} onChange={value => set('recentStars', value)} />
         </Field>
       </>}
+      {(['brightness','volume','value','system','cpu','ram','disk','network','gpu','battery','timer','timeleft','progress','countdown'] as string[]).includes(w.type)&&<>
+        <Field label="Meter text" layout><div className="row wrap gap-sm">
+          {([['meterShowValue','Value'],['meterShowLabel','Label'],['meterShowDetail','Details']] as const).map(([key,label])=>
+            <Chip key={key} label={label} on={c[key]!==false} onChange={value=>set(key,value)}/>)}
+        </div></Field>
+        <Field label="Meter text size" layout><PanelRange label="Meter text size" min={70} max={125} unit="%" value={c.meterTextScale??100} change={value=>set('meterTextScale',value)}/></Field>
+        <Field label="Meter value position" sub="Moves the number inside dials and meters." layout><Segmented small value={c.meterTextPosition??'default'} onChange={value=>set('meterTextPosition',value)}
+          options={[{value:'higher',label:'Higher'},{value:'default',label:'Default'},{value:'lower',label:'Lower'}]}/></Field>
+        {(w.type==='brightness'||w.type==='volume')&&<Field label="Drag sensitivity" layout><select className="input" value={c.meterSensitivity??1}
+          onChange={event=>set('meterSensitivity',Number(event.target.value))}>
+          <option value={0.5}>Fine</option><option value={1}>Standard</option><option value={1.5}>Fast</option>
+        </select></Field>}
+      </>}
+      {w.type==='shortcuts'&&<ComputerShortcutFields config={c} set={set}/>}
       {w.type === 'search' && <>
-        <Field label="Search with"><Segmented small value={c.engine ?? 'google'} onChange={(v) => set('engine', v)} options={Object.entries(ENGINES).map(([k, e]) => ({ value: k, label: e.name }))} /></Field>
+        <Field label="Search with"><select className="input" aria-label="Default search source" value={c.engine??'google'} onChange={event=>set('engine',event.target.value)}>
+          {Object.entries(ENGINES).map(([id,entry])=><option key={id} value={id}>{entry.name}</option>)}
+        </select></Field>
+        <Field label="Source switcher"><Toggle checked={c.searchPicker!==false} onChange={value=>set('searchPicker',value)}/></Field>
+        {c.searchPicker!==false&&<Field label="Available sources"><div className="system-shortcut-settings">
+          {Object.entries(ENGINES).map(([id,entry])=>{const sources=searchSources(c.searchSources);return <label key={id}>
+            <input type="checkbox" checked={sources.includes(id)} onChange={event=>set('searchSources',event.target.checked?[...sources,id]:sources.filter(source=>source!==id))}/>{entry.name}
+          </label>})}</div></Field>}
+        <Field label="File Explorer folder" sub="Leave this empty to use Windows Search’s default locations.">
+          <Button small icon="folder" onClick={()=>void api.launcherFiles.pick('folder').then(folder=>{if(folder)set('searchFolder',folder)})}>{c.searchFolder?'Change folder':'Choose folder'}</Button>
+          {c.searchFolder&&<><span className="small ellipsis">{c.searchFolder}</span><Button small kind="ghost" onClick={()=>set('searchFolder',undefined)}>Clear</Button></>}
+        </Field>
+        <Field label="Results shown"><PanelRange label="Results shown" min={3} max={15} unit="" value={c.searchCount??6} change={value=>set('searchCount',value)}/></Field>
         <Field label="Placeholder"><input className="input input-sm" aria-label="Search placeholder" value={c.searchPlaceholder ?? ''} onChange={e => set('searchPlaceholder', e.target.value)} /></Field>
         <Field label="Keep the query after searching"><Toggle checked={!!c.searchRetain} onChange={v => set('searchRetain', v)} /></Field>
         <Field label="Search button" layout><Segmented small value={c.searchButton ?? 'hidden'}

@@ -751,7 +751,7 @@ function WorkspaceSchedule(): JSX.Element {
   </>
 }
 
-function WorkspaceOptions({ displays }: { displays: DisplayInfo[] }) {
+function WorkspaceOptions({ displays, expanded }: { displays: DisplayInfo[]; expanded?:boolean }) {
   const desk = useData(d=>d.desktop)
   const pages = useData(d=>d.pages)
   const [name,setName] = useState('')
@@ -776,7 +776,7 @@ function WorkspaceOptions({ displays }: { displays: DisplayInfo[] }) {
   function restore(items: [string,PanelPlacement][]): void {
     act(d=>{for(const w of d.desktop.widgets){const p=items.find(([id])=>id===w.id)?.[1];if(p && w.space===space.id) { Object.assign(w,p); syncStackPosition(d.desktop.widgets, w) }}})
   }
-  return <details className="workspace-options"><summary>Desktop workspace settings</summary>
+  return <details className="workspace-options" open={expanded}><summary>Desktop workspace settings</summary>
     <div className="workspace-options-grid">
       <section><h4>Desktop workspace</h4>
       <div className="form-grid">
@@ -1001,7 +1001,7 @@ function removePanel(id: string): void {
   runCommand(id, 'remove')
 }
 
-function PanelRow({ w, open, displays, editing, onAppearance, appearanceOpen }: { w: DeskWidget; open: boolean; displays: DisplayInfo[]; editing: boolean; onAppearance:(id:string,button:HTMLButtonElement)=>void; appearanceOpen?:boolean }): JSX.Element {
+function PanelRow({ w, open, displays, editing, onAppearance, appearanceOpen, onChoose }: { onChoose?: (event?:Pick<React.MouseEvent,'ctrlKey'|'metaKey'|'shiftKey'>)=>void; w: DeskWidget; open: boolean; displays: DisplayInfo[]; editing: boolean; onAppearance:(id:string,button:HTMLButtonElement)=>void; appearanceOpen?:boolean }): JSX.Element {
   const data = useData((d) => d)
   const [menu,setMenu] = useState<{x:number;y:number}|null>(null)
   const ref = useRef<HTMLDivElement>(null)
@@ -1023,8 +1023,8 @@ function PanelRow({ w, open, displays, editing, onAppearance, appearanceOpen }: 
         }
         if (!['Enter', ' '].includes(e.key)) return
         e.preventDefault()
-        useDesk.setState({ selected: open ? null : w.id })
-      }} onClick={() => useDesk.setState({ selected: open ? null : w.id })}>
+        if(onChoose)onChoose(e);else useDesk.setState({ selected: open ? null : w.id })
+      }} onClick={event=>onChoose?onChoose(event):useDesk.setState({ selected: open ? null : w.id })}>
         <span className="widget-pick-icon sm"><Icon name={def.icon} size={15} /></span>
         <span className="grow min0">
           <span className="ellipsis d-block">{title || def.name}</span>
@@ -1033,6 +1033,7 @@ function PanelRow({ w, open, displays, editing, onAppearance, appearanceOpen }: 
         <span className="desk-item-actions">
           <button className="icon-btn" title="Panel settings" aria-label={`Settings for ${title || def.name}`} onClick={stop(() => useDesk.setState({ selected:w.id, customizing:true }))}><Icon name="settings" size={14}/></button>
           <button className="icon-btn" title={w.hidden ? 'Show' : 'Hide'} onClick={stop(() => patchDesk(w.id, (x) => { x.hidden = !x.hidden }))}><Icon name={w.hidden ? 'eyeOff' : 'eye'} size={14} /></button>
+          {editing && <button className="icon-btn" title="Reset position" aria-label={'Reset position of '+title} onClick={stop(()=>void resetDesktopPanelPosition(w.id))}><Icon name="restore" size={14}/></button>}
           {editing && <button className="icon-btn" title="Duplicate" onClick={stop(() => runCommand(w.id, 'duplicate'))}><Icon name="copy" size={14} /></button>}
           <button className="icon-btn danger" aria-label={`Remove ${title || def.name}`} title="Remove panel (Delete)" onClick={stop(() => removePanel(w.id))}><Icon name="trash" size={14} /></button>
         </span>
@@ -1282,6 +1283,8 @@ export function DesktopPage(): JSX.Element {
   const desk = useData((d) => d.desktop)
   const [creating, setCreating] = useState(false)
   const [movingGrid, setMovingGrid] = useState(false)
+  const [desktopOptions,setDesktopOptions]=useState<'workspace'|'grid'|null>(null)
+  const selectionAnchor=useRef<string>()
   const [bulkIds,setBulkIds] = useState<string[] | null>(null)
   const [bulkAppearance,setBulkAppearance] = useState(false)
   const [appearanceId,setAppearanceId] = useState<string | null>(null)
@@ -1312,6 +1315,24 @@ export function DesktopPage(): JSX.Element {
   const canArrangeBulk = picked.length>1 && picked.every(panel=>!panel.locked && !panel.group && !panel.config.stackId && panel.w>0 && panel.h>0)
   const canAlignBulk = canArrangeBulk && picked.every(panel=>panelDisplay(panel,displays)?.id===referenceDisplay?.id)
   const toggleBulk = (id:string):void=>setBulkIds(ids=>ids?.includes(id) ? ids.filter(value=>value!==id) : [...ids ?? [],id])
+  const chooseRow=(id:string,event?:Pick<React.MouseEvent,'ctrlKey'|'metaKey'|'shiftKey'>):void=>{
+    const anchor=selectionAnchor.current??selected
+    if(editing&&event?.shiftKey&&anchor){
+      const first=panels.findIndex(panel=>panel.id===anchor)
+      const last=panels.findIndex(panel=>panel.id===id)
+      if(first>=0&&last>=0){
+        const range=panels.slice(Math.min(first,last),Math.max(first,last)+1).map(panel=>panel.id)
+        setBulkIds(current=>event.ctrlKey||event.metaKey?[...new Set([...(current??[]),...range])]:range)
+        return
+      }
+    }
+    selectionAnchor.current=id
+    if(editing&&(event?.ctrlKey||event?.metaKey||bulkIds)){
+      if(bulkIds===null&&selected&&selected!==id)setBulkIds([selected,id]);else toggleBulk(id)
+      return
+    }
+    useDesk.setState({selected:selected===id?null:id})
+  }
   const editBulk = (edit:(panel:DeskWidget)=>void):void=>{
     if (!editing || picked.length<2) return
     const ids = new Set(picked.map(panel=>panel.id))
@@ -1363,8 +1384,6 @@ export function DesktopPage(): JSX.Element {
       <div className="page-header row between">
         <h1 className="page-title static">Desktop</h1>
         <div className="row wrap gap-sm">
-          {activePanel && <Button small kind="ghost" icon="refresh" title={`Reset position of ${desktopPanelName(activePanel)}`}
-            onClick={() => void resetDesktopPanelPosition(activePanel.id)}>Reset position</Button>}
           <Button small kind="ghost" icon={customizing ? 'left' : 'settings'} onClick={() => useDesk.setState({ customizing: !customizing })}>{customizing ? 'Back to desktop' : 'Customize'}</Button>
           <ModeSwitch scope="Desktop" editing={editing} onChange={setDeskEditing} />
         </div>
@@ -1397,15 +1416,12 @@ export function DesktopPage(): JSX.Element {
       </section> : <>
       <div className="desk-toolbar">
         {editing && <>
-          <Button kind="primary" small icon="plus" onClick={() => setAdding(true)}>Add panel</Button>
+          <button type="button" className="btn btn-sm" aria-expanded={desktopOptions==='workspace'} onClick={()=>setDesktopOptions(value=>value==='workspace'?null:'workspace')}>Workspace settings</button>
+          <button type="button" className="btn btn-sm" aria-expanded={desktopOptions==='grid'} onClick={()=>setDesktopOptions(value=>value==='grid'?null:'grid')}>Desktop grid</button>
         </>}
-        <label className="row gap-xs"><input type="checkbox" checked={!!desk.animatedWallpaper}
-          onChange={e => act(d => { d.desktop.animatedWallpaper = e.target.checked })} /> Refresh animated wallpaper</label>
-        <div className="spacer" />
-        <label className="row gap-sm" title="Switch off to pass clicks through all panels. Turning it back on restores each panel’s setting.">Panel clicks<Toggle checked={!desk.passThrough} onChange={v=>act(d=>{ d.desktop.passThrough=!v })}/></label>
-        <span className="muted small">Show on desktop</span>
-        <Toggle checked={desk.enabled} onChange={(v) => act((d) => { d.desktop.enabled = v })} />
-      </div>
+        <label className="desk-switch"><span>Wallpaper refresh</span><Toggle id="desktop-wallpaper-refresh" checked={!!desk.animatedWallpaper} onChange={value=>act(d=>{d.desktop.animatedWallpaper=value})}/></label>
+        <label className="desk-switch"><span>Panel clicks</span><Toggle checked={!desk.passThrough} onChange={value=>act(d=>{d.desktop.passThrough=!value})}/></label>
+        <label className="desk-switch"><span>Show on desktop</span><Toggle checked={desk.enabled} onChange={value=>act(d=>{d.desktop.enabled=value})}/></label>
       {editing && <PanelBulkTools selecting={bulkIds!==null} count={picked.length} canPaste={!!clipboard.length}
         onToggle={()=>setBulkIds(ids=>ids ? null : [])} onAll={()=>setBulkIds(panels.map(panel=>panel.id))} onClear={()=>setBulkIds([])}
         onCopy={copySelection} onPaste={pasteSelection} actions={[
@@ -1414,10 +1430,11 @@ export function DesktopPage(): JSX.Element {
           {label:'Align left',icon:'alignLeft',disabled:!canAlignBulk,onClick:()=>applyGeometry('left')},
           {label:'Align top',icon:'arrowUp',disabled:!canAlignBulk,onClick:()=>applyGeometry('top')}
         ]}/>}
+      </div>
       {!isDesktop && <div className="field-note"><Icon name="info" size={13} /> Panels open on your Windows desktop in the installed app. Here you can set them up and preview them.</div>}
       {editing && <>
-        <WorkspaceOptions key={desk.active} displays={displays}/>
-        <details className="desktop-grid-toolbar" open={movingGrid || undefined}>
+        {desktopOptions==='workspace'&&<WorkspaceOptions key={desk.active} displays={displays} expanded/>}
+        <details className="desktop-grid-toolbar" open={desktopOptions==='grid'||movingGrid||undefined}>
           <summary><Icon name="grid" size={15} /> Desktop grid <span className="muted small">{showScreenGrid === 'off' ? 'Hidden' : showScreenGrid === 'edit' ? 'While editing' : 'Always visible'}</span></summary>
           <div className="desktop-grid-controls">
             <div className="grid-sample" aria-hidden style={gridPattern(grid, gridInterval(desk.grid, 12), 0, 0)} />
@@ -1438,19 +1455,23 @@ export function DesktopPage(): JSX.Element {
             <Button small kind="ghost" onClick={() => setGridOrigin({ x: 0, y: 0 })}>Reset origin</Button>
           </div>
         </details>
-        <small className="muted">{movingGrid ? 'Drag the monitor map or use arrow keys to move the grid on every screen.'
+        <small className="muted" data-help>{movingGrid ? 'Drag the monitor map or use arrow keys to move the grid on every screen.'
           : 'Drag a panel to move it or a border to resize it. Drop onto another panel to stack. Hold Alt for free placement.'}</small>
       </>}
+      <h2 className="desktop-section-title">Displays</h2>
       <ScreenMap widgets={panels} displays={displays} selected={selected} bulkSelected={bulkIds ?? undefined} canArrange={editing && !bulkIds} movingGrid={editing && movingGrid && !bulkIds} onSelect={id=>bulkIds ? toggleBulk(id) : useDesk.setState({ selected:id })} />
+      {editing&&<Button kind="primary" className="desktop-add-panel" icon="plus" onClick={()=>setAdding(true)}>Add panel</Button>}
+      <div className="desktop-list-heading"><h2 className="desktop-section-title">Panels in this workspace</h2>
+        {editing&&<small className="muted" data-help>Ctrl-click to select, Shift-click for a range</small>}</div>
       <div className="desk-list">
         {panels.length === 0 && editing && (
           <button className="dash-empty glass" onClick={() => setAdding(true)}>
             <Icon name="monitor" size={22} /><span>Put your first panel on the desktop</span>
           </button>
         )}
-        {bulkIds ? panels.map(w=><label className="panel-bulk-choice" key={w.id}>
-          <input type="checkbox" checked={bulkIds.includes(w.id)} onChange={()=>toggleBulk(w.id)}/><Icon name={widgetDef(w.type).icon} size={15}/><span>{desktopPanelName(w)}</span>
-        </label>) : panels.map(w=><PanelRow key={w.id} w={w} open={selected===w.id} displays={displays} editing={editing} onAppearance={openAppearance} appearanceOpen={!!appearancePanel}/>)}
+        {bulkIds ? panels.map(w=><button type="button" className="panel-bulk-choice" key={w.id} role="checkbox" aria-checked={bulkIds.includes(w.id)} onClick={event=>chooseRow(w.id,event)}>
+          <Icon name={bulkIds.includes(w.id)?'checkSquare':'square'} size={15}/><Icon name={widgetDef(w.type).icon} size={15}/><span>{desktopPanelName(w)}</span>
+        </button>) : panels.map(w=><PanelRow key={w.id} w={w} open={selected===w.id} displays={displays} editing={editing} onChoose={event=>chooseRow(w.id,event)} onAppearance={openAppearance} appearanceOpen={!!appearancePanel}/>)}
       </div>
       </>}
       {editing && adding && <AddPanel onClose={() => setAdding(false)} />}

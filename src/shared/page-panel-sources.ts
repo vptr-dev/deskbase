@@ -16,11 +16,11 @@ export const desktopPointerKeys = ['pointerAway','awayOpacity','awayDelay','midd
 const standalone = new Set<WidgetType>([
   'desktop-mode','clock','worldclock','timeleft','moon','weather','daylight','system','app-usage','gpu','battery','brightness','network','media',
   'focus','timer','stopwatch','search','launcher','game-launcher','app-launcher','workspaces','text','panel-toggle','image','quote','countdown','volume','wifi','accessibility','button',
-  'screen-time','word-definition','agenda'
+  'cpu','ram','disk','shortcuts','screen-time','word-definition','agenda'
 ])
 export const isStandaloneDesktopPanel = (type: WidgetType): boolean => standalone.has(type)
 export const requiresWindowsPanel = (type: WidgetType): boolean =>
-  ['desktop-mode','screen-time','panel-toggle','system','app-usage','gpu','network','battery','media'].includes(type) || isDesktopLauncher(type) || isSystemPanel(type)
+  ['desktop-mode','screen-time','panel-toggle','system','cpu','ram','disk','app-usage','gpu','network','battery','media'].includes(type) || isDesktopLauncher(type) || isSystemPanel(type)
 
 export function pagePanel(page: Page, whole = false): Widget | undefined {
   const map: Partial<Record<Page['type'], WidgetType>> = {

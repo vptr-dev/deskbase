@@ -4011,7 +4011,7 @@ button, [role="button"], .drag, .block-gutter, .segmented, .map-widget { user-se
 .block-main[data-layout-align=right] > .inline-panel-resize { right:auto; left:0; cursor:nesw-resize; }
 
 .desk-entry .desk-inspector:has(> .desk-inspector-preview:only-child) { display:block; }
-.desk-inspector-preview { display:grid; gap:8px; }
+.desk-inspector-preview { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; }
 .desk-inspector-preview .panel-preview-heading, .desk-inspector-preview > .segmented { margin:0; }
 .desk-inspector-preview > .segmented { justify-self:start; }
 .desk-preview, .desktop-customizer-main .desk-preview { border:1px solid var(--line); background:var(--hover); }

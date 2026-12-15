@@ -55,12 +55,15 @@ export function PanelBody({ desktop, fitToBounds = true, children, config }: { d
     }
   }, [efficient, fit, layout.overflow, layout.scale, layout.padding, layout.width, layout.align, layout.vertical, layout.gap, layout.minScale])
   const style = {
+    '--meter-text-scale':Math.max(.7,Math.min(1.25,(Number(config?.meterTextScale)||100)/100)),
+    '--meter-text-offset':config?.meterTextPosition==='higher'?'-5px':config?.meterTextPosition==='lower'?'5px':'0px',
     '--panel-content-width': layout.width === undefined ? undefined : `${layout.width}%`,
     '--panel-content-padding': layout.padding === undefined ? undefined : `${layout.padding}px`,
     '--panel-content-scale': layout.scale === undefined ? undefined : layout.scale / 100,
     '--panel-item-gap': layout.gap === undefined ? undefined : `${layout.gap}px`
   } as CSSProperties
   return <div ref={ref} className={desktop ? 'dw-body fit-panel' : 'widget-body fit-panel'} style={style}
+    data-meter-value={config?.meterShowValue!==false} data-meter-label={config?.meterShowLabel!==false} data-meter-detail={config?.meterShowDetail!==false}
     data-content-align={layout.align} data-content-vertical={layout.vertical}
     data-content-padding={layout.padding !== undefined || undefined}
     data-content-overflow={layout.overflow}

@@ -1,7 +1,7 @@
 import { OrbitClock, TimelineClock, Readouts, isMeter } from './DataMeters'
 import { ArcClock, ForecastTrend, Trace, officeWindow } from './PanelInstruments'
 import type { LauncherFile } from '../../../main/launcher-files'
-import { type CSSProperties, useEffect, useState } from 'react'
+import { type CSSProperties, useEffect, useRef, useState } from 'react'
 import { getData, openPage, toast, useApp, useData } from '../store'
 import { api } from '../lib/api'
 import { DAYS_SHORT, MONTHS_LONG } from '../lib/util'
@@ -472,21 +472,24 @@ export function SystemStyles({ cfg }: { cfg: Cfg }): JSX.Element {
 
 // ---------- battery ----------
 interface Batt { level: number; charging: boolean; time: number }
-function useBattery(): Batt | null | undefined {
+export function useBattery(enabled=true): Batt | null | undefined {
   const [b, setB] = useState<Batt | null | undefined>(undefined)
   useEffect(() => {
+    if(!enabled)return
+    let active=true
     const nav = navigator as any
     if (!nav.getBattery) { setB(null); return }
     let bat: any
     const read = (): void => setB({ level: bat.level, charging: bat.charging, time: bat.charging ? bat.chargingTime : bat.dischargingTime })
     nav.getBattery().then((x: any) => {
+      if(!active)return
       bat = x
       read()
       for (const ev of ['levelchange', 'chargingchange', 'chargingtimechange', 'dischargingtimechange']) bat.addEventListener(ev, read)
-    }).catch(() => setB(null))
-    return () => { if (bat) for (const ev of ['levelchange', 'chargingchange', 'chargingtimechange', 'dischargingtimechange']) bat.removeEventListener(ev, read) }
-  }, [])
-  return b
+    }).catch(() => {if(active)setB(null)})
+    return () => { active=false; if (bat) for (const ev of ['levelchange', 'chargingchange', 'chargingtimechange', 'dischargingtimechange']) bat.removeEventListener(ev, read) }
+  }, [enabled])
+  return enabled?b:undefined
 }
 export function BatteryWidget({ cfg }: { cfg: Cfg }): JSX.Element {
   const b = useBattery()
@@ -691,6 +694,8 @@ export function LauncherWidget({ cfg, id, preview = false }: { cfg: Cfg; id: str
   const [files, setFiles] = useState<LauncherFile[]>([])
   const [recent, setRecent] = useState<LauncherFile[]>([])
   const [failed, setFailed] = useState('')
+  const [launched,setLaunched]=useState('')
+  useEffect(()=>{if(!launched)return;const timer=setTimeout(()=>setLaunched(''),280);return()=>clearTimeout(timer)},[launched])
   const scope = cfg.searchScope ?? 'all'
   const items = launcherItems(cfg).filter(it => it && it.target && (preview || scope==='all' ||
     (scope==='device' && /^[a-z]:[\\/]/i.test(it.target)) ||
@@ -733,6 +738,7 @@ export function LauncherWidget({ cfg, id, preview = false }: { cfg: Cfg; id: str
     if(preview)return
     setFailed('')
     if(it.folder){
+      setLaunched(it.target)
       let last=''
       try{last=localStorage.getItem(folderKey(it.target)) || ''}catch{ /* storage unavailable */ }
       const prefix=it.target.replace(/[\\/]+$/,'')+'\\'
@@ -740,11 +746,12 @@ export function LauncherWidget({ cfg, id, preview = false }: { cfg: Cfg; id: str
       return
     }
     for(const target of [it.target,...(it.extraTargets || '').split('\n')].map(t=>t.trim()).filter(Boolean)){
-      if(!await open(target)){setFailed(target);break}
+      if(!await open(target)){setFailed(target);return}
     }
+    setLaunched(it.target)
   }
   const renderItem=(it:LaunchItem,i:number)=><div className={'launcher-tile'+(it.separator?' launcher-divider':'')} key={i} data-widget-item={it.label || it.target}>
-    <button aria-label={it.label || it.target} data-item-action="Launch shortcut" className="pk-launch-item" title={it.target} onClick={()=>void launch(it)}>
+    <button aria-label={it.label || it.target} data-item-action="Launch shortcut" className="pk-launch-item" data-launched={launched===it.target} title={it.target} onClick={()=>void launch(it)}>
       <span className="pk-launch-icon" style={{background:it.color || (it.icon?undefined:`hsl(${tileHue(it.label || it.target)} 55% 55% / 0.85)`)}}>
         {it.icon?<Icon name={it.icon} size={18}/>: (it.label || it.target).replace(/^https?:\/\/(www\.)?/,'').slice(0,1).toUpperCase()}
       </span>
@@ -791,25 +798,97 @@ export function LauncherWidget({ cfg, id, preview = false }: { cfg: Cfg; id: str
 }
 
 // ---------- web search ----------
-export const ENGINES: Record<string, { name: string; url: string }> = {
-  google: { name: 'Google', url: 'https://www.google.com/search?q=' },
-  duckduckgo: { name: 'DuckDuckGo', url: 'https://duckduckgo.com/?q=' },
-  bing: { name: 'Bing', url: 'https://www.bing.com/search?q=' },
-  youtube: { name: 'YouTube', url: 'https://www.youtube.com/results?search_query=' },
-  wikipedia: { name: 'Wikipedia', url: 'https://en.wikipedia.org/w/index.php?search=' }
+export const ENGINES: Record<string,{name:string;url?:string}>={
+  workspace:{name:'Pages and tasks'}, explorer:{name:'File Explorer'}, apps:{name:'Installed apps'}, games:{name:'Installed games'}, address:{name:'File, folder or URL'},
+  google:{name:'Google',url:'https://www.google.com/search?q='},images:{name:'Google Images',url:'https://www.google.com/search?tbm=isch&q='},
+  maps:{name:'Google Maps',url:'https://www.google.com/maps/search/?api=1&query='},news:{name:'Google News',url:'https://news.google.com/search?q='},
+  duckduckgo:{name:'DuckDuckGo',url:'https://duckduckgo.com/?q='},bing:{name:'Bing',url:'https://www.bing.com/search?q='},
+  brave:{name:'Brave Search',url:'https://search.brave.com/search?q='},youtube:{name:'YouTube',url:'https://www.youtube.com/results?search_query='},
+  wikipedia:{name:'Wikipedia',url:'https://en.wikipedia.org/w/index.php?search='},github:{name:'GitHub',url:'https://github.com/search?q='},
+  reddit:{name:'Reddit',url:'https://www.reddit.com/search/?q='},stackoverflow:{name:'Stack Overflow',url:'https://stackoverflow.com/search?q='},
+  npm:{name:'npm',url:'https://www.npmjs.com/search?q='},archive:{name:'Internet Archive',url:'https://archive.org/search?query='}
 }
-export function SearchWidget({ cfg }: { cfg: Cfg }): JSX.Element {
-  const [q, setQ] = useState('')
-  const engine = ENGINES[cfg.engine] ?? ENGINES.google
-  const go = (): void => { const s = q.trim(); if (!s) return; api.launch(engine.url + encodeURIComponent(s)); if (!cfg.searchRetain) setQ('') }
-  return (
-    <div className="pk pk-search">
-      {cfg.searchButton !== 'left' && cfg.searchButton !== 'right' && <Icon name="search" size={16} />}
-      {cfg.searchButton === 'left' && <button className="icon-btn" type="button" aria-label="Search" disabled={!q.trim()} onClick={go}><Icon name="search" size={16} /></button>}
-      <input aria-label="Search query" data-widget-action="Enter a search" className="pk-search-input" value={q} placeholder={cfg.searchPlaceholder || `Search ${engine.name}`} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') go() }} />
-      {cfg.searchButton === 'right' && <button className="icon-btn" type="button" aria-label="Search" disabled={!q.trim()} onClick={go}><Icon name="search" size={16} /></button>}
+export function searchSources(value:unknown):string[]{
+  return Array.isArray(value)?[...new Set(value.filter((id):id is string=>typeof id==='string'&&Object.hasOwn(ENGINES,id)))]:Object.keys(ENGINES)
+}
+export function SearchWidget({ cfg,preview }: { cfg: Cfg;preview?:boolean }): JSX.Element {
+  const [query,setQuery]=useState('')
+  const [selection,select]=useState<string>()
+  const [status,setStatus]=useState('')
+  const searchInput=useRef<HTMLInputElement>(null)
+  const resultList=useRef<HTMLDivElement>(null)
+  const request=useRef(0)
+  const [results,setResults]=useState<{id:string;title:string;caption:string;open:()=>void}[]>([])
+  const sources=searchSources(cfg.searchSources)
+  const preferred=Object.hasOwn(ENGINES,cfg.engine)?cfg.engine:'google'
+  const id=selection&&sources.includes(selection)?selection:sources.includes(preferred)?preferred:sources[0]??preferred
+  const engine=ENGINES[id]
+  const max=Math.max(3,Math.min(15,Number(cfg.searchCount)||6))
+  const go=async():Promise<void>=>{
+    const term=query.trim()
+    if(!term||preview)return
+    const token=++request.current
+    setStatus('')
+    setResults([])
+    if(id==='workspace'){
+      const data=getData()
+      const words=term.toLowerCase().split(/\s+/)
+      const match=(text:string)=>{const normalized=text.toLowerCase();return words.every(word=>normalized.includes(word))}
+      const pages=Object.values(data.pages).filter(page=>!page.deletedAt&&!page.inlineTool&&!page.rowOf&&match(page.title))
+        .map(page=>({id:'page:'+page.id,title:page.title,caption:'Page',open:()=>openPage(page.id)}))
+      const tasks=Object.values(data.tasks).filter(task=>data.pages[task.pageId]&&!data.pages[task.pageId].deletedAt&&match(task.title))
+        .map(task=>({id:'task:'+task.id,title:task.title,caption:data.pages[task.pageId].title,open:()=>openPage(task.pageId)}))
+      const found=[...pages,...tasks].slice(0,max)
+      setResults(found)
+      if(!found.length)setStatus('No matching pages or tasks.')
+      return
+    }
+    if(id==='apps'||id==='games'){
+      setStatus('Finding installed entries…')
+      const list=await api.desktopLaunchers.catalog(id).catch(()=>[])
+      if(request.current!==token)return
+      const found=list.filter(item=>item.name.toLowerCase().includes(term.toLowerCase())).slice(0,max)
+      setResults(found.map(item=>({id:item.id,title:item.name,caption:'Installed',open:()=>{
+        void api.desktopLaunchers.open({kind:id,id:item.id}).catch(()=>false).then(opened=>{if(!opened&&request.current===token)setStatus('Could not open '+item.name)})
+      }})))
+      setStatus(found.length?'':'No installed entries match.')
+      return
+    }
+    const target=engine.url?engine.url+encodeURIComponent(term):term
+    const opened=await (id==='explorer'?api.launcherFiles.search(term,cfg.searchFolder):api.launch(target)).catch(()=>false)
+    if(request.current!==token)return
+    if(!opened)setStatus('Could not open '+engine.name+'.')
+    else if(!cfg.searchRetain)setQuery('')
+  }
+  const button=<button className="icon-btn" type="button" aria-label="Search" disabled={!query.trim()||preview} onClick={()=>void go()}><Icon name="search" size={16}/></button>
+  return <div className="pk universal-search">
+    {cfg.searchPicker!==false&&sources.length>1&&<select className="input input-sm" aria-label="Search source" value={id} disabled={preview}
+      onChange={event=>{request.current++;select(event.target.value);setResults([]);setStatus('')}}>
+      {sources.map(source=><option value={source} key={source}>{ENGINES[source].name}</option>)}
+    </select>}
+    <div className="pk-search">
+      {cfg.searchButton==='left'?button:cfg.searchButton==='hidden'?<Icon name="search" size={15}/>:null}
+      <input ref={searchInput} aria-label="Search query" data-widget-action="Enter a search" className="pk-search-input" value={query}
+        placeholder={cfg.searchPlaceholder||'Search '+engine.name} disabled={preview} onChange={event=>{request.current++;setQuery(event.target.value);setResults([]);setStatus('')}}
+        onKeyDown={event=>{
+          if(event.nativeEvent.isComposing)return
+          if(event.key==='Enter'){event.preventDefault();void go()}
+          if(event.key==='ArrowDown'&&results.length){event.preventDefault();resultList.current?.querySelector('button')?.focus()}
+        }}/>
+      {cfg.searchButton!=='left'&&cfg.searchButton!=='hidden'&&button}
     </div>
-  )
+    {status&&<small className="muted" role="status">{status}</small>}
+    {!!results.length&&<div className="universal-results" ref={resultList} aria-label="Search results" onKeyDown={event=>{
+      const buttons=Array.from(event.currentTarget.querySelectorAll('button'))
+      const index=buttons.indexOf(event.target as HTMLButtonElement)
+      if(index<0||!['ArrowDown','ArrowUp','Escape'].includes(event.key))return
+      event.preventDefault();event.stopPropagation()
+      if(event.key==='Escape'||event.key==='ArrowUp'&&index===0)searchInput.current?.focus()
+      else buttons[index+(event.key==='ArrowDown'?1:-1)]?.focus()
+    }}>{results.map(item=>
+      <button key={item.id} type="button" onClick={item.open}><strong className="ellipsis">{item.title}</strong><small className="muted">{item.caption}</small></button>
+    )}</div>}
+  </div>
 }
 
 // ---------- quote ----------

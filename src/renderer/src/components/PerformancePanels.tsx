@@ -9,13 +9,20 @@ const memory = (mib:number) => mib>=1024 ? (mib/1024).toFixed(1)+' GiB' : Math.r
 const percent = (n:number) => Number(Math.min(n,100).toFixed(1))+'%'
 export const metrics:Record<RankKey,string>={ram:'RAM',cpu:'CPU',gpu:'GPU',vram:'VRAM'}
 
+export function rankMetrics(value:unknown):RankKey[]{
+  const all=Object.keys(metrics) as RankKey[]
+  const chosen=Array.isArray(value)?all.filter(key=>value.includes(key)):all
+  return chosen.length?chosen:all
+}
+
 type GraphicsReading = Pick<PerformanceReading, 'cards' | 'engines' | 'dedicated' | 'shared'>
 
-function usePerformance(gpu:boolean, refresh=5, historySize=0) {
+export function usePerformance(gpu:boolean, refresh=5, historySize=0,enabled=true) {
   const [reading,update] = useState<PerformanceReading>()
   const [ready,mark] = useState(false)
-  const [history,record] = useState<GraphicsReading[]>([])
+  const [history,record] = useState<(GraphicsReading & {at:number})[]>([])
   useEffect(()=>{
+    if(!enabled)return
     let active=true
     let timer:ReturnType<typeof setTimeout>
     let initial=true
@@ -26,7 +33,7 @@ function usePerformance(gpu:boolean, refresh=5, historySize=0) {
       update(result)
       if (historySize) {
         const {cards, engines, dedicated, shared} = result
-        record(samples => [...samples.slice(1-historySize), {cards, engines, dedicated, shared}])
+        record(samples => [...samples.slice(1-historySize), {cards, engines, dedicated, shared, at:Date.now()}])
       }
       if (!initial) mark(true)
       timer=setTimeout(poll,initial ? 1200 : Math.max(2,Math.min(10,refresh))*1000)
@@ -34,24 +41,28 @@ function usePerformance(gpu:boolean, refresh=5, historySize=0) {
     }
     void poll()
     return ()=>{active=false;clearTimeout(timer)}
-  },[gpu,refresh,historySize])
+  },[gpu,refresh,historySize,enabled])
   return {reading,ready,history}
 }
 
-export function AppUsage({cfg}:{cfg:Config}):JSX.Element {
-  const {reading,ready}=usePerformance(false,cfg.refresh)
+export function AppUsage({cfg,preview,set}:{cfg:Config;preview?:boolean;set?:(key:string,value:unknown)=>void}):JSX.Element {
+  const {reading,ready}=usePerformance(false,cfg.refresh,0,!preview)
+  const shown=rankMetrics(cfg.rankMetrics)
   const [selection,select]=useState<RankKey>()
   useEffect(()=>select(undefined),[cfg.rankBy,cfg.rankSwitch])
-  const metric:RankKey = selection ?? (Object.hasOwn(metrics,cfg.rankBy) ? cfg.rankBy : 'ram')
+  const metric:RankKey = selection&&shown.includes(selection)?selection:shown.includes(cfg.rankBy)?cfg.rankBy:shown[0]??'ram'
   const grouped=cfg.groupApps!==false
   const memoryMode=metric==='ram'||metric==='vram'
-  const rows=rankedApps(reading?.apps ?? [],metric,grouped,cfg.showOnly ?? '',cfg.excludeApps ?? '').slice(0,cfg.rowCount ?? 5)
+  const exclusion=[cfg.excludeApps,...(Array.isArray(cfg.rankHidden)?cfg.rankHidden:[])].filter(Boolean).join(',')
+  const sample=preview?[{name:'Editor',pid:1,ram:920,cpu:12,gpu:2,vram:80},{name:'Browser',pid:2,ram:640,cpu:6,gpu:8,vram:128}]:reading?.apps??[]
+  const rows=rankedApps(sample,metric,grouped,cfg.showOnly ?? '',exclusion).slice(0,Math.max(1,Math.min(20,Number(cfg.rowCount)||5)))
   const max=cfg.relativeBars!==false || memoryMode ? (rows[0]?.[metric] || 1) : 100
   const supported=reading?.apps.some(row=>row[metric]!=null)
   const message=!reading || (!ready && !supported) ? 'Measuring usage…' : !supported ? metrics[metric]+' readings unavailable.' : 'No apps match your filters.'
-  return <div className="pk resource-panel">
+  return <div className="pk resource-panel" data-density={cfg.rankDensity??'normal'}>
+
     {cfg.rankSwitch!==false ? <div role="group" className="resource-tabs" aria-label="Rank apps by">
-      {(Object.keys(metrics) as RankKey[]).map(key=><button type="button" key={key} aria-pressed={metric===key} onClick={()=>select(key)}>{metrics[key]}</button>)}
+      {shown.map(key=><button type="button" key={key} aria-pressed={metric===key} disabled={preview} onClick={()=>select(key)}>{metrics[key]}</button>)}
     </div> : <strong>Top apps · {metrics[metric]}</strong>}
     {!rows.length && <div className="small muted pad" role="status">{message}</div>}
     <div className="resource-list" data-look={cfg.rankLook ?? 'bars'}>
@@ -61,6 +72,8 @@ export function AppUsage({cfg}:{cfg:Config}):JSX.Element {
         return <div key={grouped?row.name:row.pid} className="resource-row" title={label}>
           {cfg.rankNumbers!==false && <small>{String(i+1).padStart(2,'0')}</small>}
           <span className="ellipsis">{label}</span><b>{memoryMode?memory(value):percent(value)}</b>
+          {(cfg.rankColumns||cfg.metricExpanded)&&<small className="resource-secondary">{shown.filter(key=>key!==metric&&row[key]!=null).map(key=>metrics[key]+' '+(key==='ram'||key==='vram'?memory(row[key]!):percent(row[key]!))).join(' · ')}</small>}
+          {cfg.rankHideButtons&&set&&!preview&&<button type="button" className="btn btn-sm resource-hide" title={'Hide '+row.name} onClick={()=>set('rankHidden',[...new Set([...(Array.isArray(cfg.rankHidden)?cfg.rankHidden:[]),row.name])])}>Hide</button>}
           {cfg.rankLook!=='plain' && <div className="resource-track"><i style={{width:Math.min(100,value/max*100)+'%'}}/></div>}
         </div>
       })}
@@ -83,10 +96,10 @@ function graphicsReadings(reading:GraphicsReading, cfg:Config, adapter:number, i
     if (usage!=null && cfg.gpuLoad!==false) items.push({label:card?.load!=null?'GPU load':'Busiest engine',fraction:usage/100,text:percent(usage)})
     const used=card?.used ?? dedicated
     if (used!=null && cfg.gpuMemory!==false) items.push({label:card?.total?'VRAM':'Dedicated',fraction:card?.total ? used/card.total : NaN,text:memory(used),detail:card?.total?'of '+memory(card.total):undefined})
-    if (shared!=null && cfg.gpuShared) items.push({label:'Shared · all GPUs',fraction:NaN,text:memory(shared)})
+    if (shared!=null && (cfg.gpuShared ?? cfg.metricExpanded)) items.push({label:'Shared · all GPUs',fraction:NaN,text:memory(shared)})
     if (card?.temperature!=null && cfg.gpuTemp!==false) items.push({label:'Temperature',fraction:card.temperature/100,text:card.temperature+'°C',hot:card.temperature>=(cfg.tempWarning ?? 80)})
-    if (card?.watts!=null && cfg.gpuWatts) items.push({label:'Power',fraction:NaN,text:Math.round(card.watts)+' W'})
-    if (card?.fan!=null && cfg.gpuFan) items.push({label:'Fan',fraction:card.fan/100,text:percent(card.fan)})
+    if (card?.watts!=null && (cfg.gpuWatts ?? cfg.metricExpanded)) items.push({label:'Power',fraction:NaN,text:Math.round(card.watts)+' W'})
+    if (card?.fan!=null && (cfg.gpuFan ?? cfg.metricExpanded)) items.push({label:'Fan',fraction:card.fan/100,text:percent(card.fan)})
   }
   return items
 }

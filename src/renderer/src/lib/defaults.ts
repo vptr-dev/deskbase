@@ -10,6 +10,9 @@ import { serviceIds } from '../../../shared/services'
 import { boardKey } from '../../../shared/trello'
 import { normalizeRepeat, validDay } from './recurrence'
 import { normalizeGoalQuantity } from './goalQuantity'
+import { scrollbarStyle } from '../../../shared/scrollbar'
+import { CURRENT_SCHEMA } from '../../../main/migrations'
+import { normalizeSystemConfig } from './systemMetrics'
 import { normalizeBrightnessConfig } from '../../../shared/brightness'
 import { screenTimePeriod } from '../../../shared/desktop-media'
 import { normalizePanelModes } from '../../../shared/panel-families'
@@ -26,7 +29,7 @@ import { normalizeSidebarSections } from './sidebarSections'
 import { blockAlignments, validBlockWidth } from './blockLayout'
 
 /** Matches CURRENT_SCHEMA in src/main/migrations.ts (saving stamps that value anyway). */
-export const SCHEMA = 70
+export const SCHEMA = CURRENT_SCHEMA
 
 export const PAGE_TYPES: { type: PageType; name: string; icon: string; desc: string }[] = [
   { type: 'doc', name: 'Page', icon: 'file-text', desc: 'Notes and documents' },
@@ -327,7 +330,7 @@ function normBlocks(list: any[]): Block[] {
       out.panelConfig = normalizePanelLayoutConfig(out.panelConfig)
     }
     if (out.type==='panel' && out.panelType && out.panelConfig) {
-      normalizePanelModes(out.panelType,out.panelConfig)
+      normalizeSystemConfig(out.panelType,normalizePanelModes(out.panelType,out.panelConfig))
       if (out.panelType==='brightness') normalizeBrightnessConfig(out.panelConfig)
       if (out.panelType==='screen-time') out.panelConfig.screenPeriod=screenTimePeriod(out.panelConfig.screenPeriod).value
     }
@@ -628,7 +631,7 @@ export function normalize(raw: any): AppData {
       else delete p.trelloBoard
     }
     if (p.type === 'dashboard') p.widgets = Array.isArray(p.widgets) ? p.widgets.filter((w) => w && w.id && w.type).map((w) => {
-      const config = normalizePanelModes(w.type,normalizePanelLayoutConfig(w.config))
+      const config = normalizeSystemConfig(w.type,normalizePanelModes(w.type,normalizePanelLayoutConfig(w.config)))
       if (w.type==='brightness') normalizeBrightnessConfig(config)
       if (w.type==='screen-time') config.screenPeriod=screenTimePeriod(config.screenPeriod).value
       return { ...w, config, style:normalizeStyle(w.style,true) }
@@ -761,6 +764,7 @@ export function normalizeLook(raw: any): Look {
     border: num(l.border, 0, 100, D.border),
     borderWidth: num(l.borderWidth, 0, 3, D.borderWidth),
     squareUI: l.squareUI === true,
+    scrollbar: raw?.scrollbar ? scrollbarStyle(raw.scrollbar) : undefined,
     radius: num(l.radius, 0, 32, D.radius),
     blur: num(l.blur, 0, 80, D.blur),
     shine: num(l.shine, 0, 100, D.shine),
@@ -799,6 +803,8 @@ function normalizeSettings(raw: any): Settings {
   const s = { ...DEFAULT_SETTINGS, ...obj(raw) } as Settings & { widget?: unknown; startPage?: unknown }
   delete s.widget
   delete s.startPage
+  s.showHelp = s.showHelp !== false
+  s.updateSchedule = s.updateSchedule==='manual'||s.updateSchedule==='startup'||s.updateSchedule==='daily' ? s.updateSchedule : s.autoUpdate===false?'manual':'daily'
   s.efficientPanels = s.efficientPanels === true || undefined
   s.memoryUndoLimit = s.memoryUndoLimit === 30 || s.memoryUndoLimit === 80 ? s.memoryUndoLimit : 200
   s.saveFeedSnapshots = s.saveFeedSnapshots !== false
@@ -858,6 +864,7 @@ export function normalizeStyle(raw: any, partial = false): Partial<WidgetStyle> 
   const r = obj(raw)
   const d = DEFAULT_WIDGET_STYLE
   const out: Partial<WidgetStyle> = {}
+  if(r.scrollbar)out.scrollbar=scrollbarStyle(r.scrollbar)
   if (r.shadowKind === 'inner' || r.shadowKind === 'outer') out.shadowKind = r.shadowKind
   if (r.shadowDepth != null) out.shadowDepth = num(r.shadowDepth,0,90,25)
   if (r.shadowSpread != null) out.shadowSpread = num(r.shadowSpread,1,50,12)
@@ -951,7 +958,7 @@ function normalizePanelLayoutConfig(raw: unknown): Record<string, any> {
 }
 
 function normalizeDesktopConfig(raw: unknown, type: string): Record<string, any> {
-  const config = normalizePanelModes(type as import('../types').WidgetType, normalizePanelLayoutConfig(raw))
+  const config = normalizeSystemConfig(type,normalizePanelModes(type as import('../types').WidgetType, normalizePanelLayoutConfig(raw)))
   if (config.presentation !== undefined) config.presentation = normalizePanelLayoutConfig(config.presentation)
   if (config.sourceView !== undefined) {
     const { pageId, dbId, calendarSourceIds, ...view } = normalizePanelLayoutConfig(config.sourceView)

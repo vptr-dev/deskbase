@@ -1,3 +1,4 @@
+import { scrollbarVars } from '../../../shared/scrollbar'
 import type { CSSProperties } from 'react'
 import type { DeskMaterial, Look, Surface, WidgetStyle } from '../types'
 import { DEFAULT_LOOK, DEFAULT_WIDGET_STYLE } from './defaults'
@@ -8,6 +9,7 @@ const quote = (f: string): string => (/^[\w-]+$/.test(f) ? f : `"${f.replace(/"/
 /** CSS variables for a widget's look (dashboard cards and desktop widgets share them). */
 export function widgetVars(st: WidgetStyle): CSSProperties {
   const v: Record<string, string> = {
+    ...(st.scrollbar?scrollbarVars(st.scrollbar):{}),
     '--w-radius': st.radius + 'px',
     '--w-pad': st.padding + 'px',
     '--w-border': String(st.border / 100),

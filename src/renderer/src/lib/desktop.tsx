@@ -587,6 +587,8 @@ export function desktopPanelName(w: DeskWidget, data = getData()): string {
 
 
 
+const expandableMetrics=new Set<WidgetType>(['cpu','ram','disk','network','system','gpu','app-usage','wifi','battery'])
+
 // ---------- context menu ----------
 export function runCommand(id: string, cmd: string): void {
   const w = id ? findDesk(id) : undefined
@@ -602,6 +604,39 @@ export function runCommand(id: string, cmd: string): void {
   switch (cmd) {
     case 'copy': copyPanels([desktopPanelCopy(w)]); break
     case 'reset-position': void resetDesktopPanelPosition(id); break
+    case 'metric-details': {
+      const area=panelDisplay(w,useWall.getState().displays)?.workArea
+      patchDesk(id,panel=>{
+        if(panel.config.metricExpanded){
+          const previous=panel.config.metricRestore
+          if(previous && !panel.group && !panel.config.stackId && !panel.locked && panel.w>0 && panel.h>0){
+            if(!previous.expanded || panel.w===previous.expanded.w&&panel.h===previous.expanded.h){
+              panel.w=Math.min(area?.width??Infinity,previous.w)
+              panel.h=Math.min(area?.height??Infinity,previous.h)
+            }
+            if(!previous.expanded || panel.x===previous.expanded.x&&panel.y===previous.expanded.y){
+              panel.x=previous.x
+              panel.y=previous.y
+            }
+            if(area){
+              panel.x=Math.max(area.x,Math.min(panel.x,area.x+area.width-panel.w))
+              panel.y=Math.max(area.y,Math.min(panel.y,area.y+area.height-panel.h))
+            }
+          }
+          delete panel.config.metricRestore
+          delete panel.config.metricExpanded
+        }else{
+          panel.config.metricExpanded=true
+          if(panel.w<=0||panel.h<=0||panel.group||panel.config.stackId||panel.locked)return
+          const previous={x:panel.x,y:panel.y,w:panel.w,h:panel.h}
+          panel.w=Math.min(area?.width??Infinity,Math.max(360,panel.w))
+          panel.h=Math.min(area?.height??Infinity,Math.max(232,panel.h))
+          if(area){panel.x=Math.max(area.x,Math.min(panel.x,area.x+area.width-panel.w));panel.y=Math.max(area.y,Math.min(panel.y,area.y+area.height-panel.h))}
+          panel.config.metricRestore={...previous,expanded:{x:panel.x,y:panel.y,w:panel.w,h:panel.h}}
+        }
+      })
+      break
+    }
     case 'edit': {
       if (!panelInWorkspace(w,getData().desktop.active) && w.space) switchSpace(w.space)
       setDeskEditing(true); useDesk.setState({ selected: id, customizing: true }); openView('@desktop')
@@ -761,7 +796,7 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
   const link = w.config.deskLink as WidgetSource | undefined
   const origin = link && canonicalPanelSource(data,link)
   const source = link ? linkedPanel(data, link) : undefined
-  const widget = source ? { ...w, ...source, id: w.id, config: desktopPanelConfig(source, w) } : w
+  const widget = source ? { ...w, ...source, id: w.id, config: {...desktopPanelConfig(source, w), ...(w.config.metricExpanded?{metricExpanded:true}:{})} } : w
   const pointerEnabled = !editing && !data.desktop.passThrough && !w.config.clickThrough
   const away = pointerEnabled && w.config.pointerAway
   const middle = pointerEnabled && w.config.middleAction
@@ -850,6 +885,7 @@ function DeskWidgetView({ id, doc }: { id: string; doc: Document }): JSX.Element
             ...(link.page && data.pages[link.page]?.deletedAt ? [{label:'Open Trash',icon:'trash',onClick:()=>openView('@trash')}] : [])
           ] : []),
           { label: editing ? 'Switch to desktop View' : 'Switch to desktop Edit', icon: editing ? 'eye' : 'edit', onClick: () => setDeskEditing(!editing) },
+          ...(expandableMetrics.has(widget.type)?[{label:w.config.metricExpanded?'Collapse details':'Expand details',icon:w.config.metricExpanded?'minus':'expand',onClick:()=>runCommand(id,'metric-details')}]:[]),
           { label: 'Panel settings', icon: 'settings', onClick: () => { runCommand(id, 'edit'); void api.showMain() } },
           { label: w.config.clickThrough ? 'Make clickable' : 'Pass clicks through', icon:'mouse-pointer', onClick:()=>runCommand(id,'click') },
           { label: 'Copy panel', icon:'copy', onClick:()=>runCommand(id,'copy') },
@@ -1011,7 +1047,7 @@ function syncStyles(doc: Document): Promise<void> {
 export function applyDesktopLook(root: HTMLElement, style: WidgetStyle, efficient: boolean, reduceMotion: boolean): void {
   applyLook(root, { ...DEFAULT_SETTINGS, accent:style.accent || DEFAULT_DESKTOP_STYLE.accent,
     glassStrength:style.opacity, efficientPanels:efficient, reduceMotion,
-    look:{...DEFAULT_LOOK,radius:style.radius,squareUI:style.squareUI}, backdrop:'mica'
+    look:{...DEFAULT_LOOK,radius:style.radius,squareUI:style.squareUI,scrollbar:style.scrollbar}, backdrop:'mica'
   }, style.theme !== 'light')
 }
 

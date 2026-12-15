@@ -41,6 +41,8 @@ const api = {
     open: (request: LaunchRequest) => ipcRenderer.invoke('desktop-launcher:open', request)
   },
   launcherFiles: {
+    search: (query:string,directory?:string) => ipcRenderer.invoke('launcher:search',query,directory),
+    runPowerShell: (code:string) => ipcRenderer.invoke('launcher:powershell',code),
     pick: (mode: LauncherPickMode) => ipcRenderer.invoke('launcher:pick', mode),
     list: (directory: string, mode: string, excluded: string[]) => ipcRenderer.invoke('launcher:list',directory,mode,excluded)
   },
@@ -179,7 +181,7 @@ const api = {
   },
   updater: {
     status: () => ipcRenderer.invoke('updater:status'),
-    check: () => ipcRenderer.invoke('updater:check'),
+    check: (mode?:'daily'|'startup') => ipcRenderer.invoke('updater:check',mode),
     install: () => ipcRenderer.invoke('updater:install'),
     onStatus: (cb: (s: unknown) => void) => {
       const fn = (_e: unknown, s: unknown): void => cb(s)

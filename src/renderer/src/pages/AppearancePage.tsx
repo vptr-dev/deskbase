@@ -1,3 +1,4 @@
+import { scrollbarStyle, type ScrollbarStyle } from '../../../shared/scrollbar'
 import { AccentPicker } from '../components/AccentPicker'
 import { sidebarHeadingTaken } from '../lib/sidebarSections'
 import { confirmAction } from '../lib/confirmation'
@@ -28,7 +29,7 @@ function Section({ id, title, icon, children, aside }: { id: string; title: stri
 function Row({ label, sub, children }: { label: string; sub?: string; children: ReactNode }): JSX.Element {
   return (
     <div className="look-row">
-      <div className="look-label"><div>{label}</div>{sub && <div className="muted small">{sub}</div>}</div>
+      <div className="look-label"><div>{label}</div>{sub && <div className="muted small" data-help>{sub}</div>}</div>
       <div className="look-control">{children}</div>
     </div>
   )
@@ -128,14 +129,30 @@ export function openLook(place: 'app' | 'desktop', section?: string): void {
 }
 
 const APP_INDEX = [
+  {id:'scrollbars',label:'Scrollbars',icon:'move'},
   { id: 'themes', label: 'Themes', icon: 'palette' }, { id: 'color', label: 'Color', icon: 'droplet' }, { id: 'surface', label: 'Surface', icon: 'layers' },
   { id: 'background', label: 'Background', icon: 'image' }, { id: 'shape', label: 'Shape', icon: 'shapes' },
   { id: 'text', label: 'Text', icon: 'type' }, { id: 'motion', label: 'Motion', icon: 'activity' }, { id: 'advanced', label: 'Advanced', icon: 'sliders-horizontal' }
 ]
 const DESK_INDEX = [
+  {id:'d-scrollbars',label:'Scrollbars',icon:'move'},
   { id: 'themes', label: 'Themes', icon: 'palette' }, { id: 'd-presets', label: 'Presets', icon: 'palette' }, { id: 'd-background', label: 'Surface', icon: 'layers' }, { id: 'd-edges', label: 'Edges', icon: 'shapes' },
   { id: 'd-text', label: 'Text and titles', icon: 'type' }, { id: 'd-spacing', label: 'Spacing', icon: 'move' }, { id: 'd-reset', label: 'Reset', icon: 'restore' }
 ]
+
+function ScrollbarFields({value,onChange}: {value?:ScrollbarStyle;onChange:(next:ScrollbarStyle)=>void}):JSX.Element {
+  const style=scrollbarStyle(value)
+  return <>
+    <Row label="Style"><Segmented small value={style.layout} options={[
+      {value:'rounded',label:'Rounded'},{value:'square',label:'Square'},{value:'hidden',label:'Hidden'}
+    ]} onChange={layout=>onChange({...style,layout})}/></Row>
+    {style.layout!=='hidden'&&<>
+      <Row label="Width"><Slider min={3} max={20} value={style.width} unit=" px" onChange={width=>onChange({...style,width})}/></Row>
+      <Row label="Minimum handle length"><Slider min={12} max={100} value={style.length} unit=" px" onChange={length=>onChange({...style,length})}/></Row>
+      <Row label="Handle transparency"><Slider min={0} max={100} value={100-style.opacity} unit="%" onChange={value=>onChange({...style,opacity:100-value})}/></Row>
+    </>}
+  </>
+}
 
 type DesktopStyleProps = {
   style: WidgetStyle
@@ -168,6 +185,9 @@ function DesktopAppearanceSections({ style, own, set, scoped }: DesktopStyleProp
     </Section>
     <Section id="d-text" title="Text and titles" icon="type">
       <StyleFields desktop part="text" style={style} inherit={own} set={set}/>
+    </Section>
+    <Section id="d-scrollbars" title="Scrollbars" icon="move">
+      <ScrollbarFields value={style.scrollbar} onChange={scrollbar=>set({scrollbar})}/>
     </Section>
     <Section id="d-spacing" title="Spacing" icon="move">
       <StyleFields desktop part="spacing" style={style} inherit={own} set={set}/>
@@ -571,6 +591,7 @@ export function AppearancePage(): JSX.Element {
             <Row label="Reduce motion" sub="Overrides everything above"><Toggle checked={s.reduceMotion} onChange={(v) => set((x) => { x.reduceMotion = v })} /></Row>
           </Section>
 
+          <Section id="scrollbars" title="Scrollbars" icon="move"><ScrollbarFields value={l.scrollbar} onChange={scrollbar=>setLook({scrollbar})}/></Section>
           <Section id="advanced" title="Advanced" icon="sliders-horizontal">
             <PreferenceGroup label="Custom CSS">
             <p className="muted small">For anything the settings don't cover. Applies to the app and the desktop panels (panels use the class <code>.dw</code>).</p>

@@ -383,7 +383,7 @@ export interface DbSchema { props: DbProp[]; views: DbView[] }
 
 // ---------- dashboards ----------
 export type WidgetType =
-  | 'screen-time' | 'word-definition'
+  | 'cpu' | 'ram' | 'disk' | 'shortcuts' | 'screen-time' | 'word-definition'
   | import('./lib/workflowBlocks').WorkflowType
   | import('../../shared/services').ServiceId
   | 'value' | 'chart' | 'progress' | 'tasks' | 'habits' | 'database' | 'calendar' | 'clock'
@@ -413,6 +413,7 @@ export type DeskMaterial = 'auto' | 'glass' | 'blur' | 'acrylic' | 'tint' | 'cle
 /** The look of every window, card and panel: clear glass, blurred glass, heavily frosted glass or solid. */
 export type Surface = 'clear' | 'glass' | 'solid'
 export interface WidgetStyle {
+  scrollbar?: import('../../shared/scrollbar').ScrollbarStyle
   shadowKind?: 'inner' | 'outer'
   shadowDepth?: number
   shadowSpread?: number
@@ -539,6 +540,7 @@ export interface Desktop {
 // ---------- appearance ----------
 export type Motion = 'off' | 'subtle' | 'normal' | 'lively'
 export interface Look {
+  scrollbar?: import('../../shared/scrollbar').ScrollbarStyle
   /** id of the theme preset this look started from */
   preset: string
   /** surface of the app and, unless panelSurface says otherwise, the desktop panels */
@@ -838,6 +840,8 @@ export interface Settings {
   longBreakMinutes: number
   longBreakEvery: number
   autoUpdate: boolean
+  showHelp?: boolean
+  updateSchedule?: 'daily' | 'startup' | 'manual'
   sounds: boolean
   notifications: boolean
   alerts?: { tasks?:boolean; focus?:boolean; habits?:boolean; reminders?:boolean; panels?:boolean; from?:string; until?:string; weekdays?:boolean }

@@ -284,7 +284,7 @@ export function useWeatherUnits(cfg: Cfg): boolean {
 
 // ---------- system ----------
 // Share readings between views of the same drive. Release the history when the last view closes.
-type SystemSample = { current: SysStats | null; history: SysStats[] }
+type SystemSample = { current: SysStats | null; history: (SysStats & {sampleAt:number})[] }
 const emptySample: SystemSample = {current:null, history:[]}
 function createSampler(drive: string) {
   let sample = emptySample
@@ -292,7 +292,7 @@ function createSampler(drive: string) {
   let timer: ReturnType<typeof setTimeout> | undefined
   async function poll(): Promise<void> {
     try {
-      const current = await api.sysStats(drive || undefined)
+      const current = {...await api.sysStats(drive || undefined),sampleAt:Date.now()}
       if (!listeners.size) return
       sample = { current, history: [...sample.history.slice(-59), current] }
       for (const listener of listeners) listener()
@@ -315,14 +315,15 @@ function createSampler(drive: string) {
   }
 }
 const samplers = new Map<string, ReturnType<typeof createSampler>>()
-export function useSys(drive: string): SystemSample {
+export function useSys(drive: string, enabled=true): SystemSample {
   const key = drive.toUpperCase()
   const subscribe = useCallback((listener: () => void) => {
+    if(!enabled)return ()=>{}
     const sampler = samplers.get(key) ?? createSampler(key)
     samplers.set(key, sampler)
     return sampler.subscribe(listener)
-  }, [key])
-  return useSyncExternalStore(subscribe, () => samplers.get(key)?.snapshot() ?? emptySample, () => emptySample)
+  }, [key,enabled])
+  return useSyncExternalStore(subscribe, () => enabled ? samplers.get(key)?.snapshot() ?? emptySample : emptySample, () => emptySample)
 }
 
 export const GB = (n: number): string => (n / 1024 ** 3).toFixed(n > 100 * 1024 ** 3 ? 0 : 1)

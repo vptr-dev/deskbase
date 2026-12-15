@@ -111,7 +111,7 @@ function saveWinState(w: BrowserWindow): void {
 
 // ---------- preferences needed before the renderer loads ----------
 const prefsFile = (): string => path.join(app.getPath('userData'), 'shell-prefs.json')
-interface ShellPrefs { material: Material; theme: 'system' | 'light' | 'dark'; closeToTray: boolean; quickAddHotkey: boolean; quickAddKey?:string; desktop: boolean; autostartSet: boolean }
+interface ShellPrefs { material: Material; theme: 'system' | 'light' | 'dark'; closeToTray: boolean; quickAddHotkey: boolean; quickAddKey?:string; desktop: boolean; autostartSet: boolean; lastUpdateDay?: string }
 const DEFAULT_PREFS: ShellPrefs = { material: 'mica', theme: 'system', closeToTray: false, quickAddHotkey: true, desktop: false, autostartSet: false }
 
 /** Panels belong on the desktop from sign-in: start with Windows (in the tray) unless turned off once. */
@@ -238,7 +238,6 @@ function createWindow(): void {
   }
 
   initUpdater(mainWindow,testBuild)
-  if (app.isPackaged && !testBuild) setTimeout(() => checkForUpdates(), 4000)
 }
 // ---------- tray & quick add ----------
 /** Brings the app window in front of other windows (Windows refuses focus() from the tray otherwise). */
@@ -480,7 +479,15 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('updater:status', () => getStatus())
-  ipcMain.handle('updater:check', () => { if (!testBuild) return checkForUpdates() })
+  ipcMain.handle('updater:check', async (_event, mode:unknown) => {
+    if(testBuild)return
+    if(mode==='daily'){
+      const today=new Date().toLocaleDateString('en-CA')
+      if(readPrefs().lastUpdateDay===today)return
+      writePrefs({lastUpdateDay:today})
+    }
+    return checkForUpdates()
+  })
   ipcMain.handle('updater:install', () => installUpdate())
 }
 

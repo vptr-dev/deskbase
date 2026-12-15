@@ -97,8 +97,12 @@ export function readOrSetAudio(direction: unknown, percent?: unknown, muted?: un
   return audioQueue
 }
 
-export async function readWifi(): Promise<WifiState | null> {
-  return powershell<WifiState>(`
+let wifiLast:{at:number;value:WifiState|null}|undefined
+let wifiPending:Promise<WifiState|null>|undefined
+export function readWifi(): Promise<WifiState | null> {
+  if(wifiLast&&Date.now()-wifiLast.at<10000)return Promise.resolve(wifiLast.value)
+  if(wifiPending)return wifiPending
+  wifiPending=powershell<WifiState>(`
 $adapters = @([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object NetworkInterfaceType -eq 'Wireless80211')
 $online = $adapters | Where-Object OperationalStatus -eq 'Up' | Select-Object -First 1
 $profile = $null
@@ -106,6 +110,18 @@ if ($online) {
   try { $profile = Get-NetConnectionProfile -InterfaceAlias $online.Name -ErrorAction Stop | Select-Object -First 1 } catch { }
 }
 $status = if ($online) { 'Connected' } elseif ($adapters.Count) { 'Disconnected' } else { 'No Wi-Fi adapter' }
-ConvertTo-Json -Compress @{ available=[bool]$adapters.Count; status=$status; name=$profile.Name }
-`)
+$ip = $null
+$stats = $null
+if ($online) {
+  $ip = $online.GetIPProperties().UnicastAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1
+  try { $stats = $online.GetIPv4Statistics() } catch { }
+}
+$address = if ($ip) { $ip.Address.ToString() }
+ConvertTo-Json -Compress @{
+  available=[bool]$adapters.Count; status=$status; name=$profile.Name; adapter=$online.Description;
+  ip=$address;
+  link=$online.Speed; received=$stats.BytesReceived; sent=$stats.BytesSent
+}
+`).then(value=>{wifiLast={at:Date.now(),value};return value}).finally(()=>{wifiPending=undefined})
+  return wifiPending
 }

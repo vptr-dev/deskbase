@@ -576,8 +576,8 @@ export function useSectionIndex(ids: string[], initial?: string): { body: React.
   return { body, active, go }
 }
 
-export function PreferenceGroup({ label, description, children }: { label: string; description?: string; children: ReactNode }): JSX.Element {
-  return <details className="preferences-group">
+export function PreferenceGroup({ label, description, children, initiallyOpen }: { label: string; description?: string; children: ReactNode; initiallyOpen?: boolean }): JSX.Element {
+  return <details className="preferences-group" open={initiallyOpen}>
     <summary><span>{label}{description && <small>{description}</small>}</span><Icon name="down" size={14} /></summary>
     <div className="preferences-group-body">{children}</div>
   </details>

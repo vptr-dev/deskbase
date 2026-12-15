@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
 
 export const meterShapes = [
   {value:'disk',label:'Disk'}, {value:'gauge',label:'Gauge'},
@@ -7,6 +7,68 @@ export const meterShapes = [
 ]
 export const isMeter = (value:unknown):boolean => meterShapes.some(shape=>shape.value===value)
 export type Reading = {label:string; fraction:number; text:string; detail?:string; hot?:boolean}
+
+const radial = new Set(['dial','disk','gauge','segment-ring'])
+const clamp = (value:number,min:number,max:number):number => Math.max(min,Math.min(max,value))
+type MeterDrag = {id:number;start:number;last:number|null;amount:number;cx:number;cy:number;width:number;height:number;vertical:boolean}
+
+export function DirectMeter({shape,value,min=0,max=100,step=1,label,disabled,sensitivity=1,format,onChange,children}:{
+  shape:string;value:number;min?:number;max?:number;step?:number;label:string;disabled?:boolean;sensitivity?:number
+  format?:(value:number)=>string;onChange:(value:number)=>void;children:(value:number)=>ReactNode
+}):JSX.Element {
+  const drag=useRef<MeterDrag|null>(null)
+  const [draft,setDraft]=useState<number>()
+  const displayed=clamp(draft??value,min,max)
+  const circular=radial.has(shape)
+  const position=(event:React.PointerEvent,active:MeterDrag):number=>circular
+    ? Math.atan2(event.clientX-active.cx,active.cy-event.clientY)
+    : active.vertical ? -event.clientY : event.clientX
+  const quantize=(n:number,origin=value):number=>clamp(Number((origin+Math.round((n-origin)/step)*step).toFixed(8)),min,max)
+  const finish=(commit:boolean):void=>{
+    if(!drag.current)return
+    const {start,amount}=drag.current
+    drag.current=null
+    if(commit && amount!==0){
+      const next=quantize(start+amount,start)
+      if(next!==start)onChange(next)
+    }
+    setDraft(undefined)
+  }
+  return <div className="direct-meter" role="slider" tabIndex={disabled?-1:0} aria-label={label}
+    aria-valuemin={min} aria-valuemax={max} aria-valuenow={displayed} aria-valuetext={format?.(displayed)} aria-disabled={disabled}
+    data-widget-action={disabled?undefined:'Adjust '+label}
+    onPointerDown={event=>{
+      if(disabled || event.button!==0 || drag.current)return
+      const box=event.currentTarget.getBoundingClientRect()
+      const vertical=shape==='column'
+      const active:MeterDrag={id:event.pointerId,start:displayed,last:null,amount:0,
+        cx:box.left+box.width/2,cy:box.top+box.height/2,width:box.width,height:box.height,vertical}
+      if(!circular || Math.hypot(event.clientX-active.cx,event.clientY-active.cy)>=5)active.last=position(event,active)
+      drag.current=active
+      event.currentTarget.focus({preventScroll:true})
+      event.currentTarget.setPointerCapture(event.pointerId)
+    }} onPointerMove={event=>{
+      const active=drag.current
+      if(!active || active.id!==event.pointerId)return
+      if(circular && Math.hypot(event.clientX-active.cx,event.clientY-active.cy)<5){active.last=null;return}
+      const next=position(event,active)
+      const delta=active.last===null?0:next-active.last
+      active.last=next
+      const advance=circular?Math.atan2(Math.sin(delta),Math.cos(delta))/(Math.PI*1.5):delta/Math.max(48,active.vertical?active.height:active.width)
+      active.amount=clamp(active.start+active.amount+advance*(max-min)*sensitivity,min,max)-active.start
+      setDraft(quantize(active.start+active.amount,active.start))
+    }} onPointerUp={event=>{if(event.pointerId===drag.current?.id)finish(true)}}
+    onLostPointerCapture={event=>{if(event.pointerId===drag.current?.id)finish(false)}}
+    onPointerCancel={event=>{if(event.pointerId===drag.current?.id)finish(false)}}
+    onKeyDown={event=>{
+      if(disabled)return
+      const change:Record<string,number>={ArrowLeft:-step,ArrowDown:-step,ArrowRight:step,ArrowUp:step,PageDown:-10*step,PageUp:10*step}
+      if(!(event.key in change)&&event.key!=='Home'&&event.key!=='End')return
+      event.preventDefault()
+      event.stopPropagation()
+      onChange(event.key==='Home'?min:event.key==='End'?max:quantize(displayed+change[event.key]))
+    }}>{children(displayed)}</div>
+}
 
 export function Meter({shape,fraction,text}:Pick<Reading,'fraction'|'text'> & {shape:string}):JSX.Element {
   const id = useId()
@@ -52,7 +114,7 @@ export function Meter({shape,fraction,text}:Pick<Reading,'fraction'|'text'> & {s
       {Array.from({length:11},(_,i)=><path key={i} d={i%2===0?'M56 15v6':'M56 15v3'} transform={'rotate('+(i*27-135)+' 56 52)'} stroke="currentColor" strokeOpacity=".6" strokeWidth="1.3"/>)}
       <path d="M53 24L56 16L59 24Z" fill={color} transform={'rotate('+(value*270-135)+' 56 52)'}/>
     </>}
-    <text x={column ? 79 : 56} y={horizontal ? 82 : disk || segmented || column ? 51 : 55} dominantBaseline="central" textAnchor="middle" fontSize={column ? Math.min(24, 80/Math.max(1,text.length)) : size} fontWeight="650" fill="currentColor" letterSpacing="-.6"
+    <text className="meter-value" x={column ? 79 : 56} y={horizontal ? 82 : disk || segmented || column ? 51 : 55} dominantBaseline="central" textAnchor="middle" style={{fontSize:`calc(${column?Math.min(24,80/Math.max(1,text.length)):size}px * var(--meter-text-scale,1))`}} fontWeight="650" fill="currentColor" letterSpacing="-.6"
       stroke={disk?'var(--bg)':'none'} strokeWidth=".6" paintOrder="stroke">{text}</text>
   </svg>
 }
@@ -62,9 +124,9 @@ export function Readouts({shape,items,columns=0}:{shape:string;items:Reading[];c
   return <div className="pk readout-board">
     <div className="readout-grid" style={columns ? {gridTemplateColumns:'repeat('+Math.min(items.length,columns)+',minmax(0,1fr))'} : undefined}>
       {items.map((reading,i)=><div key={i} className="readout-cell" data-hot={!!reading.hot}>
-        {Number.isFinite(reading.fraction) ? <Meter {...reading} shape={shape}/> : <b className="meter-plain">{reading.text}</b>}
-        <strong>{reading.label}</strong>
-        {showDetails && <small>{reading.detail || '\u00a0'}</small>}
+        {Number.isFinite(reading.fraction) ? <Meter {...reading} shape={shape}/> : <b className="meter-plain meter-value">{reading.text}</b>}
+        <strong className="meter-label">{reading.label}</strong>
+        {showDetails && <small className="meter-detail">{reading.detail || '\u00a0'}</small>}
       </div>)}
     </div>
   </div>

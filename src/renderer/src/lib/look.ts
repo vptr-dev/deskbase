@@ -1,3 +1,4 @@
+import { scrollbarVars } from '../../../shared/scrollbar'
 import type { Look, Settings } from '../types'
 import { DEFAULT_LOOK } from './defaults'
 
@@ -78,6 +79,7 @@ const quote = (f: string): string => (/^[\w-]+$/.test(f) ? f : `"${f.replace(/"/
 export function applyLook(root: HTMLElement, s: Settings, dark: boolean, windowsAccent: string | null = null): void {
   const l: Look = { ...DEFAULT_LOOK, ...(s.look ?? {}) }
   const set = (k: string, v: string): void => { if(root.style.getPropertyValue(k)!==v)root.style.setProperty(k,v) }
+  for(const [key,value] of Object.entries(scrollbarVars(l.scrollbar)))set(key,value)
   root.dataset.appSquare = String(!!l.squareUI)
   root.dataset.theme = dark ? 'dark' : 'light'
   root.dataset.density = s.density

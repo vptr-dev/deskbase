@@ -76,6 +76,8 @@ export interface Bridge {
     open(request: LaunchRequest): Promise<boolean>
   }
   launcherFiles: {
+    search(query:string,directory?:string): Promise<boolean>
+    runPowerShell(code:string): Promise<boolean>
     pick(mode: LauncherPickMode): Promise<string|null>
     list(directory:string, mode:'browse'|'recent'|'shortcuts', excluded:string[]): Promise<LauncherFile[]>
   }
@@ -166,7 +168,7 @@ export interface Bridge {
   }
   updater: {
     status(): Promise<UpdateStatus>
-    check(): Promise<void>
+    check(mode?:'daily'|'startup'): Promise<void>
     install(): Promise<void>
     onStatus(cb: (s: UpdateStatus) => void): () => void
   }
@@ -371,7 +373,7 @@ const browserBridge: Bridge = {
     set: async () => ({ monitors: [], error: 'Brightness control requires the Windows app.' }),
     resetSoftware: async () => ({ monitors: [], error: 'Software dimming requires the Windows app.' })
   },
-  launcherFiles: {pick:async()=>null,list:async()=>[]},
+  launcherFiles: {pick:async()=>null,list:async()=>[],search:async()=>false,runPowerShell:async()=>false},
   photoFolders: { pick: async () => null, list: async () => [], read: async () => null },
   screenTime: { read: async () => ({ available: false, enabled: false, total: 0, apps: [], days: [] }), enable: async () => false, clear: async () => false },
   launch: async (t) => { if (/^https?:/i.test(t)) window.open(t, '_blank'); return true },
@@ -440,7 +442,7 @@ export interface Backdrop { stamp: string; displays: { id: number; url: string }
 export interface DisplayInfo { id: number; label: string; primary: boolean; width: number; height: number; scale: number; bounds: Rect; workArea: Rect }
 export interface DeskSpec { id: string; x: number; y: number; w: number; h: number; minWidth?: number; minHeight?: number; displayId?: number | null; material: 'glass' | 'blur' | 'acrylic' | 'tint' | 'clear'; layer: 'desktop' | 'normal' | 'top'; radius: number; clickThrough: boolean; title: string; group?: string | null }
 export interface NetStats { supported: boolean; down: number; up: number; rx: number; tx: number; ip: string; online: boolean }
-export interface SysStats { cpu: number; ram: number; ramUsed: number; ramTotal: number; disk: number; diskFree: number; diskTotal: number; uptime: number }
+export interface SysStats { cpu: number; ram: number; ramUsed: number; ramTotal: number; disk: number; diskFree: number; diskTotal: number; uptime: number; cpuModel?:string; logicalCores?:number; architecture?:string; diskRoot?:string }
 export interface Place { name: string; region: string; country: string; lat: number; lon: number }
 export interface DeskMenuItem { id: string; label: string; checked?: boolean; type?: 'separator'; role?: 'cut' | 'copy' | 'paste'; submenu?: { id: string; label: string; checked?: boolean }[] }
 

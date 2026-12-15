@@ -26,6 +26,8 @@ export function DesktopLauncher({ kind, config, patchConfig, preview }: {
   const [status, setStatus] = useState('')
   const [showLibrary, setShowLibrary] = useState(false)
   const [opening, setOpening] = useState<string | null>(null)
+  const [launched,setLaunched]=useState<string>()
+  useEffect(()=>{if(!launched)return;const timer=setTimeout(()=>setLaunched(undefined),290);return()=>clearTimeout(timer)},[launched])
   const busy = useRef(false)
 
   useEffect(() => {
@@ -81,6 +83,7 @@ export function DesktopLauncher({ kind, config, patchConfig, preview }: {
     busy.current = false
     setOpening(null)
     if (!opened) { setStatus('Could not open ' + item.name + '. Check that it is installed or update its shortcut.'); return }
+    setLaunched(item.id)
     const last = Date.now()
     patchConfig(current => {
       if (item.shortcut && !current.shortcuts?.some(shortcut => shortcut.id === item.id)) return
@@ -95,7 +98,7 @@ export function DesktopLauncher({ kind, config, patchConfig, preview }: {
     return <div className="launcher-dock" data-labels={config.launcherLabels!==false}>
       <div className="launcher-dock-items" aria-label="Favourite shortcuts">
         {pinned.slice(0,maximum).map(item=><button key={item.id} type="button"
-          aria-label={'Open '+item.name} title={item.name} disabled={opening!==null} onClick={()=>void open(item)}>
+          aria-label={'Open '+item.name} title={item.name} data-launched={launched===item.id} disabled={opening!==null} onClick={()=>void open(item)}>
           <Icon name={item.icon} size={20}/>
           {config.launcherLabels!==false && <span>{item.name}</span>}
         </button>)}
@@ -144,7 +147,7 @@ export function DesktopLauncher({ kind, config, patchConfig, preview }: {
         const favorite = favorites.has(item.id)
         const concealed = hidden.has(item.id)
         return <div className="desktop-launcher-entry" key={item.id} role="listitem" data-widget-item={item.name}>
-          <button type="button" className="desktop-launcher-open" aria-label={'Open ' + item.name} title={item.name}
+          <button type="button" className="desktop-launcher-open" data-launched={launched===item.id} aria-label={'Open ' + item.name} title={item.name}
             disabled={concealed || opening !== null} data-item-action={games ? 'Launch game' : 'Open shortcut'} onClick={() => void open(item)}>
             <span className="desktop-launcher-icon"><Icon name={item.icon} size={18} /></span>
             {(config.launcherLabels!==false || config.launcherDetails!==false) && <span className="desktop-launcher-label">

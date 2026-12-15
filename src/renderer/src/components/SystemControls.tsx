@@ -30,6 +30,10 @@ export function SystemFields({ type,cfg,set }: { type:string; cfg:Record<string,
   return <>
     <Field layout label="Layout"><select aria-label="Layout" className="input" value={cfg.layout==='list'?'list':'grid'} onChange={event=>set('layout',event.target.value)}><option value="grid">Grid</option><option value="list">List</option></select></Field>
     {wifi && <Field layout label="Show network name"><Toggle checked={cfg.name!==false} onChange={value=>set('name',value)} /></Field>}
+    {wifi&&<Field label="Connection details"><div className="system-shortcut-settings">
+      {([['wifiAdapter','Adapter'],['wifiAddress','IPv4 address'],['wifiSpeed','Link speed'],['wifiTransfers','Data transferred']] as const).map(([key,label])=>
+        <label className="row gap-xs" key={key}><input type="checkbox" checked={cfg[key]??key==='wifiSpeed'} onChange={event=>set(key,event.target.checked)}/>{label}</label>)}
+    </div></Field>}
     <Field label="Shortcuts"><div className="system-shortcut-settings">{options.map(id=><label className="row gap-xs" key={id}><input type="checkbox" checked={selected.includes(id)}
       onChange={event=>set('shortcuts',event.target.checked?[...selected,id]:selected.filter(key=>key!==id))} />{systemSettings[id]}</label>)}</div></Field>
   </>
@@ -70,7 +74,7 @@ export function VolumePanel({ cfg,preview }: { cfg:Record<string,any>; preview?:
   return <div className="system-panel">
     {reading ? <>
       <div className="volume-control" data-shape={cfg.shape ?? 'rounded'}><LevelControl name={direction==='input'?'Microphone':'Output'} label="volume" value={reading.percent}
-        look={brightnessLooks.find(look=>look===cfg.look)??'slider'} showName disabled={!!preview} onChange={value=>update(value,reading.muted)} /></div>
+        look={brightnessLooks.find(look=>look===cfg.look)??'slider'} sensitivity={Number(cfg.meterSensitivity)||1} showName disabled={!!preview} onChange={value=>update(value,reading.muted)} /></div>
       <div className="row wrap gap-xs"><Button small disabled={!!preview} icon={reading.muted?'volume-x':'volume-2'} onClick={()=>update(reading.percent,!reading.muted)}>{reading.muted?'Unmute':'Mute'}</Button>
         {cfg.mixer!==false && <Button small disabled={!!preview} onClick={()=>void open('mixer')}>Mixer</Button>}</div>
     </>:<div className="muted small" role="status">{loaded?'Default audio device unavailable.':'Reading default audio device…'}</div>}
@@ -78,21 +82,37 @@ export function VolumePanel({ cfg,preview }: { cfg:Record<string,any>; preview?:
   </div>
 }
 
-export function NetworkControls({ cfg,preview,wifi }: { cfg:Record<string,any>; preview?:boolean; wifi?:boolean }): JSX.Element {
-  const [state,setState]=useState<WifiState|null>(preview?{available:true,status:'Connected',name:'Home network'}:null)
-  const [loaded,setLoaded]=useState(!!preview)
+const sampleWifi:WifiState={available:true,status:'Connected',name:'Home network',link:866000000,ip:'192.168.1.20'}
+export function useWifi(enabled:boolean,preview=false):{state:WifiState|null;loaded:boolean} {
+  const [state,setState]=useState<WifiState|null>(null)
+  const [loaded,setLoaded]=useState(false)
   useEffect(()=>{
-    if(!wifi||preview)return
+    if(!enabled||preview)return
     let live=true
     const refresh=async()=>{const value=await api.systemControls.wifi().catch(()=>null);if(live){setLoaded(true);setState(value)}}
     void refresh()
     const timer=setInterval(()=>void refresh(),15_000)
     return ()=>{live=false;clearInterval(timer)}
-  },[wifi,preview])
+  },[enabled,preview])
+  return preview?{state:sampleWifi,loaded:true}:{state:enabled?state:null,loaded:enabled&&loaded}
+}
+
+export function NetworkControls({ cfg,preview,wifi }: { cfg:Record<string,any>; preview?:boolean; wifi?:boolean }): JSX.Element {
+  const {state,loaded}=useWifi(!!wifi,preview)
   const ids=chosen(cfg.shortcuts,wifi?['wifi','networks','airplane']:['text','magnifier','filters','contrast','narrator','captions','keyboard','pointer'])
-  return <div className="system-panel">
+  const detail=(key:string,defaultOn=false)=>cfg[key]??(defaultOn||cfg.metricExpanded===true)
+  const transfer=(bytes:number)=> (bytes/1073741824).toFixed(2)+' GiB'
+  return <div className={wifi?'system-panel wifi-panel':'system-panel'}>
     {wifi && <div className="row gap-sm"><Icon name="wifi" size={20} /><div className="min0"><strong>{state?.status ?? (loaded?'Wi-Fi status unavailable':'Checking Wi-Fi…')}</strong>
       {cfg.name!==false && state?.name && <div className="muted small ellipsis">{state.name}</div>}</div></div>}
+    {wifi&&state?.available&&<dl className="wifi-readings">
+      {detail('wifiAdapter')&&state.adapter&&<div><dt>Adapter</dt><dd>{state.adapter}</dd></div>}
+      {detail('wifiSpeed',true)&&!!state.link&&<div><dt>Link speed</dt><dd>{Math.round(state.link/1000000)} Mbps</dd></div>}
+      {detail('wifiAddress')&&state.ip&&<div><dt>IPv4</dt><dd><button type="button" className="link small" title="Copy IP address" disabled={preview}
+        onClick={()=>void navigator.clipboard.writeText(state.ip!).then(()=>toast('IP address copied')).catch(()=>{})}>{state.ip}</button></dd></div>}
+      {detail('wifiTransfers')&&typeof state.received==='number'&&typeof state.sent==='number'&&
+        <div><dt>Transferred</dt><dd>{transfer(state.received)} received · {transfer(state.sent)} sent</dd></div>}
+    </dl>}
     <Shortcuts ids={ids} list={cfg.layout==='list'} disabled={preview} />
   </div>
 }

@@ -1,5 +1,8 @@
 import { SeriesPlot } from './SeriesPlot'
-import { Meter, Readouts, isMeter } from './DataMeters'
+import { ComputerShortcuts } from './ComputerShortcuts'
+import { HardwarePanel } from './HardwarePanels'
+import { isMetricPanel, usesCombinedMetrics } from '../lib/systemMetrics'
+import { DirectMeter, Meter, Readouts, isMeter } from './DataMeters'
 import { AppUsage, GraphicsPanel } from './PerformancePanels'
 import { isDesktopLauncher } from '../../../shared/desktop-launcher'
 import { requiresWindowsPanel } from '../../../shared/page-panel-sources'
@@ -37,7 +40,7 @@ import { Glyph, Icon } from './Icon'
 import { TaskSnooze } from "./TaskTiming"
 import { TaskRepeatEditor } from './TaskRepeatEditor'
 import { QuickAdd, TaskRow, useTaskDrawer } from './TaskItems'
-import { adjustValue } from './Values'
+import { adjustValue, setValueTo } from './Values'
 import { logHabit } from '../pages/HabitsPage'
 import { DaylightWidget, MonthWidget, RingClock, SectionsWidget, SystemWidget, TableWidget, TimerWidget, WeatherWidget } from './PanelKit'
 import { BatteryWidget, ClockStyles, DaylightStyles, LauncherWidget, MoonWidget, QuoteWidget, SearchWidget, StopwatchWidget, SystemStyles, TimeLeftWidget, WeatherStyles, WorldClockWidget, zoned, use24, dateLine, zoneCity } from './PanelKit2'
@@ -89,8 +92,9 @@ export const WIDGETS: { type: WidgetType; name: string; icon: string; desc: stri
   { type: 'accessibility', name: 'Accessibility', icon: 'settings', desc: 'Custom shortcuts for vision, hearing and input settings', w: 4, h: 3, group: 'More' },
   { type: 'mood-board', name: 'Mood board', icon: 'layout-grid', desc: 'A linked board from a page', w: 6, h: 4, group: 'More' },
   {type:'workspaces', name:'Workspace switcher', icon:'layout', desc:'Switch desktop workspaces', w:3,h:2,group:'Work',config:{pinnedEverywhere:true,look:'cycle'}},
+  { type:'shortcuts',name:'Computer shortcuts',icon:'terminal',desc:'Open files, folders, apps and saved PowerShell commands',w:4,h:2,group:'Work',config:{computerShortcuts:[]} },
   { type: 'launcher', name: 'Launcher', icon: 'rocket', desc: 'Open websites, apps, files and folders with one click', w: 4, h: 2, group: 'Work', config: { items: [], look: 'grid' } },
-  { type: 'search', name: 'Web search', icon: 'search', desc: 'Search the web from the desktop', w: 4, h: 1, group: 'Work', config: { engine: 'google' } },
+  { type: 'search', name: 'Search', icon: 'search', desc: 'Find local files, pages, tasks and apps or search the web', w: 4, h: 1, group: 'Work', config: { engine: 'google' } },
   { type: 'agenda', name: 'Agenda', icon: 'calendar-days', desc: 'The next days with tasks and times', w: 3, h: 4, group: 'Plan', config: { days: 5 } },
   { type: 'week', name: 'Week', icon: 'columns-3', desc: 'This week’s tasks and progress', w: 6, h: 2, group: 'Plan', config: {} },
   { type: 'calendar', name: 'Calendar', icon: 'calendar', desc: 'Browse dates, tasks and events across calendars', w: 5, h: 3, group: 'Plan', config: { list: true } },
@@ -104,9 +108,12 @@ export const WIDGETS: { type: WidgetType; name: string; icon: string; desc: stri
   { type: 'value', name: 'Tracked value', icon: 'gem', desc: 'Display a workspace value and adjust its counter', w: 3, h: 2, group: 'Track', config: { showChart: true, step: 1 } },
   { type: 'sections', name: 'Progress by section', icon: 'listChecks', desc: 'How far along each toggle or heading is, like subjects to revise', w: 3, h: 4, group: 'Track', config: { next: 3 } },
   { type: 'table', name: 'Table', icon: 'table', desc: 'A table from a page, with a total and the next due dates', w: 4, h: 3, group: 'Track', config: { table: 0 } },
+  { type:'cpu', name:'CPU', icon:'cpu', desc:'Processor load and uptime', w:3,h:2,group:'Track',config:{metricView:'graph'} },
+  { type:'ram', name:'Memory', icon:'activity', desc:'RAM use and capacity', w:3,h:2,group:'Track',config:{metricView:'bars'} },
+  { type:'disk', name:'Storage', icon:'hard-drive', desc:'Used and free space on a drive', w:3,h:2,group:'Track',config:{metricView:'text'} },
   { type: 'app-usage', name: 'App usage', icon: 'activity', desc: 'Top apps by RAM, CPU, GPU or video memory', w: 4, h: 3, group: 'Track', config: {} },
   { type: 'gpu', name: 'GPU', icon: 'cpu', desc: 'Graphics load, VRAM, temperature and engine activity', w: 4, h: 3, group: 'Track', config: {} },
-  { type: 'system', name: 'System', icon: 'cpu', desc: 'CPU, memory and storage with live meters and history', w: 2, h: 3, group: 'Track', config: {} },
+  { type: 'system', name: 'System', icon: 'cpu', desc: 'Combine hardware, network, battery and app readings', w: 4, h: 3, group: 'Track', config: { metricView:'graph' } },
   { type: 'dbchart', name: 'Database chart', icon: 'chart-pie', desc: 'Rows of a database as a donut, bars or a line, split by any property', w: 3, h: 3, group: 'Track', config: { kind: 'donut', fn: 'count' } },
   { type: 'activity', name: 'Activity', icon: 'grid', desc: 'Every day you got things done as a heatmap, with your streak', w: 4, h: 2, group: 'Track', config: { source: 'all', weeks: 20 } },
   { type: 'events', name: 'Events', icon: 'calendarSync', desc: 'What is next on your Google, Outlook or Apple calendars', w: 3, h: 4, group: 'Plan', config: { days: 14, count: 8 } },
@@ -116,7 +123,7 @@ export const WIDGETS: { type: WidgetType; name: string; icon: string; desc: stri
   { type: 'media', name: 'Now playing', icon: 'music', desc: 'What Spotify, your browser or any player is playing, with controls', w: 4, h: 2, group: 'More', config: { look: 'card' } },
   { type: 'github', name: 'GitHub', icon: 'pr', desc: 'Open issues and pull requests', w: 4, h: 4, group: 'Work', config: { show: 'all', count: 8 } },
   { type: 'deadlines', name: 'Coming up', icon: 'hourglass', desc: 'Deadlines, due tasks and dated rows with the days left', w: 3, h: 3, group: 'Plan', config: { days: 60, count: 6 } },
-  { type: 'network', name: 'Network', icon: 'wifi', desc: 'Download and upload speed with a live graph', w: 3, h: 2, group: 'Track', config: { graph: true } },
+  { type: 'network', name: 'Network', icon: 'wifi', desc: 'Download and upload speed with a live graph', w: 3, h: 2, group: 'Track', config: { graph: true, metricView:'graph' } },
   { type: 'battery', name: 'Battery', icon: 'battery', desc: 'Charge left and time remaining', w: 2, h: 2, group: 'Track', config: { look: 'ring' } },
   { type: 'dashboard', name: 'Dashboard', icon: 'layout-dashboard', desc: 'A whole dashboard page in one panel', w: 8, h: 6, group: 'More', config: {} },
   { type: 'page', name: 'Shortcut', icon: 'link', desc: 'Opens one of your pages', w: 2, h: 1, group: 'More', config: {} },
@@ -204,6 +211,7 @@ function ValueWidget({ cfg, choose }: { cfg: Record<string, any>; choose?: (id: 
   const weekStart = useData((d) => d.settings.weekStart)
   if (!v) return <ValueSource choose={choose} />
   const n = valueNow(v, weekStart)
+  const meter = isMeter(cfg.valueLook) && Boolean(v.goal) && cfg.valueGoal!==false
   const step = Number(cfg.step) || 1
   return (
     <div className="w-value">
@@ -211,12 +219,14 @@ function ValueWidget({ cfg, choose }: { cfg: Record<string, any>; choose?: (id: 
         <span className="w-value-icon" style={{ background: v.color }}><Glyph value={v.icon} fallback="gem" size={13} /></span>
         <span className="w-label ellipsis">{v.name}</span>
       </div>}
-      {isMeter(cfg.valueLook) && v.goal && cfg.valueGoal!==false ?
-        <Meter shape={cfg.valueLook} fraction={n/v.goal} text={formatValue(v,n)}/> : <div className="w-value-num glass-text">{formatValue(v, n, false)}<span className="w-unit">{v.unit}</span></div>}
+      {meter && v.goal ? cfg.valueControls!==false ?
+        <DirectMeter shape={cfg.valueLook} value={n} min={Math.min(0,n)} max={Math.max(v.goal,n+step)} step={Math.abs(step)} label={v.name} format={next=>formatValue(v,next)} onChange={next=>setValueTo(v.id,next)}>
+          {value=><Meter shape={cfg.valueLook} fraction={value/v.goal!} text={formatValue(v,value)}/>}
+        </DirectMeter> : <Meter shape={cfg.valueLook} fraction={n/v.goal} text={formatValue(v,n)}/> : <div className="w-value-num glass-text">{formatValue(v, n, false)}<span className="w-unit">{v.unit}</span></div>}
       {!isMeter(cfg.valueLook) && v.goal && cfg.valueGoal !== false ? <Progress value={n / v.goal} color={v.color} height={4} /> : null}
-      {(cfg.showChart !== false || cfg.valueControls !== false) && <div className="w-value-foot">
+      {(cfg.showChart !== false || !meter && cfg.valueControls !== false) && <div className="w-value-foot">
         {cfg.showChart !== false && <Sparkline values={valueSeries(v, Number(cfg.valueDays)||14, v.reset === 'never').map((x) => x.value)} width={110} height={30} color={v.color} />}
-        {cfg.valueControls !== false && <>
+        {!meter && cfg.valueControls !== false && <>
           <span className="spacer" />
           <button data-widget-action={'Subtract ' + step} className="w-step" onClick={() => adjustValue(v.id, -step)}><Icon name="minus" size={13} /></button>
           <button data-widget-action={'Add ' + step} className="w-step primary" onClick={() => adjustValue(v.id, step)}><Icon name="plus" size={13} /></button>
@@ -435,6 +445,24 @@ function AnalogClock({ now, seconds }: { now: Date; seconds: boolean }): JSX.Ele
       <circle cx="50" cy="50" r="2.6" className="pin" />
     </svg>
   )
+}
+
+function ClockPanel({cfg}:{cfg:Record<string,any>}):JSX.Element {
+  const rest=cfg.style==='ring'?<RingClock cfg={cfg}/>:!cfg.style||cfg.style==='digital'||cfg.style==='big'?<ClockWidget cfg={cfg}/>:<ClockStyles cfg={cfg}/>
+  return <div className="clock-composition" data-clock-align={cfg.clockAlign??'center'} data-clock-type={cfg.clockType??'system'}
+    data-clock-caption={cfg.clockCaption??'bottom'} data-clock-finish={cfg.clockFinish??'ink'}
+    style={{'--clock-scale':Math.max(.7,Math.min(1.3,(Number(cfg.clockScale)||100)/100))} as React.CSSProperties}>
+    {cfg.clockTitle&&<div className="clock-custom-label ellipsis">{cfg.clockTitle}</div>}
+    {rest}
+    {cfg.clockExtraZone&&<ClockSecondZone cfg={cfg}/>}
+  </div>
+}
+
+function ClockSecondZone({cfg}:{cfg:Record<string,any>}):JSX.Element {
+  const now=new Date(useTick(15000))
+  const city=zoned(now,cfg.clockExtraZone)
+  const time=city.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit',hour12:!use24(cfg)})
+  return <div className="clock-secondary"><span className="ellipsis">{zoneCity(cfg.clockExtraZone)}</span><time>{time}</time></div>
 }
 
 function ClockWidget({ cfg }: { cfg: Record<string, any> }): JSX.Element {
@@ -703,6 +731,7 @@ function WidgetContent({ w, setConfig, locked, desktop, preview, databaseDisplay
   }
   if (isDesktopLauncher(w.type)) return <DesktopLauncher key={w.id + ':' + w.type} kind={w.type === 'game-launcher' ? 'games' : 'apps'}
     config={c} patchConfig={patchConfig ?? (()=>{})} preview={preview} />
+  if (isMetricPanel(w.type) && usesCombinedMetrics(w.type,c)) return <HardwarePanel primary={w.type} cfg={c} preview={preview} set={locked?undefined:setConfig}/>
   if (isWorkflowType(w.type)) return <WorkflowBlock type={w.type} config={c} set={setConfig} locked={locked} />
   if (isService(w.type)) return <ListPanel cfg={c} kind={w.type} />
   switch (w.type) {
@@ -723,12 +752,12 @@ function WidgetContent({ w, setConfig, locked, desktop, preview, databaseDisplay
         : <div className="w-scroll"><DatabaseView dbId={c.dbId} viewId={c.viewId || undefined} embedded
             compact={!!c.appDatabaseCompact} hideToolbar={c.appDatabaseToolbar === false} /></div>
     case 'calendar': return <MonthWidget cfg={c} />
-    case 'clock': return c.style === 'ring' ? <RingClock cfg={c} /> : !c.style || c.style === 'digital' || c.style === 'big' ? <ClockWidget cfg={c} /> : <ClockStyles cfg={c} />
+    case 'clock': return <ClockPanel cfg={c}/>
     case 'weather': return !c.style || c.style === 'standard' ? <WeatherWidget cfg={c} /> : <WeatherStyles cfg={c} />
     case 'daylight': return !c.style || c.style === 'curve' ? <DaylightWidget cfg={c} /> : <DaylightStyles cfg={c} />
-    case 'app-usage': return <AppUsage cfg={c} />
+    case 'app-usage': return <AppUsage cfg={c} preview={preview} set={locked?undefined:setConfig}/>
     case 'gpu': return <GraphicsPanel cfg={c} />
-    case 'system': return isMeter(c.look) || ['numbers', 'graph', 'monitor'].includes(c.look) ? <SystemStyles cfg={c} /> : <SystemWidget cfg={c} />
+    case 'system': return c.metricExpanded?<SystemStyles cfg={{...c,look:'monitor',details:c.details!==false,net:c.net!==false,uptime:c.uptime!==false}}/>:isMeter(c.look) || ['numbers', 'graph', 'monitor'].includes(c.look) ? <SystemStyles cfg={c} /> : <SystemWidget cfg={c} />
     case 'worldclock': return <WorldClockWidget cfg={c} />
     case 'stopwatch': return <StopwatchWidget cfg={c} setConfig={setConfig} />
     case 'timeleft': return <TimeLeftWidget cfg={c} />
@@ -740,12 +769,13 @@ function WidgetContent({ w, setConfig, locked, desktop, preview, databaseDisplay
     case 'mood-board': return <MoodBoardPanel pageId={c.pageId} blockId={c.blockId} preview={preview} layout={c.boardPanelLayout} notes={c.boardStripNotes!==false} openButton={c.boardOpenButton !== false} />
     case 'workspaces': return <WorkspaceSwitcher config={c}/>
     case 'launcher': return <LauncherWidget cfg={c} id={w.id} preview={preview} />
-    case 'search': return <SearchWidget cfg={c} />
+    case 'shortcuts': return <ComputerShortcuts config={c} preview={preview}/>
+    case 'search': return <SearchWidget cfg={c} preview={preview}/>
     case 'quote': return <QuoteWidget cfg={c} setConfig={setConfig} />
     case 'word-definition': return <WordPanel config={c} set={setConfig} />
     case 'screen-time': return <ScreenTimePanel config={c} preview={preview} set={locked ? undefined : setConfig} />
     case 'battery': return <BatteryWidget cfg={c} />
-    case 'network': return <NetworkWidget cfg={c} />
+    case 'network': return c.metricExpanded ? <HardwarePanel primary="network" cfg={c} preview={preview} set={locked?undefined:setConfig}/> : <NetworkWidget cfg={c} />
     case 'dbchart': return <DbChartWidget cfg={c} />
     case 'activity': return <ActivityWidget cfg={c} />
     case 'deadlines': return <DeadlinesWidget cfg={c} />
@@ -786,6 +816,7 @@ export function widgetTitle(w: AnyWidget, d: AppData, desktop = false): string {
   switch (w.type) {
     case 'value': case 'progress': case 'stat': case 'clock': case 'countdown': case 'quickadd': case 'page': case 'focus': case 'image': case 'text': case 'dashboard': case 'week':
     case 'calendar': case 'weather': case 'daylight': case 'system': case 'timer':
+    case 'cpu': case 'ram': case 'disk': case 'shortcuts':
     case 'desktop-mode': case 'workspaces': case 'worldclock': case 'stopwatch': case 'timeleft': case 'moon': case 'search': case 'quote': case 'battery': case 'launcher': case 'network': case 'panel-toggle': return ''
     case 'button': case 'tracker': case 'word-definition': case 'screen-time': return ''
     case 'wishlist': return d.pages[w.config.pageId]?.title || 'Wishlist'

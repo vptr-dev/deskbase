@@ -435,7 +435,7 @@
 .instrument-dial:active :is(.instrument-pointer,.instrument-progress) { transition: none; }
 .reduce-motion .instrument-dial :is(.instrument-pointer,.instrument-progress) { transition:none; }
 @media (prefers-reduced-motion: reduce) { .instrument-dial :is(.instrument-pointer,.instrument-progress) { transition: none; } }
-.resize-panel-preview { display: grid; gap: 8px; min-width: 0; }
+.resize-panel-preview { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; min-width:0; }
 .resize-preview-box {
   position: relative;
   width: var(--preview-width);

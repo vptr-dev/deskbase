@@ -1,5 +1,5 @@
-import { Meter, isMeter } from './DataMeters'
-import { useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { DirectMeter, Meter, isMeter } from './DataMeters'
+import { useId, type CSSProperties, type ReactNode } from 'react'
 import { SOFTWARE_BRIGHTNESS_MAX, brightnessLooks, brightnessMethod, brightnessMethods, brightnessMonitorIds, brightnessPercent, brightnessShapes, type BrightnessLook, type BrightnessMethod, type MonitorBrightness } from '../../../shared/brightness'
 import { changeBrightness, clearDimming, refreshBrightness, useBrightnessMonitors } from '../lib/brightness'
 import { Button, Toggle } from './ui'
@@ -114,58 +114,19 @@ export function BrightnessFields({ cfg, set }: { cfg: Record<string, any>; set: 
   </>
 }
 
-function LevelDial({value, max, label, level, disabled, onChange}: {
-  value:number; max:number; label:string; level:string; disabled?:boolean; onChange:(value:number)=>void
-}): JSX.Element {
-  const drag = useRef<{id:number;x:number;y:number;start:number;latest:number}|null>(null)
-  const [draft, setDraft] = useState<number>()
-  const display = brightnessPercent(draft ?? value,max)
-  const fill = display / max
-  function finish(event: React.PointerEvent<HTMLDivElement>): void {
-    const active = drag.current
-    if (!active || active.id !== event.pointerId) return
-    drag.current = null
-    if (active.latest !== active.start) onChange(active.latest)
-    setDraft(undefined)
-  }
-  return <div className="instrument-dial" role="slider" tabIndex={disabled ? -1 : 0}
-    aria-label={label} aria-valuemin={0} aria-valuemax={max} aria-valuenow={display}
-    aria-valuetext={draft === undefined ? level : draft+'%'} aria-disabled={disabled}
-    style={{'--dial-turn':(-135+fill*270)+'deg'} as CSSProperties}
-    onPointerDown={event=>{
-      if (disabled || event.button !== 0 || drag.current) return
-      event.preventDefault()
-      event.currentTarget.focus({preventScroll:true})
-      event.currentTarget.setPointerCapture(event.pointerId)
-      drag.current={id:event.pointerId,x:event.clientX,y:event.clientY,start:display,latest:display}
-    }}
-    onPointerMove={event=>{
-      const active=drag.current
-      if (!active || active.id !== event.pointerId) return
-      const next=brightnessPercent(active.start + (event.clientX-active.x + active.y-event.clientY)/1.6,max)
-      if (next!==active.latest) { active.latest=next; setDraft(next) }
-    }}
-    onPointerUp={finish} onLostPointerCapture={finish}
-    onPointerCancel={()=>{drag.current=null;setDraft(undefined)}}
-    onKeyDown={event=>{
-      const increments:Record<string,number>={ArrowLeft:-1,ArrowDown:-1,ArrowRight:1,ArrowUp:1,PageDown:-10,PageUp:10}
-      const amount=increments[event.key]
-      if (disabled || amount === undefined && !['Home','End'].includes(event.key)) return
-      event.preventDefault()
-      event.stopPropagation()
-      onChange(event.key==='Home'?0:event.key==='End'?max:brightnessPercent(display+amount,max))
-    }}>
-    <svg className="instrument-scale" viewBox="0 0 100 100" aria-hidden="true">
+function DialFace({fill,text}: {fill:number;text:string}):JSX.Element {
+  return <span className="instrument-dial" aria-hidden="true" style={{'--dial-turn':(-135+fill*270)+'deg'} as CSSProperties}>
+    <svg className="instrument-scale" viewBox="0 0 100 100">
       <circle cx="50" cy="50" r="45" pathLength="100" transform="rotate(135 50 50)" strokeDasharray="75 100" className="instrument-track"/>
       <circle cx="50" cy="50" r="45" pathLength="100" transform="rotate(135 50 50)" strokeDasharray={(fill*75)+' 100'} className="instrument-progress"/>
     </svg>
     <span className="instrument-knob"><span className="instrument-pointer"/></span>
-    <strong className="instrument-value">{draft === undefined ? level : draft+'%'}</strong>
-  </div>
+    <strong className="instrument-value meter-value">{text}</strong>
+  </span>
 }
 
-export function LevelControl({ name, value, mixed, look, showName, disabled, onChange, max=100, label='brightness' }: {
-  name: string; value: number; max?:number; mixed?: boolean; look: BrightnessLook; showName: boolean; disabled: boolean; onChange: (percent: number) => void; label?: string
+export function LevelControl({ name, value, mixed, look, showName, disabled, onChange, max=100, sensitivity=1, label='brightness' }: {
+  name: string; value: number; max?:number; sensitivity?:number; mixed?: boolean; look: BrightnessLook; showName: boolean; disabled: boolean; onChange: (percent: number) => void; label?: string
 }): JSX.Element {
   const level = mixed ? 'Mixed' : value + '%'
   const bounded=brightnessPercent(value,max)
@@ -179,20 +140,21 @@ export function LevelControl({ name, value, mixed, look, showName, disabled, onC
     onClick={()=>onChange(brightnessPercent(bounded+direction*5,max))}
   />
   return <div className="brightness-control" data-look={look} style={{'--brightness-fill':fill*100+'%'} as CSSProperties}>
-    {showName && <span className="brightness-name ellipsis" title={name}>{name}</span>}
-    {isMeter(look) ? <div className="level-meter">
-      {nudge(-1)}<Meter shape={look} text={level} fraction={mixed ? 0 : fill}/>{nudge(1)}
-      {range()}
-    </div> : look==='dial' ? <div className="brightness-dial">
-      {nudge(-1)}<LevelDial label={name+' '+label} value={bounded} max={max} level={level} disabled={disabled} onChange={onChange}/>{nudge(1)}
-    </div> : look==='stepper' ? <div className="brightness-stepper">{nudge(-1)}<strong className="brightness-value">{level}</strong>{nudge(1)}</div> :
-      look==='presets' || look==='segments' ? <><strong className="brightness-value">{level}</strong><div className="brightness-levels">
+    {showName && <span className="brightness-name meter-label ellipsis" title={name}>{name}</span>}
+    {isMeter(look) || look==='dial' ? <DirectMeter shape={look} value={bounded} max={max} sensitivity={sensitivity}
+      label={name+' '+label} format={current=>current===bounded&&mixed?'Mixed levels':current+'%'} disabled={disabled} onChange={onChange}>
+      {current=>{
+        const text = current===bounded?level:current+'%'
+        return look==='dial' ? <DialFace fill={current/max} text={text}/> : <Meter shape={look} fraction={current/max} text={text}/>
+      }}
+    </DirectMeter> : look==='stepper' ? <div className="brightness-stepper">{nudge(-1)}<strong className="brightness-value meter-value">{level}</strong>{nudge(1)}</div> :
+      look==='presets' || look==='segments' ? <><strong className="brightness-value meter-value">{level}</strong><div className="brightness-levels">
         {[...(look==='presets'?[25,50,75,100]:[10,25,40,55,70,85,100]),...(max>100?[max]:[])].map(percent=><button type="button" key={percent}
           title={name+' at '+percent+'%'} aria-label={name+' at '+percent+'%'} aria-pressed={!mixed && value===percent}
           data-filled={!mixed && (look==='segments'?value>=percent:value===percent)} disabled={disabled} onClick={()=>onChange(percent)}>
           {look==='presets'?percent:<span aria-hidden />}
         </button>)}
-      </div></> : <><strong className="brightness-value">{level}</strong>{range(look==='vertical')}</>}
+      </div></> : <><strong className="brightness-value meter-value">{level}</strong>{range(look==='vertical')}</>}
   </div>
 }
 
@@ -219,8 +181,8 @@ export function BrightnessPanel({ cfg, preview }: { cfg: Record<string, any>; pr
     data.error ?? (selected && !detected.length ? 'Selected monitors are disconnected.' : unavailable)
   return <div className="brightness-panel" data-shape={shape} data-look={look} data-group={group}>
     {available.length>0 && (group ? <LevelControl name="Selected monitors" value={value} mixed={available.some(monitor=>displayed(monitor)!==value)}
-      look={look} max={max} showName={cfg.names!==false} disabled={!!preview} onChange={percent=>changeBrightness(method,available.map(monitor=>monitor.id),percent)} /> :
-      available.map(monitor=><LevelControl key={monitor.id} name={monitor.name} value={displayed(monitor)} mixed={false} look={look} max={max}
+      look={look} max={max} sensitivity={Number(cfg.meterSensitivity)||1} showName={cfg.names!==false} disabled={!!preview} onChange={percent=>changeBrightness(method,available.map(monitor=>monitor.id),percent)} /> :
+      available.map(monitor=><LevelControl key={monitor.id} name={monitor.name} value={displayed(monitor)} mixed={false} look={look} max={max} sensitivity={Number(cfg.meterSensitivity)||1}
         showName={cfg.names!==false} disabled={!!preview} onChange={percent=>changeBrightness(method,[monitor.id],percent)} />))}
     {!available.length && <div className="brightness-status muted small" role="status"><Icon name="sun" size={17} />{status}
       {data.loaded && !preview && (method==='auto' || method==='windows') && <Button small onClick={()=>void api.systemControls.open('display')}>Display settings</Button>}</div>}

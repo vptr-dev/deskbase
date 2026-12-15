@@ -11,7 +11,7 @@ import { emojiToIcon, isEmoji } from '../shared/emoji-icons'
 import { migratePagePanels } from '../shared/page-panel-sources'
 import type { AppData } from '../renderer/src/types'
 
-export const CURRENT_SCHEMA = 73
+export const CURRENT_SCHEMA = 75
 
 type Raw = Record<string, any>
 
@@ -447,6 +447,12 @@ migrations[71] = d => {
 
 // Screen Time periods and the optional software boost keep existing panel defaults.
 migrations[72] = d => d
+
+// New panel and appearance options are optional on existing workspaces.
+migrations[73] = d => d
+
+// System readings are optional. Panels without them use their saved hardware selections.
+migrations[74] = d => d
 
 export function migrate(input: Raw): { data: Raw; from: number; changed: boolean } {
   let data: Raw = input && typeof input === 'object' ? input : {}

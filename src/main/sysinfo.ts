@@ -5,7 +5,11 @@ import os from 'os'
 import path from 'path'
 
 /** Live numbers for the System panel: CPU, memory and disk use in percent. */
-export interface SysStats { cpu: number; ram: number; ramUsed: number; ramTotal: number; disk: number; diskFree: number; diskTotal: number; uptime: number }
+export interface SysStats { cpu: number; ram: number; ramUsed: number; ramTotal: number; disk: number; diskFree: number; diskTotal: number; uptime: number; cpuModel?:string; logicalCores?:number; architecture?:string; diskRoot?:string }
+
+const startupCpus=os.cpus()
+const cpuModel=startupCpus[0]?.model?.trim()
+const logicalCores=startupCpus.length
 
 let lastCpu: { idle: number; total: number } | null = null
 function cpuTimes(): { idle: number; total: number } {
@@ -43,14 +47,14 @@ export async function sysStats(drive?: string): Promise<SysStats> {
   let disk = 0
   let diskFree = 0
   let diskTotal = 0
+  const diskRoot = drive && /^[a-z]:?\\?$/i.test(drive) ? drive.slice(0, 1).toUpperCase() + ':\\' : path.parse(os.homedir()).root
   try {
-    const root = drive && /^[a-z]:?\\?$/i.test(drive) ? drive.slice(0, 1) + ':\\' : path.parse(os.homedir()).root
-    const s = await fs.promises.statfs(root)
+    const s = await fs.promises.statfs(diskRoot)
     diskTotal = s.blocks * s.bsize
     diskFree = s.bavail * s.bsize
     disk = diskTotal ? Math.round((1 - diskFree / diskTotal) * 100) : 0
   } catch { /* no disk info */ }
-  return { cpu, ram: Math.round((1 - free / total) * 100), ramUsed: total - free, ramTotal: total, disk, diskFree, diskTotal, uptime: os.uptime() }
+  return { cpu, ram: Math.round((1 - free / total) * 100), ramUsed: total - free, ramTotal: total, disk, diskFree, diskTotal, uptime: os.uptime(),cpuModel,logicalCores,architecture:os.arch(),diskRoot }
 }
 
 // ---------- network speed ----------
@@ -85,7 +89,17 @@ function netBytes(): Promise<{ rx: number; tx: number } | null> {
   })
 }
 
-export async function netStats(): Promise<NetStats> {
+let recentNet: { at:number; value:NetStats } | undefined
+let pendingNet: Promise<NetStats> | undefined
+
+export function netStats(): Promise<NetStats> {
+  if(pendingNet)return pendingNet
+  if(recentNet && Date.now()-recentNet.at<1200)return Promise.resolve(recentNet.value)
+  pendingNet=readNetStats().then(value=>{recentNet={at:Date.now(),value};return value}).finally(()=>{pendingNet=undefined})
+  return pendingNet
+}
+
+async function readNetStats(): Promise<NetStats> {
   const b = await netBytes()
   const ifs = Object.values(os.networkInterfaces()).flat().filter((x): x is os.NetworkInterfaceInfo => Boolean(x && !x.internal))
   const ip = ifs.find((x) => x.family === 'IPv4')?.address ?? ''

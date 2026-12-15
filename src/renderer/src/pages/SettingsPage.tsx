@@ -21,7 +21,7 @@ import { PlaceSearch } from '../components/PanelKit'
 import { purgeUnpinnedChats, useAssistant } from '../lib/assistant'
 
 function Row({ label, sub, children }: { label: string; sub?: string; children: React.ReactNode }): JSX.Element {
-  return <div className="set-row"><div className="set-label"><div>{label}</div>{sub && <div className="muted small">{sub}</div>}</div><div className="set-control">{children}</div></div>
+  return <div className="set-row"><div className="set-label"><div>{label}</div>{sub && <div className="muted small" data-help>{sub}</div>}</div><div className="set-control">{children}</div></div>
 }
 
 function StartWithWindows({ sub }: { sub?: string }): JSX.Element {
@@ -259,7 +259,10 @@ export function SettingsPage(): JSX.Element {
         <SideIndex className="look-index" items={SECTIONS} active={active} go={go} />
         <div className="settings-content" ref={body}>
           <details open className="set-section glass settings-disclosure" data-section="general">
-            <summary><h3>General</h3></summary>
+             <summary><h3>General</h3></summary>
+            <Row label="Descriptions and tooltips" sub="Show optional explanations beside settings and when hovering controls.">
+              <Toggle checked={s.showHelp!==false} onChange={value=>set(state=>{state.showHelp=value})}/>
+            </Row>
             <Row label="Weather location" sub={s.place?.name || 'For weather and daylight panels'}><PlaceSearch compact /></Row>
             <Row label="Default currency" sub="Used when you create a money tracker">
               <CurrencySelect label="Default currency" value={s.defaultCurrency} onChange={code => set(x => { x.defaultCurrency = code })} />
@@ -383,6 +386,12 @@ export function SettingsPage(): JSX.Element {
           </details>
           <details open className="set-section glass settings-disclosure" data-section="updates">
             <summary><h3>Updates</h3></summary>
+            <Row label="Check on startup" sub="Once a day checks on the first launch of each day.">
+              <select className="input" aria-label="Update check schedule" value={s.updateSchedule??'daily'} onChange={event=>{
+                const mode=event.target.value
+                set(state=>{state.updateSchedule=mode==='manual'||mode==='startup'?mode:'daily';state.autoUpdate=mode!=='manual'})
+              }}><option value="daily">Once a day</option><option value="startup">Every launch</option><option value="manual">Manually</option></select>
+            </Row>
             <Row label="Installed version"><span>{info?.version ?? 'Loading…'}</span></Row>
             <Row label="Update status" sub={updText(upd)}>
               {upd.state === 'ready' ? <Button small kind="primary" icon="download" onClick={() => confirmAction({
@@ -479,7 +488,7 @@ function updText(u: UpdateStatus): string {
     case 'ready': return 'Version ' + u.version + ' is ready. Restart when you are ready to install it.'
     case 'error': return `Could not check: ${u.message}`
     case 'dev': return 'Updates are off in development builds'
-    default: return 'Checks automatically on start'
+    default: return 'Ready to check for updates'
   }
 }
 

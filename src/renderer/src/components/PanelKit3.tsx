@@ -9,9 +9,10 @@ import { Glyph, Icon } from './Icon'
 type Cfg = Record<string, any>
 
 // ---------- network ----------
+export const networkPollMs = 1500
 const HISTORY = 40
 let netLast: NetStats | null = null
-let netHist: { down: number; up: number }[] = []
+let netHist: { down: number; up: number; at:number }[] = []
 let netTimer: ReturnType<typeof setInterval> | null = null
 const netSubs = new Set<() => void>()
 
@@ -19,21 +20,24 @@ async function pollNet(): Promise<void> {
   try {
     const s = await api.netStats()
     netLast = s
-    netHist = [...netHist, { down: s.down, up: s.up }].slice(-HISTORY)
+    netHist = [...netHist, { down: s.down, up: s.up, at:Date.now() }].slice(-81)
     netSubs.forEach((f) => f())
   } catch { /* try again next time */ }
 }
 
 function subscribeNet(cb: () => void): () => void {
   netSubs.add(cb)
-  if (!netTimer) { void pollNet(); netTimer = setInterval(() => { void pollNet() }, 1500) }
+  if (!netTimer) { void pollNet(); netTimer = setInterval(() => { void pollNet() }, networkPollMs) }
   return () => {
     netSubs.delete(cb)
     if (!netSubs.size && netTimer) { clearInterval(netTimer); netTimer = null }
   }
 }
 
-const useNet = (): NetStats | null => useSyncExternalStore(subscribeNet, () => netLast)
+const noNetwork=()=>()=>{}
+const emptyHistory:typeof netHist=[]
+export const useNet = (enabled=true): NetStats | null => useSyncExternalStore(enabled?subscribeNet:noNetwork, () => enabled?netLast:null,()=>null)
+export const useNetHistory=(enabled=true):typeof netHist=>useSyncExternalStore(enabled?subscribeNet:noNetwork,()=>enabled?netHist:emptyHistory,()=>emptyHistory)
 
 /** 1234567 bytes per second → "1.2 MB/s"; bits when asked. */
 export function rate(bytes: number, bits = false): string {
