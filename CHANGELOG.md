@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Combine CPU, memory, storage, network, GPU, battery, Wi-Fi, and app usage in one System panel. Choose the readings, order, display, colors, details and thresholds, and share the layout with a linked desktop panel.
+- Drag dials, disks, gauges, tiles, equalizers, capsules, columns and segment rings to adjust brightness, volume and Values with a goal.
+- Search pages, tasks, installed apps and games, File Explorer, and web sources. Open files, folders and apps from Computer shortcuts, or run a PowerShell command after confirmation.
+- Customize app, desktop and individual panel scrollbars. Select desktop panels with Ctrl or Shift, reset their position from the panel row, and drag the app from empty tab-bar space.
+- Choose daily startup update checks and hide optional help. Refine clock faces, Wi-Fi details, launcher feedback, sidebar motion and the quick Assistant.
+
 ## 1.18.0 — 2026-12-14
 
 - View Screen Time for the last 30 days, the last 365 days, or all time. Keep recorded history until it is cleared from Settings.
