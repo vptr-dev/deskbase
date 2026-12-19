@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Link a database to the first sheet of a local Excel file or import Excel, CSV, JSON and plain text once. Inspect entry properties and drag rows into order.
+- Choose which list fields to show, sort by date added and change the entry form.
+- Resize a panel in its preview, customize its background and scale, and set individual reminders and quiet hours. Ring clocks now use the available width.
+- Keep the software brightness layer out of the way when selecting text, typing and scrolling, including above 100%.
+- Save a page version every 20 grouped edits and preview cleanup across pages.
+- Connect an MCP server, inspect its tools and confirm calls. GitHub and Linear can switch to read-only MCP after a connection check, with API fallback.
+
 ## 1.19.0 — 2026-12-15
 
 - Combine CPU, memory, storage, network, GPU, battery, Wi-Fi, and app usage in one System panel. Choose the readings, order, display, colors, details and thresholds, and share the layout with a linked desktop panel.

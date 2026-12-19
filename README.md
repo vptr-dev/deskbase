@@ -1,31 +1,38 @@
-<p align="center"><img src="build/icon.png" width="80" alt=""></p>
+# Deskbase
 
-<h1 align="center">Deskbase</h1>
+Keep notes, task lists and dashboards in one Windows app. Put the parts you check often on your desktop, where you can use them without opening the whole workspace.
 
-<p align="center">A workspace for your pages, tasks and Windows desktop panels.</p>
+**[Download for Windows x64](https://github.com/vptr-dev/deskbase/releases/latest)** · [What's changed](CHANGELOG.md) · [Report a bug](https://github.com/vptr-dev/deskbase/issues)
 
-<p align="center"><strong><a href="https://github.com/vptr-dev/deskbase/releases/latest">Download for Windows</a></strong> · <a href="CHANGELOG.md">Changelog</a></p>
+Run `Deskbase-Setup-1.19.0.exe` from the release. Already installed? Open **Settings → Updates**.
 
-## Install
+<img src="docs/notes.png" width="49%" alt="A dark page with a cycling route and packing checklist"> <img src="docs/studio.png" width="49%" alt="A light dashboard with a calendar and ring clock">
 
-Download **`Deskbase-Setup-1.19.0.exe`** from the [latest release](https://github.com/vptr-dev/deskbase/releases/latest) and run it on 64-bit Windows. If you already use Deskbase, open **Settings → Updates** and choose **Restart to install** when the update is ready.
+## Start with a page
 
-## What you can do
+- Type `/` on a new line to add a checklist, heading, table or section. Drag a tab onto another tab to read two pages side by side.
+- On a dashboard, choose **Add panel**. Pick a calendar, clock or a view of an existing list. Use **Layout** to adjust the grid.
+- In a database, choose **Link Excel workbook** to follow saved changes to an `.xlsx` file. Give each row a unique first column. Deskbase reads the first sheet while the database is open. It keeps rows you remove from Excel.
 
-- **Build pages.** Type `/` for text, lists and titled sections. Open **Page settings** to change the layout, see history, or export. Use tabs to keep two pages open side by side.
-- **Put a page on your desktop.** Add a named page block as a panel. Changes to the original show up on the desktop, and you can open the source from the panel.
-- **Set up your desktop.** Add a photo slideshow, Now playing, screen time or a launcher. Keep a database visible, collapse it, or open it with a click.
+<img align="right" src="docs/calendar.png" width="165" alt="A separate dark calendar panel with today highlighted">
 
-Pages and desktop layouts are saved locally in `%APPDATA%\Deskbase\data`. Connected services and embeds use the network when enabled.
+## Put a panel on your desktop
 
-<details>
-<summary>Run from source</summary>
+Open **Desktop → Add panel**. In **Edit**, drag a panel to move it or drag an edge to resize it. Switch to **View** to use it. Right-click for settings. You can give a panel its own appearance and reset it to the desktop theme later.
 
-With Node.js 22 installed, run these commands from the repository folder.
+Pages and layouts live in `%APPDATA%\Deskbase\data`. Back up that folder with Deskbase closed. Connected services, weather, embeds and updates use the network.
 
-```sh
-npm ci
-npm run dev
-```
+<br clear="right">
 
-</details>
+## Run from source
+
+Use Windows, Node.js 22 and npm. From the repository root, run `npm ci` and then `npm run dev`.
+
+| Task | Command |
+| --- | --- |
+| Check types and build | `npm run typecheck` then `npm run build` |
+| Test service adapters | `npm run test:connections` |
+| Test native panels after building | `npm run test:widgets` |
+| Build a local installer in `dist/` | `npm run dist` |
+
+The Electron process lives in [src/main](src/main), the window API in [src/preload](src/preload), and the React UI in [src/renderer/src](src/renderer/src). Start with [shared code](src/shared) for data used on both sides.
