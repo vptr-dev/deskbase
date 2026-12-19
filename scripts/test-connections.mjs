@@ -51,10 +51,28 @@ fixture.youtube = ['UC_x5XG1OV2P6uZZ5FSM9Ttw', atom]
 fixture.arxiv = ['robotics', atom]
 try {
   const out = path.join(scratch, 'modules')
-  await build({ entryPoints: ['src/main/service-feeds.ts', 'src/main/trello.ts', 'src/shared/services.ts'], outdir: out, bundle: true, platform: 'node', format: 'cjs' })
+  await build({ entryPoints: ['src/main/service-feeds.ts', 'src/main/github-mcp.ts', 'src/main/trello.ts', 'src/shared/services.ts'], outdir: out, bundle: true, platform: 'node', format: 'cjs' })
   const require = createRequire(import.meta.url)
   const { serviceFeed } = require(path.join(out, 'main/service-feeds.js'))
   const { serviceIds, serviceInfo } = require(path.join(out, 'shared/services.js'))
+  const {githubMcpFeed,linearMcpFeed}=require(path.join(out,'main/github-mcp.js'))
+  const calls=[]
+  const issue={id:42,title:'Open issue',html_url:'https://github.com/deskbase/demo/issues/42',state:'open'}
+  const pull={id:43,title:'Open pull',html_url:'https://github.com/deskbase/demo/pull/43',state:'open'}
+  const connect=async(url,headers,run)=>run({callTool:async({name,arguments:args})=>{
+    calls.push({host:url.host,name,args,auth:headers.Authorization})
+    const result=name==='search_issues'?{items:[issue]}:name==='search_pull_requests'?{items:[pull]}:
+      name==='get_me'?{login:'deskbase'}:{issues:[{id:'x',identifier:'QA-1',title:'Assigned',status:'Open',url:'https://linear.app/test/issue/QA-1'}]}
+    return {content:[{type:'text',text:JSON.stringify(result)}]}
+  }})
+  const gh=await githubMcpFeed('fixture',['deskbase/demo'],connect)
+  assert.deepEqual(gh.items.map(item=>item.kind),['issue','pr'])
+  assert.ok(calls.filter(call=>call.host==='api.githubcopilot.com').every(call=>call.args.query.includes('repo:deskbase/demo')&&call.auth==='Bearer fixture'))
+  const linear=await linearMcpFeed('fixture',connect)
+  assert.equal(linear.items[0].title,'QA-1 Assigned')
+  assert.deepEqual(calls.at(-1).args,{assignee:'me',limit:50})
+  await assert.rejects(()=>githubMcpFeed('fixture',['bad repo'],connect),/Invalid repository/)
+
   assert.deepEqual(serviceIds.filter(k => !['codex','claude'].includes(k)).sort(), Object.keys(fixture).sort())
   for (const [id, [setting, response]] of Object.entries(fixture)) {
     const token = id === 'trello' ? 'a'.repeat(32) + ':' + 'b'.repeat(44) : id === 'jira' ? 'user@example.com:fixture-token' : 'fixture-token'

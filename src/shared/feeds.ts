@@ -3,13 +3,13 @@
 
 import type { ServiceId } from './services'
 
-export type ConnKind = ServiceId | 'notion' | 'calendar' | 'rss' | 'github' | 'mail' | 'todoist'
+export type ConnKind = ServiceId | 'notion' | 'calendar' | 'rss' | 'github' | 'mail' | 'todoist' | 'mcp'
 
 /** A mail account (IMAP). The password stays in the main process. */
 export interface MailAccount { preset: string; host: string; port: number; user: string }
 
 /** What the main process needs to fetch a connection. Secrets stay in the main process. */
-export interface ConnSpec { id: string; kind: ConnKind; url: string; repos: string[]; account?: MailAccount; folder?: string }
+export interface ConnSpec { id: string; kind: ConnKind; url: string; repos: string[]; transport?:'mcp'; account?: MailAccount; folder?: string }
 
 export interface FeedEvent {
   zone?: string
@@ -58,6 +58,7 @@ export interface FeedItem {
 }
 
 export interface FeedResult {
+  transport?:'mcp'|'rest'
   offlineAt?:number
   ok: boolean
   error?: string

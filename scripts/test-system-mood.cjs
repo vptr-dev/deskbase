@@ -187,6 +187,11 @@ async function test() {
   const { EmbeddedWidget, embeddablePanels, getData, redo, splitAtHeading, undo, WidgetBody, widgetTitle }=entry.exports
   const {officeWindow, ForecastTrend, panelRecipes, palettes, paletteStyle}=entry.exports
   const {parseCards, rankedApps, Meter, meterShapes, SeriesPlot}=entry.exports
+  const timerData=normalize({})
+  timerData.desktop.widgets.push({id:'qa-timer',type:'timer',title:'Tea',config:{endsAt:Date.now()+5000,notifyTimerEnd:true}})
+  assert.ok(entry.exports.allReminders(timerData).some(item=>item.key.startsWith('panel:qa-timer:timer:')&&item.text==='Tea'))
+  timerData.desktop.widgets[0].config.notifyTimerEnd=false
+  assert.ok(!entry.exports.allReminders(timerData).some(item=>item.key.startsWith('panel:qa-timer:timer:')))
   const {HardwarePanel,metricOptions,metricNames}=entry.exports
   const legacyMetrics=metricOptions({extraMetrics:['ram','network'],metricColors:{cpu:'#123456'}},'cpu')
   assert.deepEqual(legacyMetrics.map(row=>row.id),['cpu','ram','network'])
@@ -404,7 +409,7 @@ function testWorkspaces({ desktopAvailability, workspaceQuiet, allReminders, mig
       { ...panel, id: 'pinned', config: { pinnedEverywhere: true } }
     ] } }
   const { data: migrated } = migrate(prior)
-  assert.equal(migrated.schema, 75)
+  assert.equal(migrated.schema, 76)
   assert.equal(migrated.desktop.workspaces[0].lastDesktop, 'second')
   const original = normalize(migrated)
   assert.equal(original.settings.look.squareUI, false)

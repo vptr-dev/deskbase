@@ -366,11 +366,11 @@ export const DEFAULT_PRESETS: AssistantPreset[] = [
 ]
 export const DEFAULT_AI_SETTINGS: AssistantSettings = { instructions: '', access: 'ask', temperature: null, length: 'normal', effort: 'medium', presets: [] }
 
-const CONN_KINDS = [...serviceIds, 'notion', 'calendar', 'rss', 'github', 'mail', 'todoist']
+const CONN_KINDS = [...serviceIds, 'notion', 'calendar', 'rss', 'github', 'mail', 'todoist', 'mcp']
 function normalizeConnections(raw: any): Connection[] {
   if (!Array.isArray(raw)) return []
   return raw.filter((c) => c && typeof c === 'object' && typeof c.id === 'string' && CONN_KINDS.includes(c.kind)).map((c) => ({
-    id: c.id, kind: c.kind, name: typeof c.name === 'string' ? c.name : '', url: typeof c.url === 'string' ? c.url : '',
+    id: c.id, kind: c.kind, ...((c.kind==='github'||c.kind==='linear')&&c.transport==='mcp'?{transport:'mcp' as const}:{}), name: typeof c.name === 'string' ? c.name : '', url: typeof c.url === 'string' ? c.url : '',
     color: typeof c.color === 'string' ? c.color : '#0a84ff', repos: Array.isArray(c.repos) ? c.repos.filter((r: any) => typeof r === 'string') : [],
     createdAt: Number(c.createdAt) || Date.now(), pauseUntil:validDay(c.pauseUntil)?c.pauseUntil:undefined,
     offline:Object.fromEntries(Object.entries(obj(c.offline)).filter(([,v]:[string,any])=>typeof v?.signature==='string' && v.result?.ok===true && Number.isFinite(v.result.at)).slice(-6)), ...(c.off ? { off: true } : {}),

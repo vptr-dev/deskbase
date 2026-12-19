@@ -1,3 +1,6 @@
+import { parseCsv } from '../../../shared/markdown'
+import { moveBefore } from '../lib/util'
+import { ExcelLinkControls } from '../components/ExcelLinkControls'
 import { useContext } from 'react'
 import { LayoutViewContext } from '../components/ModeSwitch'
 import { useDropHighlight } from '../components/ui'
@@ -285,7 +288,9 @@ function PropHeader({ dbId, view, prop }: { dbId: string; view: DbView; prop: Db
     { label: 'Delete column', icon: 'trash', danger: true, onClick: () => deleteProp(dbId, prop.id) }
   ]
   return (
-    <div className="db-th" style={{ width: view.widths?.[prop.id] ?? 170 }} onContextMenu={e => {
+    <div className="db-th" style={{ width: view.widths?.[prop.id] ?? 170 }}
+      onDragOver={event=>{if(event.dataTransfer.types.includes('application/x-deskbase-column'))event.preventDefault()}}
+      onDrop={event=>{const key=event.dataTransfer.getData('application/x-deskbase-column');if(!key.startsWith(dbId+':'))return;event.preventDefault();updateDb(dbId,schema=>{moveBefore(schema.props,key.slice(dbId.length+1),prop.id)})}} onContextMenu={e => {
       e.preventDefault(); e.stopPropagation()
       setEl({ x: e.clientX, y: e.clientY })
     }} onKeyDown={e => {
@@ -296,7 +301,7 @@ function PropHeader({ dbId, view, prop }: { dbId: string; view: DbView; prop: Db
       {rename ? (
         <input className="db-input strong" autoFocus defaultValue={prop.name} onBlur={(e) => { const n = e.target.value.trim(); if (n) updateDb(dbId, (db) => { const p = db.props.find((x) => x.id === prop.id); if (p) p.name = n }); setRename(false) }} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') (e.target as HTMLInputElement).blur() }} />
       ) : (
-        <button className="db-th-btn" onClick={(e) => setEl(e.currentTarget)}><Icon name={propTypeInfo(prop.type).icon} size={13} /><span className="ellipsis">{prop.name}</span></button>
+        <button className="db-th-btn" draggable onDragStart={event=>event.dataTransfer.setData('application/x-deskbase-column',dbId+':'+prop.id)} onClick={(e) => setEl(e.currentTarget)}><Icon name={propTypeInfo(prop.type).icon} size={13} /><span className="ellipsis">{prop.name}</span></button>
       )}
       <ColResizer dbId={dbId} view={view} colId={prop.id} />
       {el && !formulaEl && <Popover anchor={el} onClose={() => { setEl(null); setInsert(null) }}>
@@ -329,9 +334,14 @@ function ColResizer({ dbId, view, colId }: { dbId: string; view: DbView; colId: 
 }
 
 // ---------- views ----------
+function RowProperties({row,onClose}:{row:Page;onClose:()=>void}):JSX.Element {
+  return <Modal title="Entry properties" onClose={onClose}><div className="modal-body"><dl><dt>Name</dt><dd>{row.title||'Untitled'}</dd><dt>Added</dt><dd>{new Date(row.createdAt).toLocaleString()}</dd><dt>Last edited</dt><dd>{new Date(row.updatedAt).toLocaleString()}</dd></dl></div></Modal>
+}
+
 function TableView({ dbId, db, view, rows, viewing }: { dbId: string; db: DbSchema; view: DbView; rows: Page[]; viewing: boolean }): JSX.Element {
   const props = db.props.filter((p) => !(view.hidden ?? []).includes(p.id))
   const [sel, setSel] = useState<string[]>([])
+  const [properties,setProperties]=useState<Page|null>(null)
   const [menu, setMenu] = useState<{ anchor: HTMLElement | { x: number; y: number }; row?: Page } | null>(null)
   const [addingProp, setAddingProp] = useState<false | 'end' | 'first'>(false)
   const openMenu = (anchor: HTMLElement | { x: number; y: number }, row?: Page): void => { setAddingProp(false); setMenu({ anchor, row }) }
@@ -355,7 +365,8 @@ function TableView({ dbId, db, view, rows, viewing }: { dbId: string; db: DbSche
             </div> : <PropHeader key={prop.id} dbId={dbId} view={view} prop={prop} />)}
         </div>
         {rows.map((r) => (
-          <div key={r.id} tabIndex={0} className={`db-tr ${live.includes(r.id) ? 'selected' : ''}`} onContextMenu={e => context(e, r)} onKeyDown={e => {
+          <div key={r.id} tabIndex={0} className={`db-tr ${live.includes(r.id) ? 'selected' : ''}`} onDragOver={event=>{if(!viewing&&!view.sort&&event.dataTransfer.types.includes('application/x-deskbase-row'))event.preventDefault()}}
+            onDrop={event=>{if(viewing||view.sort)return;const key=event.dataTransfer.getData('application/x-deskbase-row');if(!key.startsWith(dbId+':'))return;event.preventDefault();act(data=>{const ordered=rowsOf(data,dbId);if(moveBefore(ordered,key.slice(dbId.length+1),r.id))ordered.forEach((row,index)=>{row.rowOrder=index})})}} onContextMenu={e => context(e, r)} onKeyDown={e => {
             if (!viewing && e.key === 'Delete' && (e.target === e.currentTarget || (e.target as Element).matches('.db-row-check'))) {
               e.preventDefault()
               e.stopPropagation()
@@ -373,6 +384,7 @@ function TableView({ dbId, db, view, rows, viewing }: { dbId: string; db: DbSche
                 setSel(next)
                 selectRoutineItem(next.length===1?{pageId:dbId,kind:'row',id:next[0]}:null)
               }} />
+              {!viewing&&!view.sort&&<span className="drag-grip" title="Drag to reorder" draggable onDragStart={event=>event.dataTransfer.setData('application/x-deskbase-row',dbId+':'+r.id)}><Icon name="grip" size={14}/></span>}
               {r.icon && <Glyph value={r.icon} size={14} />}
               <input className="db-input strong" value={r.title} placeholder="Untitled" onChange={(e) => setRowProp(r.id, TITLE, e.target.value, 'title:' + r.id)} />
               <button className="db-open" onClick={e => openPageTab(r.id, e.altKey)} title="Open in a tab (Alt-click to open beside)"><Icon name="expand" size={12} /> Open</button>
@@ -381,10 +393,12 @@ function TableView({ dbId, db, view, rows, viewing }: { dbId: string; db: DbSche
           </div>
         ))}
       </div>
+      {properties&&<RowProperties row={properties} onClose={()=>setProperties(null)}/>}
       {menu && <Popover anchor={menu.anchor} onClose={() => setMenu(null)} width={215}>
         <Menu autoFocus onClose={() => { if (addingProp) setMenu(null) }} items={addingProp && !viewing ?
           PROP_TYPES.map(t => ({ label: t.name, icon: t.icon, onClick: () => addProp(dbId, t.type, undefined, addingProp === 'first' ? { id: TITLE, after: true } : undefined) })) : [
             ...(menu.row ? [
+              { label:'Properties', icon:'info', onClick:()=>{setProperties(menu.row!);setMenu(null)} },
               { label: 'Open row in a tab', icon: 'expand', onClick: () => { openPageTab(menu.row!.id); setMenu(null) } },
               { label: 'Open beside current tab', icon: 'columns', onClick: () => { openPageTab(menu.row!.id, true); setMenu(null) } },
               ...([false, true] as const).map(after => ({
@@ -430,7 +444,7 @@ function defaultsFromFilters(view: DbView): Record<string, any> {
 function Card({ row, db, view, dbId, draggable }: { row: Page; db: DbSchema; view: DbView; dbId: string; draggable?: boolean }): JSX.Element {
   const shown = db.props.filter((p) => (view.cardProps ?? db.props.map((x) => x.id)).includes(p.id) && p.id !== view.groupBy)
   return (
-    <div className="db-card glass" draggable={draggable} onDragStart={(e) => e.dataTransfer.setData('text/row', row.id)} onClick={e => openPageTab(row.id, e.altKey)}>
+    <div className="db-card glass" data-db-row={row.id} draggable={draggable} onDragStart={(e) => e.dataTransfer.setData('text/row', row.id)} onClick={e => openPageTab(row.id, e.altKey)}>
       {coverStyle(row.cover) && <div className="db-card-cover" style={coverStyle(row.cover)!} />}
       <div className="db-card-title">{row.icon && <><Glyph value={row.icon} size={14} /> </>}{row.title || <span className="muted">Untitled</span>}</div>
       {shown.map((p) => <PropView key={p.id} prop={p} v={cellValue(getData(), row, p)} />)}
@@ -477,7 +491,7 @@ function listFields(db: DbSchema, view: DbView, except?: string): DbProp[] {
 }
 
 function DatabaseListRow({ row, fields }: { row: Page; fields: DbProp[] }): JSX.Element {
-  return <button type="button" className="db-list-row" onClick={e => openPageTab(row.id, e.altKey)}>
+  return <button type="button" className="db-list-row" data-db-row={row.id} onClick={e => openPageTab(row.id, e.altKey)}>
     <span className="db-list-title">{row.icon ? <Glyph value={row.icon} size={14} /> : <Icon name="note" size={14} />} <span className="ellipsis">{row.title || 'Untitled'}</span></span>
     <span className="spacer" />
     {fields.map(p => <PropView key={p.id} prop={p} v={cellValue(getData(), row, p)} />)}
@@ -705,7 +719,7 @@ function CalendarView({ dbId, db, view, rows }: { dbId: string; db: DbSchema; vi
             onDoubleClick={() => addRow(dbId, { ...defaultsFromFilters(view), [dateProp.id]: k })}>
             <span className="db-cal-num">{parseDay(k).getDate()}</span>
             {rows.filter((r) => r.props?.[dateProp.id] === k).map((r) => (
-              <button key={r.id} className="db-cal-item" draggable onDragStart={(e) => e.dataTransfer.setData('text/row', r.id)} onClick={e => openPageTab(r.id, e.altKey)}>{r.title || 'Untitled'}</button>
+              <button key={r.id} className="db-cal-item" data-db-row={r.id} draggable onDragStart={(e) => e.dataTransfer.setData('text/row', r.id)} onClick={e => openPageTab(r.id, e.altKey)}>{r.title || 'Untitled'}</button>
             ))}
           </div>
         ))}
@@ -783,6 +797,80 @@ function ToolbarPop({ icon, label, active, children }: { icon: string; label: st
   )
 }
 
+function ImportDatabaseRows({dbId,onClose}:{dbId:string;onClose:()=>void}):JSX.Element {
+  const [text,setText]=useState('')
+  const [format,setFormat]=useState('csv')
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  const read=():string[][]=>{
+    if(format==='csv')return parseCsv(text)
+    if(format==='text')return [['Name'],...text.split(/\r?\n/).filter(line=>line.trim()).map(line=>[line.trim()])]
+    const values:unknown=JSON.parse(text)
+    if(!Array.isArray(values)||values.some(row=>!row||Array.isArray(row)||typeof row!=='object'))throw Error('Use a JSON array of objects.')
+    const columns=[...new Set(values.flatMap(row=>Object.keys(row)))]
+    return [columns,...values.map(row=>columns.map(key=>row[key]==null?'':typeof row[key]==='object'?JSON.stringify(row[key]):String(row[key])))]
+  }
+  const save=()=>{
+    try{
+      const [header,...rows]=read()
+      if(!header?.length||!rows.length)throw Error('Add a header and at least one row.')
+      if(rows.length>10000||header.length>100||rows.some(row=>row.length>header.length))throw Error('Use up to 10,000 rows and 100 columns with a header for each column.')
+      act(data=>{
+        const page=data.pages[dbId]
+        if(!page?.db||page.locked||page.deletedAt)return
+        const columns=header.slice(1).map((heading,index)=>{
+          const name=heading.trim()||'Column '+(index+2)
+          const existing=page.db!.props.find(prop=>prop.type==='text'&&prop.name===name)
+          if(existing)return existing.id
+          const id=uid()
+          page.db!.props.push({id,name,type:'text'})
+          return id
+        })
+        const last=rowsOf(data,dbId).at(-1)
+        const offset=(last?.rowOrder??last?.createdAt??-1)+1
+        const now=Date.now()
+        rows.forEach(([title,...cells],index)=>{
+          const id=uid()
+          const props=Object.fromEntries(columns.map((key,i)=>[key,cells[i]??'']))
+          data.pages[id]={id,title,icon:'',type:'doc',parentId:null,children:[],createdAt:now,updatedAt:now,deletedAt:null,
+            blocks:[{id:uid(),type:'p',text:''}],expanded:false,view:{},rowOf:dbId,rowOrder:offset+index,props}
+        })
+        page.updatedAt=now
+      })
+      onClose()
+    }catch(cause){setError(cause instanceof Error?cause.message:'Could not read the data.')}
+  }
+  return <Modal title="Import database rows" onClose={onClose}><div className="modal-body">
+    <label>Format<select className="input" value={format} onChange={event=>setFormat(event.target.value)}><option value="csv">Spreadsheet or CSV</option><option value="json">JSON records</option><option value="text">Plain text, one entry per line</option></select></label>
+    <label>Choose file<input type="file" accept=".xlsx,.csv,.json,.txt" disabled={busy} onChange={event=>{
+      const file=event.currentTarget.files?.[0];if(!file)return
+      if(file.size>5_000_000){setError('Choose a file smaller than 5 MB.');return}
+      const extension=file.name.split('.').at(-1)?.toLowerCase()
+      setError('')
+      if(extension==='xlsx'){
+        setBusy(true)
+        void (async()=>{
+          const {Workbook}=await import('exceljs')
+          const book=new Workbook()
+          await book.xlsx.load(await file.arrayBuffer())
+          const sheet=book.worksheets[0]
+          if(!sheet||sheet.rowCount>10001||sheet.columnCount>100)throw Error('Choose a workbook with up to 10,000 data rows and 100 columns.')
+          const lines:string[]=[]
+          sheet.eachRow({includeEmpty:false},row=>{
+            lines.push(Array.from({length:sheet.columnCount},(_,index)=>'"'+row.getCell(index+1).text.replace(/"/g,'""')+'"').join(','))
+          })
+          setFormat('csv');setText(lines.join('\n'))
+        })().catch(cause=>setError(cause instanceof Error?cause.message:'Could not read the workbook.')).finally(()=>setBusy(false))
+        return
+      }
+      setFormat(extension==='json'?'json':extension==='txt'?'text':'csv')
+      void file.text().then(setText).catch(()=>setError('Could not read the file.'))
+    }}/></label>
+    <label>Or paste the data<textarea className="input" rows={8} disabled={busy} value={text} onChange={event=>setText(event.target.value)}/></label>
+    {error&&<p role="alert">{error}</p>}
+  </div><div className="modal-foot"><Button onClick={onClose}>Cancel</Button><Button kind="primary" disabled={busy||!text.trim()} onClick={save}>Import rows</Button></div></Modal>
+}
+
 // ---------- the database ----------
 /** A database with its views. Used as a page and inside dashboard widgets. */
 export function DatabaseView({ dbId, viewId, embedded, layoutReadOnly, hideToolbar, compact }: {
@@ -795,6 +883,9 @@ export function DatabaseView({ dbId, viewId, embedded, layoutReadOnly, hideToolb
   const [q, setQ] = useState('')
   const [viewEl, setViewEl] = useState<{ el: HTMLElement; id: string } | null>(null)
   const [addEl, setAddEl] = useState<HTMLElement | null>(null)
+  const [importing,setImporting]=useState(false)
+  const [recordMenu,setRecordMenu]=useState<{point:{x:number;y:number};row:Page}|null>(null)
+  const [record,setRecord]=useState<Page|null>(null)
   const [tplEl, setTplEl] = useState<HTMLElement | null>(null)
   const renaming = useRef<string | null>(null)
   const [, force] = useState(0)
@@ -844,6 +935,13 @@ export function DatabaseView({ dbId, viewId, embedded, layoutReadOnly, hideToolb
   }
   return (
     <div className={'db' + (embedded ? ' embedded' : '') + (appearance.stripe ? ' db-striped' : '')}
+      onContextMenu={event=>{
+        if(event.defaultPrevented||!(event.target instanceof Element))return
+        const id=event.target.closest<HTMLElement>('[data-db-row]')?.dataset.dbRow
+        const row=shown.find(item=>item.id===id)
+        if(!row)return
+        event.preventDefault();event.stopPropagation();setRecordMenu({point:{x:event.clientX,y:event.clientY},row})
+      }}
       data-db-border={appearance.border === false ? 'off' : 'on'} data-db-density={compact ? 'compact' : appearance.density ?? 'comfortable'}
       style={appearance.corners === undefined ? undefined : { '--db-rounding': appearance.corners + 'px' } as React.CSSProperties}>
       {!hideToolbar && <div className="db-toolbar">
@@ -925,11 +1023,16 @@ export function DatabaseView({ dbId, viewId, embedded, layoutReadOnly, hideToolb
         {view.type === 'chart' && <ToolbarPop icon="chart-pie" label="Chart"><ChartSettings dbId={dbId} db={db} view={view} /></ToolbarPop>}
         <ToolbarPop icon="eye" label="Properties"><PropsEditor dbId={dbId} db={db} view={view} /></ToolbarPop>
         </>}
+        {!viewing&&<Button small icon="upload" onClick={()=>setImporting(true)}>Import rows</Button>}
+        {importing&&<ImportDatabaseRows dbId={dbId} onClose={()=>setImporting(false)}/>}
         <span className="split-btn">
           <Button small kind="primary" icon="plus" onClick={() => { const id = addRow(dbId, defaultsFromFilters(view)); if (view.type !== 'table') openPage(id) }}>New</Button>
           <Button small kind="primary" icon="down" title="Templates" onClick={(e) => setTplEl(e.currentTarget as HTMLElement)} />
         </span>
       </div>}
+      {recordMenu&&<Popover anchor={recordMenu.point} onClose={()=>setRecordMenu(null)}><Menu autoFocus onClose={()=>setRecordMenu(null)} items={[{label:'Properties',icon:'info',onClick:()=>setRecord(recordMenu.row)}]}/></Popover>}
+      {record&&<RowProperties row={record} onClose={()=>setRecord(null)}/>}
+      <ExcelLinkControls dbId={dbId} link={page.view?.excelLink} enabled={!viewing&&!embedded}/>
       {view.type === 'table' && <TableView dbId={dbId} db={db} view={view} rows={shown} viewing={viewing} />}
       {view.type === 'board' && <BoardView dbId={dbId} db={db} view={view} rows={shown} />}
       {view.type === 'gallery' && <GalleryView dbId={dbId} db={db} view={view} rows={shown} />}

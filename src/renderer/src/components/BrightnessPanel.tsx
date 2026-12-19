@@ -179,7 +179,7 @@ export function BrightnessPanel({ cfg, preview }: { cfg: Record<string, any>; pr
     method==='software' ? 'No screens are available to dim.' : 'No displays support brightness control. Try Software dimming in panel settings.'
   const status = !data.loaded ? 'Detecting displays…' : selected?.length === 0 ? 'Choose a monitor in panel settings.' :
     data.error ?? (selected && !detected.length ? 'Selected monitors are disconnected.' : unavailable)
-  return <div className="brightness-panel" data-shape={shape} data-look={look} data-group={group}>
+  return <div className="brightness-panel" data-shape={shape} data-look={look} data-group={group} data-control-background={cfg.controlBackground===false?'none':undefined}>
     {available.length>0 && (group ? <LevelControl name="Selected monitors" value={value} mixed={available.some(monitor=>displayed(monitor)!==value)}
       look={look} max={max} sensitivity={Number(cfg.meterSensitivity)||1} showName={cfg.names!==false} disabled={!!preview} onChange={percent=>changeBrightness(method,available.map(monitor=>monitor.id),percent)} /> :
       available.map(monitor=><LevelControl key={monitor.id} name={monitor.name} value={displayed(monitor)} mixed={false} look={look} max={max} sensitivity={Number(cfg.meterSensitivity)||1}

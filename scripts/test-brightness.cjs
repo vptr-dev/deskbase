@@ -62,26 +62,32 @@ async function test() {
       isDestroyed(){return Boolean(this.destroyed)}
       destroy(){this.destroyed=true}
       setBackgroundColor(value){this.color=value}
-      setOpacity(value){this.opacity=value}
+      setOpacity(value){this.opacity=value;nativeStyle=0}
       setIgnoreMouseEvents(value){this.clickThrough=value}
       setAlwaysOnTop(){}
+      moveTop(){}
       on(){}
       async loadURL(){}
-      showInactive(){this.visible=true}
+      getNativeWindowHandle(){return Buffer.alloc(8,1)}
+      showInactive(){this.visible=true;nativeStyle=0}
     }
     const displayApi={getPrimaryDisplay:()=>display,getAllDisplays:()=>[display],on(){}}
-    const native=await esbuild.build({entryPoints:['src/main/software-brightness.ts'],bundle:true,platform:'node',write:false,external:['electron']})
+    let nativeStyle=0
+    const mockKoffi={load:()=>({func:name=>name.includes('GetWindowLong')?()=>nativeStyle:(_window,_index,value)=>{nativeStyle=value}})}
+    const native=await esbuild.build({entryPoints:['src/main/software-brightness.ts'],bundle:true,platform:'node',write:false,external:['electron','koffi']})
     const overlayEntry=new Module('software-brightness-qa',module)
-    overlayEntry.require=id=>id==='electron'?{BrowserWindow:FakeWindow,screen:displayApi}:require(id)
+    overlayEntry.require=id=>id==='electron'?{BrowserWindow:FakeWindow,screen:displayApi}:id==='koffi'?mockKoffi:require(id)
     overlayEntry._compile(native.outputFiles[0].text,'software-brightness-qa.cjs')
     const {setSoftwareBrightness,readSoftwareBrightness}=overlayEntry.exports
     await setSoftwareBrightness(['software:12'],75)
     const [layer]=layers
     assert.ok(layer.visible && layer.clickThrough)
+    assert.equal(nativeStyle&0x080800a0,0x080800a0)
     assert.equal(layer.color,'#000000')
     assert.equal(layer.opacity,.2)
     assert.equal((await setSoftwareBrightness(['software:12'],125)).monitors[0].percent,125)
     assert.equal(layer.color,'#ffffff')
+    assert.equal(nativeStyle&0x080800a0,0x080800a0)
     assert.equal(layer.opacity,.2)
     assert.equal(layers.length,1)
     await setSoftwareBrightness(['software:12'],100)

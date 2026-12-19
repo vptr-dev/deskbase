@@ -99,6 +99,10 @@
 .level-meter {display:grid;grid-column:1/-1;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:4px 8px;justify-items:center}
 .level-meter .data-meter {height:clamp(46px,calc(100cqh - 74px),148px)}
 .level-meter .btn {min-width:24px;border-radius:var(--brightness-corner)}
+:is(.brightness-panel,.volume-control)[data-control-background=none] .brightness-control { background:transparent; border-color:transparent; box-shadow:none; }
+:is(.brightness-panel,.volume-control)[data-control-background=none] .instrument-knob { background:transparent; box-shadow:none; }
+.drag-grip { cursor:grab; display:inline-flex; flex:none; }
+.drag-grip:active { cursor:grabbing; }
 .brightness-control:has(.level-meter) {padding:4px 8px;gap:2px}
 .brightness-control:has(.level-meter) .brightness-name {grid-column:1/-1;justify-self:center;max-width:100%}
 .level-meter .brightness-range {height:15px}

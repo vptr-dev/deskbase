@@ -11,7 +11,7 @@ import { emojiToIcon, isEmoji } from '../shared/emoji-icons'
 import { migratePagePanels } from '../shared/page-panel-sources'
 import type { AppData } from '../renderer/src/types'
 
-export const CURRENT_SCHEMA = 75
+export const CURRENT_SCHEMA = 76
 
 type Raw = Record<string, any>
 
@@ -453,6 +453,9 @@ migrations[73] = d => d
 
 // System readings are optional. Panels without them use their saved hardware selections.
 migrations[74] = d => d
+
+// Older entries may lack timestamps and the new list and notification preferences.
+migrations[75] = d => d
 
 export function migrate(input: Raw): { data: Raw; from: number; changed: boolean } {
   let data: Raw = input && typeof input === 'object' ? input : {}

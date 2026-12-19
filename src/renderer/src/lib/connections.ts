@@ -14,6 +14,7 @@ import { SERVICES } from '../../../shared/services'
 
 export const CONN_INFO: Record<ConnectionKind, { name: string; icon: string; desc: string }> = {
   ...SERVICES,
+  mcp: {name:'MCP server',icon:'plug',desc:'Connect to a Streamable HTTP MCP server'},
   calendar: { name: 'Calendar', icon: 'calendarSync', desc: 'Google Calendar or an iCal link from any provider' },
   rss: { name: 'News feed', icon: 'rss', desc: 'Any RSS or Atom feed: blogs, news, YouTube channels' },
   github: { name: 'GitHub', icon: 'pr', desc: 'Open issues and pull requests' },
@@ -33,7 +34,7 @@ export const useFeeds = create<{ results: Record<string, FeedResult>; busy: Reco
 
 const feedKey=(id:string,folder?:string):string=>folder && folder.toUpperCase()!=='INBOX'?JSON.stringify([id,folder]):id
 export const specOf = (c: Connection,folder?:string): ConnSpec => ({
-  id:c.id,kind:c.kind,url:c.url,repos:c.repos,...(c.account?{account:{...c.account}}:{}),...(folder?{folder}:{})
+  id:c.id,kind:c.kind,url:c.url,repos:c.repos,...(c.transport?{transport:c.transport}:{}),...(c.account?{account:{...c.account}}:{}),...(folder?{folder}:{})
 })
 const signature=(conn:Connection,folder?:string)=>JSON.stringify(specOf(conn,folder))
 export const pausedFeed=(c:Connection):boolean=>!!c.pauseUntil && c.pauseUntil>=today()
@@ -44,6 +45,7 @@ function offlineResult(c:Connection,folder?:string):FeedResult|undefined {
 }
 const latestRequest = new Map<string, symbol>()
 export async function loadFeed(c: Connection, force = false, folder?:string): Promise<FeedResult> {
+  if(c.kind==='mcp')return {ok:false,at:Date.now(),error:'Open Connections to use this MCP server.'}
   const id=feedKey(c.id,folder)
   if(!force && pausedFeed(c))return useFeeds.getState().results[id] || offlineResult(c,folder) || {ok:false,at:Date.now(),error:'Refresh paused'}
   const request=Symbol()

@@ -1,3 +1,4 @@
+import { githubMcpFeed,linearMcpFeed,withMcp } from './github-mcp'
 import { googleCalendar } from './google-calendar'
 // Connections: calendar feeds, news feeds, GitHub and the Notion API. Tokens are encrypted with
 // the OS keychain (safeStorage) in connections.json and never reach the renderer or exports.
@@ -69,6 +70,9 @@ async function text(url: string, headers: Record<string, string> = {}): Promise<
 
 async function github(spec: ConnSpec): Promise<FeedResult> {
   const token = await credential(spec.kind,spec.id)
+  if(spec.transport==='mcp'&&token){
+    try{return await githubMcpFeed(token,spec.repos.filter(Boolean))}catch{/* Keep the feed available through REST. */}
+  }
   const headers: Record<string, string> = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(token ? { Authorization: `Bearer ${token}` } : {}) }
   const get = async (p: string): Promise<any> => JSON.parse(await text('https://api.github.com' + p, headers))
   let title: string | undefined
@@ -79,7 +83,7 @@ async function github(spec: ConnSpec): Promise<FeedResult> {
     ? (await Promise.all(repos.map(async (r) => githubItems(await get(`/repos/${r}/issues?state=open&per_page=40&sort=updated`), r)))).flat()
     : githubItems(await get('/issues?filter=all&state=open&per_page=60&sort=updated'))
   items.sort((a, b) => (b.date ?? 0) - (a.date ?? 0))
-  return { ok: true, at: Date.now(), title: title ?? repos.join(', '), items }
+  return { ok: true, at: Date.now(), title: title ?? repos.join(', '), items, transport:'rest' }
 }
 
 const accountRefresh = new Map<string, Promise<MailGrant>>()
@@ -209,7 +213,14 @@ async function fetchSpec(spec: ConnSpec): Promise<FeedResult> {
       const r = parseFeed(body)
       return { ok: true, at: Date.now(), title: r.title, items: r.items.slice(0, 80) }
     }
-    if (isService(spec.kind)) return await serviceFeed(spec.kind, spec.url, await credential(spec.kind,spec.id) || '', (url, init) => net.fetch(url, init), Boolean(readSecrets(providerFile())[spec.id]))
+    if (isService(spec.kind)) {
+      const token=await credential(spec.kind,spec.id)||''
+      if(spec.kind==='linear'&&spec.transport==='mcp'&&token){
+        try{return await linearMcpFeed(token)}catch{/* Preserve the Linear feed through its API. */}
+      }
+      const result=await serviceFeed(spec.kind,spec.url,token,(url,init)=>net.fetch(url,init),Boolean(readSecrets(providerFile())[spec.id]))
+      return spec.kind==='linear'?{...result,transport:'rest'}:result
+    }
     if (spec.kind === 'github') return await github(spec)
     if (spec.kind === 'mail') return await mail(spec)
     if (spec.kind === 'todoist') return await todoist(spec)
@@ -263,6 +274,27 @@ function trelloAccess(page: string, board: string): TrelloAccess {
 }
 
 export function registerConnections(): void {
+  ipcMain.handle('conn:checkProviderMcp',async (_e,id:string,provider:string,repos:string[])=>{
+    if(provider!=='github'&&provider!=='linear')throw Error('Unsupported MCP provider.')
+    const token=await credential(provider,id)
+    if(!token)throw Error('Save a token before switching to MCP.')
+    if(provider==='github')await githubMcpFeed(token,repos.filter(Boolean))
+    else await linearMcpFeed(token)
+    return true
+  })
+  ipcMain.handle('conn:mcpTools',async (_event,id:string,address:string,call?:{name:string;args:Record<string,unknown>},useSaved=true)=>{
+    const url=new URL(address)
+    const local=['localhost','127.0.0.1','[::1]'].includes(url.hostname)
+    if(url.username||url.password||url.hash||(url.protocol!=='https:'&&!(local&&url.protocol==='http:')))throw Error('Use HTTPS or a local HTTP MCP server.')
+    const key=useSaved?secret(id):undefined
+    if(call&&(!call.name||typeof call.name!=='string'||call.name.length>512||!call.args||typeof call.args!=='object'||Array.isArray(call.args)))throw Error('Invalid tool request.')
+    return withMcp(url,key?{Authorization:'Bearer '+key}:{},async client=>{
+      if(!client.getServerCapabilities()?.tools)return []
+      if(call){const result=await client.callTool({name:call.name,arguments:call.args},undefined,{timeout:10000});return JSON.stringify(result,null,2).slice(0,24000)}
+      const {tools}=await client.listTools(undefined,{timeout:10000})
+      return tools.slice(0,100).map(tool=>({name:tool.name,description:tool.description?.slice(0,500)}))
+    })
+  })
   ipcMain.handle('trello:read', (_e, page: string, board: string) => readTrelloBoard(board, trelloAccess(page, board), trelloRequest))
   ipcMain.handle('trello:edit', (_e, page: string, board: string, edit: TrelloEdit) => editTrelloBoard(board, trelloAccess(page, board), edit, trelloRequest))
   ipcMain.handle('trello:connect', async (_e, page: string, board: string, access: TrelloAccess) => {

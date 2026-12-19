@@ -23,7 +23,7 @@ export function PanelBody({ desktop, fitToBounds = true, children, config }: { d
       // Respect the chosen text size when it fits. Lists with their own scroll area
       // keep that area; other controls can shrink together down to the readable floor.
       const minimum = (layout.minScale ?? (layout.overflow === 'fit' ? 70 : 90)) / 100
-      for (const scale of [1, 0.9, 0.8, 0.7, 0.6].filter(scale => scale > minimum).concat(minimum)) {
+      for (const scale of [1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2].filter(scale => scale > minimum).concat(minimum)) {
         body.style.setProperty('--panel-fit', String(scale))
         if (parents.every(el => {
           const style = win.getComputedStyle(el)

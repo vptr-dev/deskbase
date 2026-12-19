@@ -344,6 +344,7 @@ function ResizablePanelPreview({w,st,patch,displays}: {w:DeskWidget;st:WidgetSty
     <div className="row between wrap gap-xs">
       <output className="muted small" aria-label="Preview size">{size.width} × {size.height} px</output>
       <Button small kind="ghost" onClick={reset}>Reset preview size</Button>
+      <Button small disabled={w.locked||w.w<=0||w.h<=0||!!w.config.stackId} onClick={()=>patch(panel=>{panel.w=size.width;panel.h=size.height})}>Apply preview size</Button>
     </div>
     <div className="resize-preview-box" ref={box} aria-label="Resizable panel preview"
       style={{'--preview-width':Math.min(360,actual.width)+'px','--preview-height':Math.min(260,actual.height)+'px'} as React.CSSProperties}>

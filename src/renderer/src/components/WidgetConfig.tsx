@@ -3,7 +3,7 @@ import { HardwareFields } from './HardwarePanels'
 import { isMetricPanel, usesCombinedMetrics } from '../lib/systemMetrics'
 import { meterShapes, isMeter } from './DataMeters'
 import { metrics, rankMetrics } from './PerformancePanels'
-import { palettes, paletteStyle, panelRecipes } from '../lib/panelDisplay'
+import { palettes, paletteStyle } from '../lib/panelDisplay'
 import { create } from 'zustand'
 import { desktopPointerKeys } from '../../../shared/page-panel-sources'
 import { PanelRange, SettingFinder } from './PanelControls'
@@ -245,7 +245,7 @@ export function PanelLayoutFields({ current, desktop, set }: { current: unknown;
       <Field label="Vertical alignment" layout><Segmented small value={layout.vertical ?? 'auto'}
         options={[{ value: 'auto', label: 'Default' }, { value: 'start', label: 'Top' }, { value: 'center', label: 'Middle' }, { value: 'end', label: 'Bottom' }]}
         onChange={value => update({ vertical: value === 'auto' ? undefined : value })} /></Field>
-      {slider('Content scale', 'scale', 75, 150, 100, '%')}
+      {slider('Content scale', 'scale', 25, 300, 100, '%')}
       <Field label="When content overflows" layout><Segmented small value={layout.overflow ?? 'auto'}
         options={[{ value: 'auto', label: 'Default' }, { value: 'fit', label: 'Shrink to fit' }, { value: 'scroll', label: 'Scroll' }, { value: 'clip', label: 'Clip edges' }]}
         onChange={value => update({ overflow: value === 'auto' ? undefined : value })} /></Field>
@@ -263,7 +263,7 @@ export function PanelLayoutFields({ current, desktop, set }: { current: unknown;
         {slider('Content width', 'width', 50, 100, 100, '%')}
         {slider('Inner padding', 'padding', 0, 36, 12, ' px')}
         {slider('Space between items', 'gap', 0, 28, 8, ' px')}
-        {(layout.overflow === 'fit' || !layout.overflow) && slider('Smallest fit scale', 'minScale', 50, 100, 70, '%')}
+        {(layout.overflow === 'fit' || !layout.overflow) && slider('Smallest fit scale', 'minScale', 15, 100, 70, '%')}
         <Field label="Caption" layout><textarea className="input" rows={2} maxLength={240} value={layout.caption ?? ''}
           placeholder="Optional text shown inside the panel" onChange={e => update({ caption: e.target.value })}/></Field>
         {!!layout.caption?.trim() && <Field dependent label="Caption position" layout><Segmented small value={layout.captionPosition ?? 'bottom'}
@@ -275,7 +275,6 @@ export function PanelLayoutFields({ current, desktop, set }: { current: unknown;
 }
 
 function PanelConfigFields({ w, set, patch, selfPageId, section, desktop, fixedSource }: ConfigProps): JSX.Element {
-  const recipes=panelRecipes(w.type)
   const [viewName,setViewName]=useState('')
   const [shortcutPreview,setShortcutPreview]=useState<LaunchItem[]|null>(null)
   const [launcherPreview,setLauncherPreview]=useState('row')
@@ -283,7 +282,7 @@ function PanelConfigFields({ w, set, patch, selfPageId, section, desktop, fixedS
   const d = useData((x) => x)
   const c = w.config
   const isWorkflow = isWorkflowType(w.type)
-  const instanceKeys=[...desktopPointerKeys,'checkInTime','checkInWeekdays','checkInText','panelMode','panelModes','endsAt','left','startedAt','elapsed','laps','pinnedEverywhere','visibleInSpaces','displayId','clickThrough','footerButton','stackId','stackFront','stackOrder','stackControls','stackWheel','deskLink','panelLink','presentation','sourceView','toggleTargets','toggleExpanded', ...(fixedSource ? ['pageId','dbId','calendarSourceIds'] : [])]
+  const instanceKeys=[...desktopPointerKeys,'checkInTime','checkInWeekdays','checkInDays','checkInText','panelQuietFrom','panelQuietUntil','notifyTimerEnd','panelMode','panelModes','endsAt','left','startedAt','elapsed','laps','pinnedEverywhere','visibleInSpaces','displayId','clickThrough','footerButton','stackId','stackFront','stackOrder','stackControls','stackWheel','deskLink','panelLink','presentation','sourceView','toggleTargets','toggleExpanded', ...(fixedSource ? ['pageId','dbId','calendarSourceIds'] : [])]
   const applyLayout = (config: Record<string, any>): void => patch(panel => {
     if (isWorkflow) Object.assign(panel.config, workflowLayout(config))
     else panel.config = { ...structuredClone(config), ...Object.fromEntries(instanceKeys.map(key=>[key,panel.config[key]])) }
@@ -365,11 +364,6 @@ function PanelConfigFields({ w, set, patch, selfPageId, section, desktop, fixedS
   </>
   return (
     <div className="form-grid panel-form">
-      {section!=='content' && recipes && <Field layout label="Quick layouts">
-        <div className="layout-recipes">{Object.entries(recipes).map(([name,values])=>
-          <button type="button" key={name} aria-pressed={Object.entries(values).every(([key,value])=>c[key]===value)}
-            onClick={()=>patch(panel=>{Object.assign(panel.config,values)})}>{name}</button>)}</div>
-      </Field>}
       {section!=='layout' && isWorkflowType(w.type) && <div className="workflow-config"><WorkflowBlockSettings type={w.type} config={c} set={set} patch={recipe => patch(widget => recipe(widget.config))} /></div>}
       {section==='layout' && isWorkflowType(w.type) && <>
         <Field layout label="Field layout"><Segmented small value={c.layout ?? 'auto'} onChange={value=>set('layout',value)}
@@ -871,7 +865,7 @@ function PanelConfigFields({ w, set, patch, selfPageId, section, desktop, fixedS
           <Chip on={c.next !== false} label="Next full moon" onChange={(v) => set('next', v)} />
         </Field>
       </>}
-      {w.type === 'brightness' && <BrightnessFields cfg={c} set={set} />}
+      {w.type === 'brightness' && <><BrightnessFields cfg={c} set={set}/><Field label="Control background"><Toggle checked={c.controlBackground!==false} onChange={value=>set('controlBackground',value)}/></Field></> }
       {(w.type==='volume'||w.type==='accessibility'||w.type==='wifi'&&!usesCombinedMetrics(w.type,c)) && <SystemFields type={w.type} cfg={c} set={set} />}
       {w.type === 'battery' && !usesCombinedMetrics(w.type,c) && <>
         <Field label="Look"><Choice value={c.look ?? 'ring'} onChange={(v) => set('look', v)}
@@ -1210,13 +1204,23 @@ function PanelConfigFields({ w, set, patch, selfPageId, section, desktop, fixedS
           options={[{ value: 'top', label: 'Top' }, { value: 'center', label: 'Centre' }, { value: 'bottom', label: 'Bottom' }]}
           onChange={value => set('photoPosition', value)} /></Field>
       </>}
-      {section!=='layout' && <PreferenceGroup label="Check-in reminder" description={c.checkInTime || 'Off'}>
+      {section!=='layout' && <PreferenceGroup label="Panel notifications" description={c.checkInTime || 'Off'}>
         <div className="form-grid panel-form">
-          <Field label="Remind me"><Toggle checked={!!c.checkInTime} onChange={v=>set('checkInTime',v?'09:00':undefined)}/></Field>
+          {w.type==='timer'&&<Field label="Notify when the timer ends"><Toggle checked={c.notifyTimerEnd===true} onChange={value=>set('notifyTimerEnd',value)}/></Field>}
+          <Field label="Scheduled reminder"><Toggle checked={!!c.checkInTime} onChange={v=>set('checkInTime',v?'09:00':undefined)}/></Field>
+          {(c.checkInTime||c.notifyTimerEnd)&&<>
+            <Field label="Quiet hours start"><input type="time" className="input" value={c.panelQuietFrom??''} onChange={event=>set('panelQuietFrom',event.target.value)}/></Field>
+            <Field label="Quiet hours end"><input type="time" className="input" value={c.panelQuietUntil??''} onChange={event=>set('panelQuietUntil',event.target.value)}/></Field>
+          </>}
           {c.checkInTime && <div className="dependent-fields">
             <Field label="Time"><input type="time" className="input" value={c.checkInTime} onChange={e=>set('checkInTime',e.target.value)}/></Field>
             <Field label="Message"><input className="input" placeholder={w.title || widgetDef(w.type).name} value={c.checkInText ?? ''} onChange={e=>set('checkInText',e.target.value)}/></Field>
-            <Field label="Weekdays only"><Toggle checked={!!c.checkInWeekdays} onChange={v=>set('checkInWeekdays',v)}/></Field>
+            <Field label="Repeat on"><div className="row wrap gap-xs">
+              {['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((day,index)=>{
+                const selected:number[]=Array.isArray(c.checkInDays)?c.checkInDays:c.checkInWeekdays?[1,2,3,4,5]:[0,1,2,3,4,5,6]
+                return <Chip key={day} label={day} on={selected.includes(index)} onChange={on=>set('checkInDays',on?[...selected,index]:selected.filter(value=>value!==index))}/>
+              })}
+            </div></Field>
             {(!d.settings.notifications || d.settings.alerts?.panels===false) && <p className="muted small">Panel reminders are disabled in Settings → Notifications.</p>}
           </div>}
         </div>

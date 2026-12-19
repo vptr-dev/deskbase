@@ -44,7 +44,7 @@ export interface Bridge {
   cleanStorage(kind: CleanupKind, token: string): Promise<number>
   storageBreakdown(): Promise<{records:number;attachments:number;history:number;backups:number}>
   listBackups(): Promise<{ name: string; date: string; size: number; mtime: number }[]>
-  history: { list(id: string): Promise<PageVersion[]>; save(id: string, v: PageVersion): Promise<void> }
+  history: { workspacePreview(keep:number,days:number):Promise<{id:string;title:string;stamps:number[];bytes:number}[]>; workspaceCleanup(pages:{id:string;stamps:number[]}[]):Promise<void>; cleanup(id:string, stamps:number[]):Promise<PageVersion[]>; list(id: string): Promise<PageVersion[]>; save(id: string, v: PageVersion): Promise<void> }
   createBackup(): Promise<string | null>
   readBackup(name: string): Promise<any>
   openDataFolder(): Promise<void>
@@ -139,7 +139,10 @@ export interface Bridge {
     edit(page: string, board: string, edit: TrelloEdit): Promise<void>
     disconnect(page: string): Promise<void>
   }
+  excel: {choose():Promise<string|null>;read(file:string,revision?:string):Promise<{revision:string;sheet:string;values:string[][]}|null>}
   conn: {
+    checkProviderMcp(id:string,provider:string,repos:string[]):Promise<boolean>
+    mcpTools(id:string,url:string,call?:{name:string;args:Record<string,unknown>},useSaved?:boolean):Promise<{name:string;description?:string}[]|string>
     secrets(): Promise<string[]>
     browserAvailability(): Promise<Record<'gmail' | 'outlook' | 'calendar' | 'secure', boolean>>
     cancelAccount(id: string): Promise<void>
@@ -180,6 +183,8 @@ const webSecrets = (): Record<string, string> => { try { return JSON.parse(local
 const desktopTrello = async (): Promise<never> => { throw new Error('Connect to Trello in the Windows app.') }
 
 const webConn: Bridge['conn'] = {
+  checkProviderMcp:async()=>false,
+  mcpTools:async()=>{throw Error('Open Deskbase for Windows to connect an MCP server.')},
   secrets: async () => Object.keys(webSecrets()),
   browserAvailability: async () => ({ secure: false, gmail: false, outlook: false, calendar: false }),
   cancelAccount: async () => {},
@@ -330,6 +335,16 @@ const browserBridge: Bridge = {
   storageBreakdown: async () => ({records:0,attachments:0,history:0,backups:0}),
   listBackups: async () => [],
   history: {
+    workspacePreview:async()=>{throw Error('Open Deskbase for Windows to clean up workspace history.')},
+    workspaceCleanup:async()=>{throw Error('Open Deskbase for Windows to clean up workspace history.')},
+    cleanup: async (id,stamps) => {
+      const key='deskbase:history:'+id
+      const list:PageVersion[]=JSON.parse(localStorage.getItem(key)??'[]')
+      const selected=new Set(stamps)
+      const kept=list.filter((version,index)=>index===list.length-1||!selected.has(version.at))
+      localStorage.setItem(key,JSON.stringify(kept))
+      return kept
+    },
     // In the browser preview, a few versions per page in local storage.
     list: async (id) => { try { return JSON.parse(localStorage.getItem('deskbase:history:' + id) ?? '[]') } catch { return [] } },
     save: async (id, v) => {
@@ -417,6 +432,7 @@ const browserBridge: Bridge = {
   trello: {
     read: desktopTrello, connect: desktopTrello, edit: desktopTrello, disconnect: desktopTrello
   },
+  excel:{choose:async()=>null,read:async()=>null},
   conn: webConn,
   media: { watch: async () => {}, control: async () => {}, onState: () => () => {} },
   notion: {

@@ -447,3 +447,10 @@ html.dw-root:has(.dw.w-drop:not(.editing,[data-joined])), .desk-preview-scale:ha
 @container (max-width:230px) {
   .hardware-panel[style*="--metric-columns"]>.hardware-rows { grid-template-columns:repeat(auto-fit,minmax(min(100%,86px),1fr)); }
 }
+.clock-composition > .pk { align-self:stretch; width:100%; }
+.clock-composition .pk-ringclock-mid { white-space:nowrap; }
+.excel-link { min-width:0; padding:10px 14px; border:1px solid var(--line); border-radius:12px; }
+.excel-link summary { cursor:pointer; font-weight:600; }
+.excel-link p { line-height:1.5; margin:8px 0 12px; }
+.excel-link .ellipsis { flex:1 1 140px; min-width:0; }
+.excel-link [role=status] { display:block; margin-top:8px; overflow-wrap:anywhere; color:var(--muted); }

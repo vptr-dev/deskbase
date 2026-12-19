@@ -30,6 +30,7 @@ interface Store {
   loadError: string | null
   canUndo: boolean
   canRedo: boolean
+  editGroup: number
 }
 
 export const useApp = create<Store>(() => ({
@@ -43,7 +44,8 @@ export const useApp = create<Store>(() => ({
   saving: 'saved',
   loadError: null,
   canUndo: false,
-  canRedo: false
+  canRedo: false,
+  editGroup: 0
 }))
 
 export const useData = <T,>(sel: (d: AppData) => T): T => useApp((s) => sel(s.data))
@@ -130,6 +132,7 @@ export function act(recipe: (d: AppData) => void, opts: { key?: string; history?
     recipe(d)
   })
   if (!patches.length) return
+  let editGroup = useApp.getState().editGroup
   if (opts.history !== false) {
     const last = undoStack[undoStack.length - 1]
     const now = Date.now()
@@ -139,12 +142,13 @@ export function act(recipe: (d: AppData) => void, opts: { key?: string; history?
       last.at = now
     } else {
       undoStack.push({ patches, inverse, key: opts.key, at: now })
+      editGroup++
     }
     redoStack.length = 0
   }
   const limit=next.settings.memoryUndoLimit ?? 200
   if (undoStack.length > limit) undoStack.splice(0,undoStack.length-limit)
-  useApp.setState({ data: next as AppData, canUndo: undoStack.length > 0, canRedo: false })
+  useApp.setState({ data: next as AppData, editGroup, canUndo: undoStack.length > 0, canRedo: false })
   scheduleSave()
   const fx = effects.splice(0)
   fx.forEach((f) => f())

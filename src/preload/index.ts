@@ -25,6 +25,9 @@ const api = {
   listBackups: () => ipcRenderer.invoke('backups:list'),
   history: {
     list: (id: string) => ipcRenderer.invoke('history:list', id),
+    workspacePreview: (keep:number,days:number)=>ipcRenderer.invoke('history:workspacePreview',keep,days),
+    workspaceCleanup: (pages:{id:string;stamps:number[]}[])=>ipcRenderer.invoke('history:workspaceCleanup',pages),
+    cleanup: (id:string, stamps:number[]) => ipcRenderer.invoke('history:cleanup',id,stamps),
     save: (id: string, v: unknown) => ipcRenderer.invoke('history:save', id, v)
   },
   createBackup: () => ipcRenderer.invoke('backups:create'),
@@ -148,7 +151,10 @@ const api = {
     edit: (page: string, board: string, edit: unknown) => ipcRenderer.invoke('trello:edit', page, board, edit),
     disconnect: (page: string) => ipcRenderer.invoke('trello:disconnect', page)
   },
+  excel: {choose:()=>ipcRenderer.invoke('excel:choose'),read:(file:string,revision?:string)=>ipcRenderer.invoke('excel:read',file,revision)},
   conn: {
+    checkProviderMcp:(id:string,provider:string,repos:string[])=>ipcRenderer.invoke('conn:checkProviderMcp',id,provider,repos),
+    mcpTools: (id:string,url:string,call?:{name:string;args:Record<string,unknown>},useSaved=true) => ipcRenderer.invoke('conn:mcpTools',id,url,call,useSaved),
     browserAvailability: () => ipcRenderer.invoke('conn:browserAvailability'),
     cancelAccount: (id: string) => ipcRenderer.invoke('conn:cancelAccount', id),
     authorizeAccount: (id: string, provider: string, email?: string, setup?: { client: string; desktopSecret?: string }) => ipcRenderer.invoke('conn:authorizeAccount', id, provider, email, setup),

@@ -166,6 +166,7 @@ export interface PurchaseList {
 }
 
 export interface ListEntry {
+  createdAt?:number; updatedAt?:number
   category?:string; id:string; name:string; done:number; target:number; unit:string
   status?:string; mood?:string; minutes?:number; series?:string; installment?:number
   lender?:string; returnBy?:string; handover?:string; spoiler?:string
@@ -953,6 +954,7 @@ export interface AppData {
 // ---------- connections ----------
 export type ConnectionKind = import('../../shared/feeds').ConnKind
 export interface Connection {
+  transport?:'mcp'
   pauseUntil?: string
   offline?: Record<string,{ signature:string; result:import('../../shared/feeds').FeedResult }>
 

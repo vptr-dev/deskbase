@@ -1,3 +1,12 @@
+export function moveBefore<T extends {id:string}>(items: T[], source: string, target: string): boolean {
+  const from = items.findIndex(item => item.id === source)
+  const to = items.findIndex(item => item.id === target)
+  if (from < 0 || to < 0 || from === to) return false
+  const [item] = items.splice(from,1)
+  items.splice(to,0,item)
+  return true
+}
+
 export const uid = (): string =>
   Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
 

@@ -24,11 +24,11 @@ export function panelLayout(raw: unknown): PanelLayout {
   if (value.overflow === 'fit' || value.overflow === 'scroll' || value.overflow === 'clip') result.overflow = value.overflow
   if (value.captionPosition === 'top' || value.captionPosition === 'bottom') result.captionPosition = value.captionPosition
   if (typeof value.caption === 'string') result.caption = value.caption.slice(0, 240)
-  if (typeof value.minScale === 'number' && Number.isFinite(value.minScale)) result.minScale = Math.round(Math.max(50, Math.min(100, value.minScale)))
+  if (typeof value.minScale === 'number' && Number.isFinite(value.minScale)) result.minScale = Math.round(Math.max(15, Math.min(100, value.minScale)))
   if (typeof value.gap === 'number' && Number.isFinite(value.gap)) result.gap = Math.round(Math.max(0, Math.min(28, value.gap)))
   if (typeof value.width === 'number' && Number.isFinite(value.width)) result.width = Math.round(Math.max(50, Math.min(100, value.width)))
   if (typeof value.padding === 'number' && Number.isFinite(value.padding)) result.padding = Math.round(Math.max(0, Math.min(36, value.padding)))
-  if (typeof value.scale === 'number' && Number.isFinite(value.scale)) result.scale = Math.round(Math.max(75, Math.min(150, value.scale)))
+  if (typeof value.scale === 'number' && Number.isFinite(value.scale)) result.scale = Math.round(Math.max(25, Math.min(300, value.scale)))
   return result
 }
 

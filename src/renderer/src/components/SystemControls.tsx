@@ -19,6 +19,7 @@ const open = async (id:SystemSetting): Promise<void> => {
 
 export function SystemFields({ type,cfg,set }: { type:string; cfg:Record<string,any>; set:(key:string,value:unknown)=>void }): JSX.Element {
   if (type==='volume') return <>
+    <Field label="Control background"><Toggle checked={cfg.controlBackground!==false} onChange={value=>set('controlBackground',value)}/></Field>
     <Field label="Device"><select aria-label="Device" className="input" value={cfg.direction==='input'?'input':'output'} onChange={event=>set('direction',event.target.value)}><option value="output">Default output</option><option value="input">Default microphone</option></select></Field>
     <Field layout label="Style"><select aria-label="Style" className="input" value={cfg.look ?? 'slider'} onChange={event=>set('look',event.target.value)}>{brightnessLooks.map(look=><option key={look} value={look}>{controlStyleLabels[look]}</option>)}</select></Field>
     <Field layout label="Shape"><select aria-label="Shape" className="input" value={cfg.shape ?? 'rounded'} onChange={event=>set('shape',event.target.value)}>{brightnessShapes.map(shape=><option key={shape} value={shape}>{shape}</option>)}</select></Field>
@@ -73,7 +74,7 @@ export function VolumePanel({ cfg,preview }: { cfg:Record<string,any>; preview?:
   }
   return <div className="system-panel">
     {reading ? <>
-      <div className="volume-control" data-shape={cfg.shape ?? 'rounded'}><LevelControl name={direction==='input'?'Microphone':'Output'} label="volume" value={reading.percent}
+      <div className="volume-control" data-control-background={cfg.controlBackground===false?'none':undefined} data-shape={cfg.shape ?? 'rounded'}><LevelControl name={direction==='input'?'Microphone':'Output'} label="volume" value={reading.percent}
         look={brightnessLooks.find(look=>look===cfg.look)??'slider'} sensitivity={Number(cfg.meterSensitivity)||1} showName disabled={!!preview} onChange={value=>update(value,reading.muted)} /></div>
       <div className="row wrap gap-xs"><Button small disabled={!!preview} icon={reading.muted?'volume-x':'volume-2'} onClick={()=>update(reading.percent,!reading.muted)}>{reading.muted?'Unmute':'Mute'}</Button>
         {cfg.mixer!==false && <Button small disabled={!!preview} onClick={()=>void open('mixer')}>Mixer</Button>}</div>

@@ -27,7 +27,7 @@ const connectionGroups: { title:string; kinds:ConnectionKind[] }[] = [
   {title:'Reading and research',kinds:['rss','youtube','openlibrary','stackoverflow','hackernews','devto','huggingface','crossref','europepmc','arxiv','datacite','zenodo']}
 ]
 const groupedKinds = new Set(connectionGroups.flatMap(group=>group.kinds))
-const otherKinds = serviceIds.filter(kind=>!groupedKinds.has(kind))
+const otherKinds:ConnectionKind[] = [...serviceIds.filter(kind=>!groupedKinds.has(kind)),'mcp']
 
 const KEY_LINKS: Partial<Record<ConnectionKind, { url: string; label: string }>> = {
   notion: { url: 'https://www.notion.so/profile/integrations', label: 'Create an integration' },
@@ -65,6 +65,29 @@ function TrelloConsent():JSX.Element{
  <label><input type="checkbox" checked={write} onChange={e=>setWrite(e.target.checked)}/>Allow creating and moving cards</label>
  <Button small disabled={!key.trim()} onClick={()=>{const url=new URL('https://trello.com/1/authorize');url.search=new URLSearchParams({key:key.trim(),scope:write?'read,write':'read',name:'Deskbase',expiration:'30days',response_type:'token'}).toString();void api.openExternal(url.href)}}>Authorize on Trello</Button><p className="muted small">After approval, save your API key and the token Trello displays in the credential field below.</p></details>
 }
+function ProviderMcpTransport({c,active}:{c:Connection;active?:string}):JSX.Element {
+  const [busy,setBusy]=useState(false)
+  const [message,setMessage]=useState('')
+  const name=CONN_INFO[c.kind].name
+  return <Field label="Transport" sub={c.transport==='mcp'?(active==='rest'?'API fallback from the latest refresh':name+' MCP · read-only'):name+' API'}>
+    {c.transport==='mcp'?<Button small onClick={()=>{patchConnection(c.id,draft=>{delete draft.transport});clearFeedCache(c.id);setMessage('Using the provider API')}}>Use provider API</Button>:
+      <Button small disabled={busy} onClick={async()=>{
+        setBusy(true);setMessage('')
+        try{
+          if(!await api.conn.checkProviderMcp(c.id,c.kind,c.repos))throw Error()
+          const saved=getData().connections.find(connection=>connection.id===c.id)
+          if(!saved||JSON.stringify(saved.repos)!==JSON.stringify(c.repos)){setMessage('Repositories changed. Try again.');return}
+          patchConnection(c.id,draft=>{draft.transport='mcp'})
+          clearFeedCache(c.id)
+          void loadFeed({...saved,transport:'mcp'},true)
+          setMessage('Switched to '+name+' MCP')
+        }catch{setMessage('MCP check failed. Check the saved token and account access.')}
+        finally{setBusy(false)}
+      }}>{busy?'Checking…':'Check and switch to MCP'}</Button>}
+    {message&&<small role="status">{message}</small>}
+  </Field>
+}
+
 function BrowserSignIn({ c, provider, email, connected, onConnected }: {
   c: Connection
   provider: 'gmail' | 'outlook' | 'calendar'
@@ -475,7 +498,7 @@ function ConnCard({ c, open, onToggle }: { c: Connection; open: boolean; onToggl
           <ServiceLogo name={c.kind === 'mail' ? c.account?.preset ?? 'gmail' : c.kind} />
           <span className="min0 grow">
             <span className="strong ellipsis d-block">{title}</span>
-            <span className={`small ellipsis d-block ${st.bad ? 'danger' : 'muted'}`}>{st.text || info.name}</span>
+            <span className={`small ellipsis d-block ${st.bad ? 'danger' : 'muted'}`}>{st.text || info.name}{c.transport==='mcp'?(result?.transport==='rest'?' · API fallback':' · MCP'):''}</span>
           </span>
         </button>
         {c.kind !== 'notion' && <button type="button" className={`icon-btn ${busy ? 'spin' : ''}`} title="Check now" disabled={busy || c.off || needsSetup} onClick={() => loadFeed(c, true)}><Icon name="refresh" size={14} /></button>}
@@ -500,7 +523,9 @@ function ConnCard({ c, open, onToggle }: { c: Connection; open: boolean; onToggl
               <input className="input input-sm w-320" autoFocus={!c.repos.length} value={repos} placeholder="facebook/react, owner/name" onChange={(e) => setRepos(e.target.value)} onBlur={() => saveRepos()} onKeyDown={(e) => { if (e.key === 'Enter') saveRepos() }} />
             </Field>
             <SecretField c={c} label="Token" />
+            {isDesktop&&<ProviderMcpTransport c={c} active={result?.transport}/>}
           </>}
+          {c.kind==='linear'&&isDesktop&&<ProviderMcpTransport c={c} active={result?.transport}/>}
           {c.kind === 'notion' && <SecretField c={c} label="Integration token" />}
           {c.kind === 'todoist' && <SecretField c={c} label="API token" />}
           {c.kind === 'mail' && <MailFields c={c} />}
@@ -549,6 +574,56 @@ function ConnCard({ c, open, onToggle }: { c: Connection; open: boolean; onToggl
   )
 }
 
+function McpCard({c}:{c:Connection}):JSX.Element {
+  const [address,setAddress]=useState(c.url)
+  const [key,setKey]=useState('')
+  const [busy,setBusy]=useState(false)
+  const [status,setStatus]=useState('')
+  const [tools,setTools]=useState<{name:string;description?:string}[]>([])
+  const [selected,setSelected]=useState('')
+  const [args,setArgs]=useState('{}')
+  const [output,setOutput]=useState('')
+  return <details className="conn-card" open><summary>{c.name||'MCP server'} <small>MCP</small></summary>
+    <div className="modal-body">
+      <label>Name<input className="input" defaultValue={c.name} onBlur={event=>patchConnection(c.id,connection=>{connection.name=event.target.value.trim()})}/></label>
+      <label>Server URL<input className="input" value={address} onChange={event=>setAddress(event.target.value)}/></label>
+      <label>Bearer token (optional)<input className="input" type="password" value={key} onChange={event=>setKey(event.target.value)}/></label>
+      <Button disabled={!address.trim()||busy} onClick={async()=>{
+        setBusy(true);setTools([]);setStatus('');setSelected('');setOutput('')
+        try{
+          const hasNewKey=!!key.trim()
+          if(hasNewKey){await setSecret(c.id,key.trim());setKey('')}
+          const result=await api.conn.mcpTools(c.id,address.trim(),undefined,hasNewKey||c.url===address.trim())
+          if(typeof result==='string')throw Error('Invalid tool list')
+          if(!hasNewKey&&c.url&&c.url!==address.trim())await setSecret(c.id,null)
+          patchConnection(c.id,connection=>{connection.url=address.trim()})
+          setTools(result);setStatus(result.length+' tools available')
+        }catch{setStatus('Could not connect. Check the server URL and authentication.')}
+        finally{setBusy(false)}
+      }}>{busy?'Connecting…':'Connect and discover tools'}</Button>
+      <Button kind="ghost" onClick={()=>confirmAction({title:'Remove MCP server?',message:'This removes the server from Connections.',action:'Remove',confirm:()=>removeConnection(c.id)})}>Remove server</Button>
+      {status&&<p role="status">{status}</p>}
+      {!!tools.length&&address.trim()===c.url&&<div>
+        <label>Tool<select className="input" value={selected} onChange={event=>{setSelected(event.target.value);setOutput('')}}><option value="">Choose a tool</option>{tools.map(tool=><option key={tool.name}>{tool.name}</option>)}</select></label>
+        {selected&&<>
+          <p>{tools.find(tool=>tool.name===selected)?.description}</p>
+          <label>Arguments (JSON)<textarea className="input" rows={4} value={args} onChange={event=>setArgs(event.target.value)}/></label>
+          <Button disabled={busy} onClick={()=>{
+            let input:Record<string,unknown>
+            try{input=JSON.parse(args);if(!input||typeof input!=='object'||Array.isArray(input))throw Error()}
+            catch{setStatus('Enter a JSON object for the arguments.');return}
+            confirmAction({title:'Run '+selected+'?',message:'The MCP server will receive these arguments and may make changes.',action:'Run tool',confirm:()=>{
+              setBusy(true);setStatus('');setOutput('')
+              void api.conn.mcpTools(c.id,c.url,{name:selected,args:input}).then(result=>setOutput(String(result))).catch(()=>setStatus('The MCP tool did not finish successfully.')).finally(()=>setBusy(false))
+            }})
+          }}>Run tool</Button>
+        </>}
+        {output&&<pre>{output}</pre>}
+      </div>}
+    </div>
+  </details>
+}
+
 export function ConnectionsPage(): JSX.Element {
   const conns = useData((d) => d.connections)
   const [query, setQuery] = useState('')
@@ -558,6 +633,7 @@ export function ConnectionsPage(): JSX.Element {
   const term=query.trim().toLowerCase()
   const groups=[...connectionGroups,{title:'Other',kinds:otherKinds}].filter(group => !category || category === group.title).map(group=>({...group,kinds:group.kinds.filter(kind=>
     [CONN_INFO[kind].name,CONN_INFO[kind].desc,group.title].join(' ').toLowerCase().includes(term))})).filter(group=>group.kinds.length)
+  const catalog=groups.flatMap(group=>group.kinds).sort((a,b)=>CONN_INFO[a].name.localeCompare(CONN_INFO[b].name))
   const browsing = adding || conns.length === 0
   const showCatalog = ():void => { setQuery(''); setCategory(''); setAdding(!browsing) }
   return (
@@ -568,7 +644,7 @@ export function ConnectionsPage(): JSX.Element {
       </div>
       {!browsing && (
         <div className="conn-list">
-          {conns.map((c) => <ConnCard key={c.id} c={c} open={open === c.id} onToggle={() => setOpen(open === c.id ? null : c.id)} />)}
+          {[...conns].sort((a,b)=>(a.name||CONN_INFO[a.kind].name).localeCompare(b.name||CONN_INFO[b.kind].name)).map(c=>c.kind==='mcp'?<McpCard key={c.id} c={c}/>:<ConnCard key={c.id} c={c} open={open === c.id} onToggle={() => setOpen(open === c.id ? null : c.id)} />)}
         </div>
       )}
       {browsing && <div className="connection-catalog">
@@ -582,8 +658,8 @@ export function ConnectionsPage(): JSX.Element {
       </select>
       </div>
       {!groups.length && <p className="muted">No connections match your search.</p>}
-      {groups.map(group=><section className="connection-group" key={group.title}><h2>{group.title}</h2><div className="conn-add">
-        {group.kinds.map(k => (
+      <section className="connection-group"><div className="conn-add">
+        {catalog.map(k => (
           <button key={k} className="conn-tile" onClick={() => { setOpen(addConnection(k)); setAdding(false) }}>
             <ServiceLogo name={k} />
             <span className="strong">{CONN_INFO[k].name}</span>
@@ -591,7 +667,7 @@ export function ConnectionsPage(): JSX.Element {
             <Icon name="plus" size={16} />
           </button>
         ))}
-      </div></section>)}
+      </div></section>
       </div>}
     </div>
   )

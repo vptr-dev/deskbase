@@ -20,8 +20,8 @@ function panelBlock(blocks: Block[], id: string): Block | undefined {
   }
 }
 
-export function connectionPanelType(kind: ConnectionKind): Exclude<ConnectionKind, 'notion' | 'rss' | 'calendar'> | 'events' | 'feed' | undefined {
-  if (kind === 'notion') return
+export function connectionPanelType(kind: ConnectionKind): Exclude<ConnectionKind, 'notion' | 'rss' | 'calendar' | 'mcp'> | 'events' | 'feed' | undefined {
+  if (kind === 'notion' || kind === 'mcp') return
   return kind === 'calendar' ? 'events' : kind === 'rss' ? 'feed' : kind
 }
 

@@ -5,6 +5,7 @@ import { registerPhotoFolders } from './photo-folders'
 import { registerScreenTime, syncScreenTimePanels } from './screen-time'
 import { pathToFileURL } from 'node:url'
 import { registerMedia } from './media'
+import { registerExcelLinks } from './excel-links'
 import { registerConnections } from './connections'
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, screen, shell, systemPreferences, Tray } from 'electron'
 import fs from 'fs'
@@ -21,7 +22,7 @@ import { findPlace, netStats, sysStats, weather } from './sysinfo'
 import { readBrightness, resetSoftwareBrightness, setBrightness, stopBrightness } from './brightness'
 import { openSystemSetting, readOrSetAudio, readWifi } from './system-controls'
 import { backdrop, stopBackdrop } from './wallpaper'
-import { listVersions, saveVersion } from './history'
+import { listVersions, saveVersion, removeOldVersions, workspaceHistoryPreview } from './history'
 import { attachDesktopHost, sizePanelMenu, closeAllWidgets, deskBounds, deskClose, deskDrag, deskDragEnd, deskEdit, deskFocus, deskGrid, deskMenu, deskPrepare, deskReassign, deskShow, deskUpdate, listDisplays, type DeskSpec } from './desktop'
 import type { DesktopGrid, PanelDragMode } from '../shared/desktop-grid'
 
@@ -359,6 +360,12 @@ function registerIpc(): void {
   ipcMain.handle('backups:read', (_e, name: string) => readBackup(name))
   ipcMain.handle('app:openDataFolder', () => shell.openPath(dataDir()))
   ipcMain.handle('history:list', (_e, id: string) => listVersions(String(id)))
+  ipcMain.handle('history:workspacePreview', (_e, keep:number, days:number)=>workspaceHistoryPreview(keep,days))
+  ipcMain.handle('history:workspaceCleanup',(_e, pages:{id:string;stamps:number[]}[])=>{
+    if(!Array.isArray(pages)||pages.length>10000)throw Error('Invalid history selection')
+    for(const page of pages)removeOldVersions(page.id,page.stamps)
+  })
+  ipcMain.handle('history:cleanup', (_e, id: string, stamps: number[]) => removeOldVersions(String(id),stamps))
   ipcMain.handle('history:save', (_e, id: string, v) => saveVersion(String(id), v))
 
   ipcMain.handle('app:setTheme', (_e, theme: 'system' | 'light' | 'dark') => {
@@ -517,6 +524,7 @@ if (!app.requestSingleInstanceLock()) {
     registerIpc()
     registerAi()
     registerConnections()
+  registerExcelLinks()
     registerMedia()
     registerScreenTime()
     createWindow()

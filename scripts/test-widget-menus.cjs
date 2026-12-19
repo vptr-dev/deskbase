@@ -11,11 +11,11 @@ if (!process.versions.electron) {
   try {
     const env = { ...process.env, DESKBASE_WIDGET_QA: profile, APPDATA: profile, LOCALAPPDATA: profile }
     delete env.ELECTRON_RUN_AS_NODE
-    const audit = ['brightness','layout','sections','bulk-panels'].find(name=>process.argv.includes('--'+name+'-audit'))
+    const audit = ['brightness','layout','sections','bulk-panels','local-changes'].find(name=>process.argv.includes('--'+name+'-audit'))
     const phases = audit ? [audit] : ['create','restore']
     for (const phase of phases) {
       const result = spawnSync(require('electron'), [__filename,'--hidden','--disable-gpu','--user-data-dir='+profile], {
-        env:{...env,DESKBASE_QA_PHASE:phase}, stdio:'inherit',windowsHide:true,timeout:phase==='layout'?150000:105000
+        env:{...env,DESKBASE_QA_PHASE:phase}, stdio:'inherit',windowsHide:true,timeout:phase==='layout'||phase==='create'?180000:105000
       })
       if(result.error)throw result.error
       assert.equal(result.status,0,'Electron checks failed during '+phase)
@@ -37,8 +37,8 @@ if (!process.versions.electron) {
   require('../out/main/index.js')
 
   const pause = ms => new Promise(done => setTimeout(done, ms))
-  async function waitFor(label, read) {
-    for (let attempt = 0; attempt < 150; attempt++) {
+  async function waitFor(label, read, attempts=150) {
+    for (let attempt = 0; attempt < attempts; attempt++) {
       const value = await read()
       if (value) return value
       await pause(100)
@@ -188,7 +188,8 @@ if (!process.versions.electron) {
           if (type==='clock') assert.ok(await evaluate(desktop.win,`(() => {
             const face = document.querySelector('.desktop-dial-face')
             const rect = face.getBoundingClientRect()
-            return rect.width > 0 && Math.abs(rect.width - rect.height) < 1
+            const body = face.closest('.fit-panel').getBoundingClientRect()
+            return rect.width > Math.min(body.width,body.height)*0.6 && Math.abs(rect.width - rect.height) < 1
           })()`),'Clock dial remains circular')
           if (output) await capture(desktop.win, type+'-desktop-detail-'+size)
         }
@@ -202,6 +203,69 @@ if (!process.versions.electron) {
     }
     console.log(JSON.stringify(report))
     console.log(`Measured ${catalog.length} panel types at compact and wide sizes in the app and native desktop windows.`)
+  }
+  async function checkInputThroughDimming(display,enable) {
+    const user32=require('koffi').load('user32.dll')
+    const setCursor=user32.func('bool __stdcall SetCursorPos(int, int)')
+    const mouse=user32.func('void __stdcall mouse_event(uint32, uint32, uint32, uint32, uintptr)')
+    const key=user32.func('void __stdcall keybd_event(uint8, uint8, uint32, uintptr)')
+    const keyState=user32.func('int16 __stdcall GetAsyncKeyState(int)')
+    const getWindow=user32.func('intptr_t __stdcall GetWindow(intptr_t,uint32_t)')
+    const handle=window=>{const buffer=window.getNativeWindowHandle();return buffer.length>=8?buffer.readBigInt64LE():BigInt(buffer.readInt32LE())}
+    const oldCursor=screen.dipToScreenPoint(screen.getCursorScreenPoint())
+    const {x,y,width,height}=display.workArea
+    const probe=new BrowserWindow({x:x+Math.floor((width-360)/2),y:y+Math.floor((height-230)/2),width:360,height:230,
+      show:false,frame:false,alwaysOnTop:true,webPreferences:{sandbox:true}})
+    try{
+      await probe.loadURL('data:text/html,'+encodeURIComponent('<!doctype html><style>body{margin:0;padding:20px;height:1300px}input{font:20px sans-serif;width:210px}</style><input aria-label="Input probe">'))
+      probe.show()
+      probe.moveTop()
+      probe.focus()
+      await pause(400)
+      const position=probe.getContentBounds()
+      const cursor=screen.dipToScreenPoint({x:position.x+70,y:position.y+32})
+      for(const level of [100,95,120,95]){
+        if(level!==100){
+          const layer=await enable(level)
+          let above=BigInt(getWindow(handle(probe),3))
+          for(let n=0;n<200&&above&&above!==handle(layer);n++)above=BigInt(getWindow(above,3))
+          assert.equal(above,handle(layer),'The brightness layer must actually be above the input probe')
+          assert.ok(probe.isFocused(),'Showing or updating the layer must preserve foreground focus')
+        }
+        await evaluate(probe,'document.activeElement.blur();document.querySelector("input").value="";window.scrollTo(0,0)')
+        if([16,17,18,91,92].some(code=>keyState(code)&0x8000))throw Error('Release modifier keys before the native input check.')
+        const mode=level+'% brightness'
+        const focused=()=>evaluate(probe,'document.hasFocus()&&document.activeElement===document.querySelector("input")')
+        for(let attempt=0;attempt<4&&!await focused();attempt++){
+          assert.equal(setCursor(cursor.x,cursor.y),true)
+          await pause(120)
+          mouse(0x0002,0,0,0,0)
+          await pause(90)
+          mouse(0x0004,0,0,0,0)
+          await pause(250)
+        }
+        assert.ok(await focused(),'Physical click should focus the probe '+mode)
+        key(0x5a,0,0,0)
+        key(0x5a,0,2,0)
+        await waitFor('physical keyboard input '+mode,()=>evaluate(probe,'document.querySelector("input").value.toLowerCase()==="z"'))
+        await evaluate(probe,'document.querySelector("input").value="Select this text"')
+        const start=screen.dipToScreenPoint({x:position.x+24,y:position.y+32})
+        const stop=screen.dipToScreenPoint({x:position.x+150,y:position.y+32})
+        setCursor(start.x,start.y)
+        await pause(100)
+        mouse(0x0002,0,0,0,0)
+        try{await pause(100);setCursor(stop.x,stop.y);await pause(120)}finally{mouse(0x0004,0,0,0,0)}
+        await waitFor('physical drag selects text at '+mode,()=>evaluate(probe,'document.querySelector("input").selectionEnd-document.querySelector("input").selectionStart>3'))
+        mouse(0x0800,0,0,0xffffff88,0)
+        await waitFor('physical wheel '+mode,()=>evaluate(probe,'window.scrollY>0'))
+        // Wait for Windows smooth scrolling to finish before resetting the next click target.
+        await pause(500)
+        console.log('Physical Windows click, drag selection, keyboard focus and wheel passed at '+mode+'.')
+      }
+    }finally{
+      if(!probe.isDestroyed())probe.destroy()
+      setCursor(oldCursor.x,oldCursor.y)
+    }
   }
   async function auditBrightness(main) {
     const panel = await createPanel(main,'brightness',{mode:'group',look:'stepper'})
@@ -222,7 +286,13 @@ if (!process.versions.electron) {
     await evaluate(main,`__desk.act(d=>{d.desktop.widgets.find(w=>w.id===${JSON.stringify(panel.id)}).config.methodMonitorIds={software:[${JSON.stringify(display.id)}]}})`)
     await evaluate(panel.win,'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
     try {
-      await evaluate(panel.win,`document.querySelector('[aria-label="Lower Selected monitors brightness"]').click()`)
+      let first=true
+      await checkInputThroughDimming(screen.getPrimaryDisplay(),async level=>{
+        if(first){first=false;await evaluate(panel.win,`document.querySelector('[aria-label="Lower Selected monitors brightness"]').click()`)}
+        else await evaluate(main,`__desk.api.brightness.set([${JSON.stringify(display.id)}],${level},'software')`)
+        await waitFor('software level '+level,async()=>(await read('software')).monitors.find(monitor=>monitor.id===display.id)?.percent===level)
+        return waitFor('software layer above the input probe',()=>BrowserWindow.getAllWindows().find(w=>w.getTitle()==='Software brightness'&&w.isVisible()))
+      })
       const layer = await waitFor('software dimming layer',()=>BrowserWindow.getAllWindows().find(w=>w.getTitle()==='Software brightness' && w.isVisible()))
       assert.equal(layer.isAlwaysOnTop(),true)
       assert.equal(layer.isFocusable(),false)
@@ -367,12 +437,138 @@ if (!process.versions.electron) {
     await capture(main,'desktop-bulk-panels')
     console.log('Joined block range, dashboard copying and styling, desktop paste, alignment and styling passed.')
   }
+
+  async function auditLocalChanges(main) {
+    const {createServer}=require('node:http')
+    const calls=[]
+    const server=createServer((req,res)=>{
+      if(req.method!=='POST'){res.writeHead(405).end();return}
+      let body=''
+      req.on('data',chunk=>body+=chunk)
+      req.on('end',()=>{
+        const rpc=JSON.parse(body);calls.push(rpc.method)
+        if(rpc.id==null){res.writeHead(202).end();return}
+        const result=rpc.method==='initialize'?{protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'QA',version:'1'}}
+          :rpc.method==='tools/list'?{tools:[{name:'echo',inputSchema:{type:'object'}}]}
+          :{content:[{type:'text',text:String(rpc.params.arguments.message)}]}
+        res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result}))
+      })
+    })
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+    try{
+      const url='http://127.0.0.1:'+server.address().port+'/mcp'
+      const tools=await evaluate(main,`__desk.api.conn.mcpTools('qa-mcp',${JSON.stringify(url)})`)
+      assert.equal(tools[0].name,'echo')
+      const output=await evaluate(main,`__desk.api.conn.mcpTools('qa-mcp',${JSON.stringify(url)},{name:'echo',args:{message:'local test'}})`)
+      assert.match(output,/local test/)
+      assert.ok(calls.includes('tools/list')&&calls.includes('tools/call'))
+    }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve))}
+    await evaluate(main,`__desk.act(d=>{const common={parentId:null,children:[],blocks:[],createdAt:1,updatedAt:1};d.pages['db-import-qa']={...common,id:'db-import-qa',type:'database',title:'Database import',db:{props:[],views:[{id:'main',name:'Table',type:'table',filters:[]} ]}};d.rootOrder.push('db-import-qa')});__desk.openPage('db-import-qa')`)
+    await waitFor('database import button',()=>evaluate(main,`!![...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Import rows')`))
+    await evaluate(main,`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Import rows').click()`)
+    await waitFor('import form',()=>evaluate(main,`!!document.querySelector('[aria-label="Import database rows"] textarea')`))
+    await setInput(main,'[aria-label="Import database rows"] textarea','Name,Score\nFirst,10\nSecond,20')
+    await evaluate(main,`[...document.querySelectorAll('[aria-label="Import database rows"] button')].find(b=>b.textContent.trim()==='Import rows').click()`)
+    await waitFor('two rows imported',()=>evaluate(main,`Object.values(__desk.getData().pages).filter(p=>p.rowOf==='db-import-qa').length===2`))
+    await evaluate(main,`document.querySelector('.db-table .db-tr:not(.db-head)').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:16,clientY:16}))`)
+    await waitFor('row properties action',()=>evaluate(main,`!![...document.querySelectorAll('.popover button')].find(b=>b.textContent.trim()==='Properties')`))
+    await evaluate(main,`[...document.querySelectorAll('.popover button')].find(b=>b.textContent.trim()==='Properties').click()`)
+    await waitFor('entry metadata',()=>evaluate(main,`document.querySelector('[aria-label="Entry properties"]')?.textContent.includes('Last edited')`))
+    await evaluate(main,`document.querySelector('[aria-label="Entry properties"] button[aria-label="Close"]').click()`).catch(()=>evaluate(main,`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`))
+    await waitFor('properties closed',()=>evaluate(main,`!document.querySelector('[aria-label="Entry properties"]')`))
+    const workbook=new (require('exceljs').Workbook)()
+    const sheet=workbook.addWorksheet('Test')
+    sheet.addRows([['Name','Score'],['From Excel',30]])
+    const bytes=[...new Uint8Array(await workbook.xlsx.writeBuffer())]
+    await evaluate(main,`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Import rows').click()`)
+    await evaluate(main,`(()=>{
+      const input=document.querySelector('[aria-label="Import database rows"] input[type=file]')
+      const files=new DataTransfer()
+      files.items.add(new File([new Uint8Array(${JSON.stringify(bytes)})],'qa.xlsx'))
+      input.files=files.files
+      input.dispatchEvent(new Event('change',{bubbles:true}))
+    })()`)
+    await waitFor('Excel workbook parsed',()=>evaluate(main,`document.querySelector('[aria-label="Import database rows"] textarea')?.value.includes('From Excel')`))
+    await evaluate(main,`[...document.querySelectorAll('[aria-label="Import database rows"] button')].find(b=>b.textContent.trim()==='Import rows').click()`)
+    await waitFor('Excel row imported',()=>evaluate(main,`Object.values(__desk.getData().pages).some(p=>p.rowOf==='db-import-qa'&&p.title==='From Excel')`))
+    await evaluate(main,`(()=>{
+      const rows=document.querySelectorAll('.db-tr:not(.db-head)')
+      const transfer=new DataTransfer()
+      rows[2].querySelector('.drag-grip').dispatchEvent(new DragEvent('dragstart',{dataTransfer:transfer,bubbles:true}))
+      rows[0].dispatchEvent(new DragEvent('drop',{dataTransfer:transfer,bubbles:true,cancelable:true}))
+    })()`)
+    await waitFor('database row reordered',()=>evaluate(main,`document.querySelector('.db-tr:not(.db-head) .db-input').value==='From Excel'`))
+    const linkedFile=path.join(profile,'Live QA.xlsx')
+    const liveBook=new (require('exceljs').Workbook)()
+    const cells=liveBook.addWorksheet('Live')
+    cells.addRows([['Key','Score'],['Stable',1]])
+    await liveBook.xlsx.writeFile(linkedFile)
+    const dialog=require('electron').dialog
+    const open=dialog.showOpenDialog
+    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[linkedFile]})
+    try{
+      await evaluate(main,`document.querySelector('.excel-link summary').click();[...document.querySelectorAll('.excel-link button')].find(button=>button.textContent.trim()==='Choose workbook').click()`)
+      await waitFor('workbook linked by file picker',()=>evaluate(main,`__desk.getData().pages['db-import-qa'].view?.excelLink?.file===${JSON.stringify(linkedFile)}`))
+    }finally{dialog.showOpenDialog=open}
+    const id=await waitFor('linked Excel row',()=>evaluate(main,`Object.values(__desk.getData().pages).find(p=>p.rowOf==='db-import-qa'&&p.title==='Stable')?.id`))
+    cells.getCell('B2').value=100
+    cells.addRow(['New from workbook',2])
+    await liveBook.xlsx.writeFile(linkedFile)
+    await evaluate(main,`[...document.querySelectorAll('.excel-link button')].find(button=>button.textContent.trim()==='Refresh now').click()`)
+    await waitFor('Excel refresh retains the edited row ID and inserts new rows',()=>evaluate(main,`(()=>{const data=__desk.getData();return Object.values(data.pages[${JSON.stringify(id)}].props).includes('100')&&Object.values(data.pages).some(p=>p.rowOf==='db-import-qa'&&p.title==='New from workbook')})()`))
+    assert.equal(await evaluate(main,`Object.values(__desk.getData().pages).filter(p=>p.title==='Stable'&&p.rowOf==='db-import-qa').length`),1)
+    cells.getCell('B2').value=200
+    await liveBook.xlsx.writeFile(linkedFile)
+    await waitFor('automatic Excel refresh while the database is open',()=>evaluate(main,`Object.values(__desk.getData().pages[${JSON.stringify(id)}].props).includes('200')`),250)
+    const versions=await evaluate(main,`(async()=>{const id='db-import-qa';await __desk.api.history.save(id,{at:1,title:'Old',icon:'',blocks:[]});await __desk.api.history.save(id,{at:2,title:'New',icon:'',blocks:[]});return __desk.api.history.cleanup(id,[1,2])})()`)
+    assert.deepEqual(versions.map(version=>version.title),['New'])
+    await evaluate(main,`__desk.act(d=>{const p={id:'local-list-qa',parentId:null,children:[],blocks:[{id:'history-test-line',type:'p',text:'start'}],createdAt:1,updatedAt:1,type:'list',title:'List QA',entries:[{id:'a',name:'Alpha',done:0,target:1,unit:'',createdAt:1},{id:'b',name:'Beta',done:0,target:1,unit:'',createdAt:2}]};d.pages[p.id]=p;d.rootOrder.push(p.id)});__desk.openPage('local-list-qa')`)
+    await waitFor('list entry controls',()=>evaluate(main,`document.querySelectorAll('.list-entry-title').length===2`))
+    await evaluate(main,`document.querySelector('.list-entry-title').click()`)
+    await waitFor('unchanged entry shows Exit',()=>evaluate(main,`document.querySelector('.list-edit-name button').textContent.trim()==='Exit'`))
+    await setInput(main,'.list-edit-name input','Alpha updated')
+    await waitFor('dirty entry offers Save changes',()=>evaluate(main,`document.querySelector('.list-edit-name button').textContent.trim()==='Save changes'`))
+    await evaluate(main,`document.querySelector('.list-edit-name button').click()`)
+    await waitFor('entry edit saved',()=>evaluate(main,`__desk.getData().pages['local-list-qa'].entries[0].name==='Alpha updated'`))
+    await evaluate(main,`(()=>{
+      const rows=document.querySelectorAll('.list-entry')
+      const payload=new DataTransfer()
+      rows[1].querySelector('.drag-grip').dispatchEvent(new DragEvent('dragstart',{dataTransfer:payload,bubbles:true}))
+      rows[0].dispatchEvent(new DragEvent('drop',{dataTransfer:payload,bubbles:true,cancelable:true}))
+    })()`)
+    await waitFor('list order saved',()=>evaluate(main,`__desk.getData().pages['local-list-qa'].entries[0].name==='Beta'`))
+    await evaluate(main,`(async()=>{for(let n=1;n<=9;n++)__desk.act(d=>{d.pages['local-list-qa'].blocks[0].text='change '+n});await __desk.api.save(__desk.getData())})()`)
+    assert.equal(await evaluate(main,`__desk.api.history.list('local-list-qa').then(items=>items.length)`),0)
+    const reloaded=new Promise(resolve=>main.webContents.once('did-finish-load',resolve))
+    main.reload()
+    await reloaded
+    await waitFor('workspace restored after renderer restart',()=>evaluate(main,`window.__desk?.getData().pages['local-list-qa']?.blocks[0].text==='change 9'`))
+    assert.equal(await evaluate(main,`__desk.getData().pages['db-import-qa'].view.excelLink.file`),linkedFile)
+    await evaluate(main,`(()=>{for(let n=10;n<=20;n++)__desk.act(d=>{d.pages['local-list-qa'].blocks[0].text='change '+n})})()`)
+    await waitFor('version saved after twenty separate edits',()=>evaluate(main,`__desk.api.history.list('local-list-qa').then(items=>items.some(version=>version.blocks[0].text==='change 20'))`))
+    await evaluate(main,`__desk.api.history.save('local-list-qa',{at:3,title:'Older',icon:'',blocks:[]})`)
+    const workspacePreview=await evaluate(main,`__desk.api.history.workspacePreview(1,0)`)
+    assert.ok(workspacePreview.some(page=>page.id==='local-list-qa'&&page.stamps.length===1))
+    await evaluate(main,`__desk.api.history.workspaceCleanup(${JSON.stringify(workspacePreview.filter(page=>page.stamps.length))})`)
+    assert.equal(await evaluate(main,`__desk.api.history.list('local-list-qa').then(list=>list.length)`),1)
+    await evaluate(main,`__desk.act(d=>{const page={id:'local-preview-qa',type:'dashboard',title:'Preview QA',parentId:null,children:[],blocks:[],createdAt:1,updatedAt:1,widgets:[{id:'preview-qa',type:'note',title:'Preview note',config:{text:'Note'},x:0,y:0,w:4,h:3}]};d.pages[page.id]=page;d.rootOrder.push(page.id)});__desk.openPage('local-preview-qa')`)
+    await waitFor('dashboard widget before settings',()=>evaluate(main,`!!document.querySelector('.dash .wt-note')`))
+    await evaluate(main,`window.dispatchEvent(new CustomEvent('desk:panel-settings',{detail:'preview-qa'}))`)
+    await waitFor('dashboard panel settings',()=>evaluate(main,`!!document.querySelector('.panel-settings .panel-settings-tabs')`))
+    await evaluate(main,`[...document.querySelectorAll('.panel-settings [role=tab]')].find(tab=>tab.textContent==='Layout').click()`)
+    await waitFor('on-demand preview action',()=>evaluate(main,`!![...document.querySelectorAll('.panel-settings button')].find(b=>b.textContent.trim()==='Show resizable preview')`))
+    assert.equal(await evaluate(main,`!!document.querySelector('.panel-settings .resize-preview-box')`),false)
+    await evaluate(main,`[...document.querySelectorAll('.panel-settings button')].find(b=>b.textContent.trim()==='Show resizable preview').click()`)
+    await waitFor('resizable dashboard preview',()=>evaluate(main,`!!document.querySelector('.panel-settings .resize-preview-box .wt-note')`))
+    console.log('MCP tools, CSV and Excel imports, database and list reorder, entry properties and history cleanup passed.')
+  }
   async function test() {
     await app.whenReady()
     const main = await waitFor('main window', () => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/renderer/index.html')))
     await waitFor('app startup', () => evaluate(main, '!!window.__desk'))
     await waitFor('tab bar is available on startup', () => evaluate(main, '!!document.querySelector(".tabstrip .tab-new")'))
     assert.equal(path.dirname(app.getPath('userData')), path.join(profile, 'appData'))
+    if(process.env.DESKBASE_QA_PHASE==='local-changes') return auditLocalChanges(main)
     if(process.env.DESKBASE_QA_PHASE==='layout') return auditPanelLayouts(main)
     if(process.env.DESKBASE_QA_PHASE==='brightness') return auditBrightness(main)
     if(process.env.DESKBASE_QA_PHASE==='sections') return auditSections(main)

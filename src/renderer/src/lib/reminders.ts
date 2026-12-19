@@ -47,26 +47,38 @@ export function allReminders(d: AppData): Reminder[] {
   const out: Reminder[] = []
   for (const p of Object.values(d.pages)) if (!p.deletedAt && !p.template) for (const r of remindersIn(p)) out.push({ ...r, pageId: p.id })
   const date=today()
-  function panel(id:string,pageId:string,title:string|undefined,config?:Record<string,any>):void {
-    if (!config?.checkInTime || !/^([01]\d|2[0-3]):[0-5]\d$/.test(config.checkInTime)) return
+  function panel(id:string,pageId:string,title:string|undefined,config?:Record<string,any>,type?:string):void {
+    if(!config)return
+    const quiet=(at:number)=>{
+      const from=config.panelQuietFrom, until=config.panelQuietUntil
+      if(!from||!until||from===until)return false
+      const time=new Date(at).toTimeString().slice(0,5)
+      return from<until?time>=from&&time<until:time>=from||time<until
+    }
+    if(type==='timer'&&config.notifyTimerEnd===true&&Number.isFinite(config.endsAt)&&!quiet(config.endsAt)){
+      out.push({key:'panel:'+id+':timer:'+config.endsAt,at:config.endsAt,pageId,text:config.timerDoneText||title||'Timer finished'})
+    }
+    if (!config.checkInTime || !/^([01]\d|2[0-3]):[0-5]\d$/.test(config.checkInTime)) return
     for (const day of [addDays(date,-1),date,addDays(date,1)]) {
       const at = timeAt(day, config.checkInTime)
-      if (config.checkInWeekdays && [0,6].includes(new Date(at).getDay())) continue
+      if(quiet(at))continue
+      const weekday = new Date(at).getDay()
+      if (Array.isArray(config.checkInDays) ? !config.checkInDays.includes(weekday) : config.checkInWeekdays && [0,6].includes(weekday)) continue
       out.push({key:'panel:'+id+':'+day,at,pageId,text:config.checkInText?.trim() || title || 'Check your panel'})
     }
   }
   function scan(items:Block[],pageId:string):void {
     for (const b of items) {
-      if (b.panelConfig) panel(b.id,pageId,b.text,b.panelConfig)
+      if (b.panelConfig) panel(b.id,pageId,b.text,b.panelConfig,b.panelType)
       for (const col of b.cols ?? []) scan(col,pageId)
     }
   }
   for (const p of Object.values(d.pages)) {
     if (p.deletedAt || p.template) continue
-    for (const w of p.widgets ?? []) panel(w.id,p.id,w.title,w.config)
+    for (const w of p.widgets ?? []) panel(w.id,p.id,w.title,w.config,w.type)
     scan(p.blocks ?? [],p.id)
   }
-  for (const w of d.desktop.widgets) panel(w.id,'',w.title,w.config)
+  for (const w of d.desktop.widgets) panel(w.id,'',w.title,w.config,w.type)
   for (const counter of d.countdowns) {
     if (counter.mode !== 'since' || !counter.remindAfterDays) continue
     const at = timeAt(addDays(counter.date, counter.remindAfterDays), counter.time ?? '09:00')

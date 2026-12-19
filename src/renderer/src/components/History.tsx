@@ -32,11 +32,44 @@ export function HistoryDialog(): JSX.Element {
   const page = useData((d) => (arg ? d.pages[arg.pageId] : undefined))
   const [list, setList] = useState<PageVersion[] | null>(null)
   const [pick, setPick] = useState(0)
+  const [keep,setKeep]=useState(10)
+  const [workspace,setWorkspace]=useState(false)
+  const [workspacePreview,setWorkspacePreview]=useState<Awaited<ReturnType<typeof api.history.workspacePreview>>>([])
+  const [age,setAge]=useState(0)
+  const [confirmed,setConfirmed]=useState(false)
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
   useEffect(() => { if (arg) api.history.list(arg.pageId).then((l) => setList([...l].reverse())).catch(() => setList([])) }, [arg?.pageId])
   const v = list?.[pick]
+  const discard=list?.filter((version,index)=>index>0&&(index>=keep||(age>0&&version.at<Date.now()-age*86400000)))??[]
   return (
     <Modal onClose={() => setOverlay(null)} width={860} className="history">
       <div className="modal-head"><h3>Page history</h3></div>
+      {arg&&<details className="modal-body"><summary>Clean up version history</summary>
+        <label>Scope <select className="input" value={workspace?'workspace':'page'} onChange={event=>{setWorkspace(event.target.value==='workspace');setConfirmed(false)}}><option value="page">This page</option><option value="workspace">Whole workspace</option></select></label>
+        <div className="row wrap gap-sm">
+          <label>Keep latest <input className="input" type="number" min={1} max={40} value={keep} onChange={event=>{setKeep(Math.min(40,Math.max(1,Number(event.target.value)||1)));setConfirmed(false)}}/></label>
+          <label>Maximum age <select className="input" value={age} onChange={event=>{setAge(Number(event.target.value));setConfirmed(false)}}><option value={0}>Any age</option>{[7,30,90].map(days=><option key={days} value={days}>{days} days</option>)}</select></label>
+        </div>
+        {!workspace&&<p>{discard.length} of {list?.length??0} versions match. The newest version is always kept.</p>}
+        {confirmed&&workspace&&<><p>{workspacePreview.reduce((sum,page)=>sum+page.bytes,0).toLocaleString()} bytes of history on disk. Each page keeps its newest version.</p><ul>{workspacePreview.filter(page=>page.stamps.length).map(page=><li key={page.id}>{page.title} · {page.stamps.length} versions</li>)}</ul></>}
+        {confirmed&&!workspace&&<ul>{discard.map((version,i)=><li key={i}>{new Date(version.at).toLocaleString()} · {version.title||'Untitled'}</li>)}</ul>}
+        <Button disabled={busy||(!workspace&&!discard.length)||(workspace&&confirmed&&!workspacePreview.some(page=>page.stamps.length))} onClick={async()=>{
+          if(!confirmed){
+            if(workspace){setBusy(true);setError('');try{setWorkspacePreview(await api.history.workspacePreview(keep,age))}catch{setError('Could not preview workspace cleanup.');return}finally{setBusy(false)}}
+            setConfirmed(true);return
+          }
+          setBusy(true);setError('')
+          try{
+            if(workspace)await api.history.workspaceCleanup(workspacePreview.filter(page=>page.stamps.length))
+            const kept=workspace?await api.history.list(arg.pageId):await api.history.cleanup(arg.pageId,discard.map(version=>version.at))
+            setList(kept.reverse());setPick(0);setConfirmed(false)
+          }
+          catch{setError('Could not clean up page history.')}
+          finally{setBusy(false)}
+        }}>{confirmed?'Remove listed versions':'Preview removal'}</Button>
+        {error&&<p role="alert">{error}</p>}
+      </details>}
       {!page || !list ? <div className="modal-body muted">…</div> : list.length === 0 ? (
         <div className="modal-body"><Empty icon="history" title="No earlier versions yet" /></div>
       ) : (

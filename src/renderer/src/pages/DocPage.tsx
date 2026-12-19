@@ -1159,7 +1159,7 @@ export function BlockEditor({ pageId, locked, col, compatibleOnly, sectionBody }
           case 'synced': content = <SyncedBlock block={b} locked={locked} set={set} />; break
           case 'tabs': content = <TabsBlock block={b} pageId={pageId} locked={locked} compatibleOnly={compatibleOnly} set={set} />; break
           case 'section': content = <SectionBlock block={b} pageId={pageId} locked={locked} compatibleOnly={compatibleOnly} set={set} />; break
-          case 'tool': content = <InlineTool block={b} pageId={pageId} locked={locked} onPick={ref => set(x => { x.ref = ref })} />; break
+          case 'tool': content = <InlineTool block={b} pageId={pageId} locked={locked} set={set} onPick={ref => set(x => { x.ref = ref })} />; break
           case 'database': content = <InlineDatabase block={b} pageId={pageId} locked={locked} set={set} />; break
           case 'columns':
             content = <ResizableColumns count={b.cols?.length ?? 0} widths={b.widths} locked={locked}
@@ -1484,10 +1484,11 @@ function SectionBlock({block,pageId,locked,compatibleOnly,set}: {
   </section>
 }
 
-function InlineTool({ block, pageId, locked, onPick }: { block: Block; pageId: string; locked?: boolean; onPick: (id: string) => void }): JSX.Element {
+function InlineTool({ block, pageId, locked, onPick, set }: { block: Block; pageId: string; locked?: boolean; onPick: (id: string) => void; set:(edit:(draft:Block)=>void)=>void }): JSX.Element {
   const target = useData(d => block.ref ? d.pages[block.ref] : undefined)
   const [renaming, setRenaming] = useState(false)
   const [picking, setPicking] = useState(false)
+  const [toolMenu,setToolMenu]=useState<{x:number;y:number}|null>(null)
   if (!target || target.deletedAt || target.type === 'doc' || target.id === pageId) {
     return <section className="inline-tool tool-picker">
       <div className="tool-picker-title"><Icon name="pageLink" size={18}/><strong>{block.ref ? 'Tool unavailable' : 'Existing tool'}</strong></div>
@@ -1499,18 +1500,26 @@ function InlineTool({ block, pageId, locked, onPick }: { block: Block; pageId: s
   }
   const info = typeInfo(target.type)
   const name = target.title || info.name
-  return <section className="inline-tool tool-linked" aria-label={name}>
+  const hidden=block.panelConfig?.hideConfigure===true
+  const actions:MenuItem[]=[
+    {label:'Switch source',icon:'layers',onClick:()=>setPicking(true)},
+    {label:'Rename source',icon:'edit',disabled:target.locked,onClick:()=>setRenaming(true)},
+    ...(!target.inlineTool?[{label:'Open original',icon:'external',onClick:()=>openPage(target.id)}]:[]),
+    ...(isDesktop&&pagePanel(target)?[{label:'Show on desktop',icon:'monitor',onClick:()=>showPageOnDesktop(target.id)}]:[]),
+    {label:hidden?'Show Configure button':'Hide Configure button',icon:'settings',onClick:()=>set(draft=>{(draft.panelConfig??={}).hideConfigure=!hidden})}
+  ]
+  return <section className="inline-tool tool-linked" aria-label={name} onContextMenu={event=>{
+    if(locked||event.defaultPrevented||event.target instanceof Element&&event.target.closest('input,textarea,[contenteditable=true]'))return
+    event.preventDefault();event.stopPropagation();setToolMenu({x:event.clientX,y:event.clientY})
+  }}>
     <header className="inline-tool-head">
       <Glyph value={target.icon || info.icon} size={17} color={target.iconColor} />
       <strong>{name}</strong>
       <span className="small muted">{info.name}</span>
       {!target.inlineTool && <button className="icon-btn" title="Open original" onClick={() => openPage(target.id)}><Icon name="external" size={15}/></button>}
       {!locked && <Button small kind="ghost" icon="layers" expanded={picking} onClick={() => setPicking(!picking)}>{picking ? 'Cancel' : 'Switch'}</Button>}
-      {!locked && <MenuButton title="Tool options" icon="ellipsis" items={[
-        { label: 'Rename source', icon: 'edit', disabled: target.locked, onClick: () => setRenaming(true) },
-        ...(!target.inlineTool ? [{ label: 'Open original', icon: 'external', onClick: () => openPage(target.id) }] : []),
-        ...(isDesktop && pagePanel(target) ? [{ label: 'Show on desktop', icon: 'monitor', onClick: () => showPageOnDesktop(target.id) }] : [])
-      ]} />}
+      {!locked&&!hidden&&<MenuButton title="Configure" icon="ellipsis" items={actions}/>}
+      {toolMenu&&!locked&&<Popover anchor={toolMenu} onClose={()=>setToolMenu(null)}><Menu autoFocus items={actions} onClose={()=>setToolMenu(null)}/></Popover>}
     </header>
     {picking && !locked && <div className="tool-picker">
       <PagePicker exclude={pageId} toolsOnly only={target.type} onPick={id => { onPick(id); setPicking(false) }} />

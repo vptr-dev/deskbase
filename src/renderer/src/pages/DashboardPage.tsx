@@ -264,6 +264,7 @@ function DashboardPanelSize({panel,columns,save}: {panel:Widget;columns:number;s
 }
 
 function WidgetSettings({ pageId, w, onClose }: { pageId: string; w: Widget; onClose: () => void }): JSX.Element {
+  const [showPreview,setShowPreview]=useState(false)
   const data = useData(d=>d)
   const [tab, setTab] = useState<'content' | 'layout' | 'style'>('content')
   const [choosing,chooseSource] = useState(false)
@@ -299,6 +300,12 @@ function WidgetSettings({ pageId, w, onClose }: { pageId: string; w: Widget; onC
     <Modal onClose={onClose} width={860} title={widgetDef(rendering.type).name + ' settings'} className="panel-settings">
       <div className="modal-body">
         <PanelSettingsTabs value={tab} onChange={setTab} />
+        {tab==='layout'&&<Button small kind="ghost" expanded={showPreview} onClick={()=>setShowPreview(value=>!value)}>{showPreview?'Hide preview':'Show resizable preview'}</Button>}
+        {tab==='layout'&&showPreview&&<div className="panel-picker-preview resize-preview-box" aria-label="Resizable panel preview" style={{'--preview-width':'360px','--preview-height':'190px'} as React.CSSProperties}>
+          <div className="resize-preview-body" ref={node=>{if(node)node.inert=true}}><div className={`widget wt-${rendering.type} ${widgetClass(st)}`} style={widgetVars(st)}>
+            <PanelBody config={rendering.config}><WidgetBody w={rendering} preview setConfig={()=>{}}/></PanelBody>
+          </div></div>
+        </div>}
         {tab !== 'style' ? <>
           {tab === 'content' && <TitleField w={w} setTitle={(t) => patch((x) => { x.title = t }, 'wtitle:' + w.id)} />}
           {tab==='content' && link && <div className="panel-link-card">

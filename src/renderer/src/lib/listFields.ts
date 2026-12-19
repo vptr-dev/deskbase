@@ -6,11 +6,11 @@ export const listFieldKinds = {
 } as const
 export type ListFieldKind = keyof typeof listFieldKinds
 export type ListValue = string | number | boolean | string[]
-export type ListField = { id: string; name: string; kind: ListFieldKind; options?: string[]; category?: string; legacyName?: string; visible?: boolean }
+export type ListField = { id: string; name: string; kind: ListFieldKind; options?: string[]; category?: string; legacyName?: string; visible?: boolean; onCreate?:boolean }
 export type ListCategory = { id: string; name: string; description?: string }
-export type ListFilters = { query: string; category: string; status: string; minutes: string; fieldId: string; fieldQuery: string; sort: 'added' | 'asc' | 'desc'; series: boolean }
+export type ListFilters = { query: string; category: string; status: string; minutes: string; fieldId: string; fieldQuery: string; sort: 'added' | 'oldest' | 'newest' | 'asc' | 'desc'; series: boolean }
 export type ListView = { id: string; name: string; filters: ListFilters }
-export type ListOptions = { statuses: string[]; fields: ListField[]; categories: ListCategory[]; description: string; progress: boolean; groupBy: string; layout: 'list' | 'checklist' | 'compact'; showCategory: boolean; showDescription: boolean; showStatus: boolean; views: ListView[]; defaultViewId?: string }
+export type ListOptions = { statuses: string[]; fields: ListField[]; categories: ListCategory[]; description: string; progress: boolean; groupBy: string; layout: 'list' | 'checklist' | 'compact'; showCategory: boolean; createCategory:boolean; showDescription: boolean; showStatus: boolean; views: ListView[]; defaultViewId?: string }
 
 export const emptyListFilters: ListFilters = { query:'', category:'', status:'', minutes:'', fieldId:'', fieldQuery:'', sort:'added', series:false }
 
@@ -43,7 +43,7 @@ export function listOptions(page: Page): ListOptions {
       status:typeof raw?.status==='string' ? raw.status : '',
       minutes:Number.isFinite(minutes) && minutes>0 ? String(minutes) : '',
       fieldId, fieldQuery:fieldId && typeof raw?.fieldQuery==='string' ? raw.fieldQuery : '',
-      sort:raw?.sort==='asc' || raw?.sort==='desc' ? raw.sort : 'added', series:raw?.series===true
+      sort:raw?.sort==='asc' || raw?.sort==='desc' || raw?.sort==='oldest' || raw?.sort==='newest' ? raw.sort : 'added', series:raw?.series===true
     } })
   }
   return {
@@ -52,6 +52,7 @@ export function listOptions(page: Page): ListOptions {
     description: typeof settings?.description === 'string' ? settings.description : '',
     layout: settings?.layout === 'checklist' || settings?.layout === 'compact' ? settings.layout : 'list',
     showCategory: settings?.showCategory === true,
+    createCategory: settings?.createCategory !== false,
     showDescription: settings?.showDescription !== false,
     showStatus: settings?.showStatus !== false,
     progress: typeof settings?.progress === 'boolean' ? settings.progress : page.type === 'reading' || (page.entries ?? []).some(row => row.target > 1 || row.done > 0 || row.unit)
