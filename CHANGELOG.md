@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.20.0 — 2026-12-19
+
 - Link a database to the first sheet of a local Excel file or import Excel, CSV, JSON and plain text once. Inspect entry properties and drag rows into order.
 - Choose which list fields to show, sort by date added and change the entry form.
 - Resize a panel in its preview, customize its background and scale, and set individual reminders and quiet hours. Ring clocks now use the available width.
