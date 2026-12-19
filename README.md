@@ -4,7 +4,7 @@ Keep notes, task lists and dashboards in one Windows app. Put the parts you chec
 
 **[Download for Windows x64](https://github.com/vptr-dev/deskbase/releases/latest)** · [What's changed](CHANGELOG.md) · [Report a bug](https://github.com/vptr-dev/deskbase/issues)
 
-Run `Deskbase-Setup-1.19.0.exe` from the release. Already installed? Open **Settings → Updates**.
+Run `Deskbase-Setup-1.20.0.exe` from the release. Already installed? Open **Settings → Updates**.
 
 <img src="docs/notes.png" width="49%" alt="A dark page with a cycling route and packing checklist"> <img src="docs/studio.png" width="49%" alt="A light dashboard with a calendar and ring clock">
 
